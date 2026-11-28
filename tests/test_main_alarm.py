@@ -139,5 +139,5 @@ def test_github_refusing_prints_what_it_said_and_the_fix_and_fails(capsys, tmp_p
     assert code == 1
     assert capsys.readouterr().out.splitlines()[-2:] == [
         "main-alarm: GitHub refused: HTTP 403: Resource not accessible by integration",
-        "  The workflow's token needs `issues: write` and `contents: read`.",
+        "  The workflow's token needs `issues: write`.",
     ]

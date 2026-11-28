@@ -18,7 +18,7 @@ ALARM = Wording(
     "A workflow failed on main:",
     "Another failure:",
 )
-REFUSED_FIX = "  The workflow's token needs `issues: write` and `contents: read`."
+REFUSED_FIX = "  The workflow's token needs `issues: write`."
 
 
 def why_not(repo: str, event: dict) -> str | None:
