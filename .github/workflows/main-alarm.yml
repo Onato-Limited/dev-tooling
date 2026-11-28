@@ -1,0 +1,44 @@
+name: main-alarm
+on:
+  workflow_call:
+    inputs:
+      assignee:
+        description: Login the policy-violation issue is assigned to; GitHub emails them
+        type: string
+        required: true
+permissions: {}
+jobs:
+  alarm:
+    # The caller runs on workflow_run; `devtool main-alarm` decides from that event whether the
+    # watched run failed on the default branch.
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    # No concurrency group: GitHub keeps only one pending run per group, so failures close
+    # together would go unreported. Two at once can each open an issue; a duplicate is the lesser harm.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # The CLI comes from the same commit as this workflow, so a caller pinned at @v2 never runs
+      # a different version of the command than the workflow it called.
+      - name: Find this workflow's commit
+        env:
+          REPOSITORY: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          echo "devtool from $REPOSITORY@$SHA"
+          test -n "$REPOSITORY" && test -n "$SHA"
+      - name: Check out devtool at this workflow's commit
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .devtool
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Raise the alarm if the run failed on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSIGNEE: ${{ inputs.assignee }}
+        run: |
+          uv run --quiet --frozen --no-dev --project .devtool devtool main-alarm \
+            --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_PATH" --assignee "$ASSIGNEE"

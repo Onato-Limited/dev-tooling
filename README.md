@@ -285,6 +285,39 @@ jobs:
       assignee: your-login
 ```
 
+## Main alarm
+
+The main audit checks how commits reached `main`, not whether `main` still builds. The main alarm
+watches the workflows you name, and when one of their runs on the default branch ends in
+`failure` or `timed_out` it opens a `policy-violation` issue assigned to `assignee`. That covers a
+push, a schedule or a manual dispatch. While that issue is open, later failures are added to it
+as comments. Each entry gives the workflow, the commit and the run link. The Ralph loop stops on
+that issue as it does on the main audit's.
+
+It skips runs on other branches, runs for a `pull_request` or `pull_request_target` event, and
+runs from forks, even on a branch called `main`. Its own run fails only when GitHub refuses a call.
+
+A later green run doesn't close the issue, since the main audit uses the same issue. Close it
+with a comment saying why once `main` is fixed.
+
+```yaml
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+jobs:
+  main-alarm:
+    uses: Onato-Limited/dev-tooling/.github/workflows/main-alarm.yml@v2
+    permissions:
+      contents: read
+      issues: write
+    with:
+      assignee: your-login
+```
+
+`workflows:` takes the watched workflows' `name:`s. GitHub only starts a `workflow_run` workflow
+from the copy on the default branch, so it does nothing until it's merged.
+
 ## Ralph loop
 
 `devtool ralph` works through a milestone's issues unattended, one fresh Claude session per
