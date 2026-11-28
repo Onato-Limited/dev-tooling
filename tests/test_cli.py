@@ -1,4 +1,5 @@
 import io
+import json
 import tomllib
 from pathlib import Path
 
@@ -30,8 +31,19 @@ def test_an_unknown_command_exits_2_and_lists_the_commands(capsys):
         "choose from pr-size, pr-shape, protected-paths, codeowners, required-checks, "
         "secrets-report, "
         "review-verdict, review-comment, review-prompt, review-threads, merge-when-green, "
-        "main-audit" in err
+        "main-audit, main-alarm, ralph" in err
     )
+
+
+def test_main_alarm_runs_from_the_cli(tmp_path, capsys):
+    event = tmp_path / "event.json"
+    run = {"name": "build", "conclusion": "success"}
+    event.write_text(json.dumps({"workflow_run": run, "repository": {"default_branch": "main"}}))
+
+    code = main(["main-alarm", "--repo", "o/r", "--event", str(event), "--assignee", "owner"])
+
+    assert code == 0
+    assert capsys.readouterr().out == "main-alarm: `build` ended `success`; no alarm.\n"
 
 
 def test_pr_size_runs_on_the_numstat_from_stdin_and_returns_its_exit_code(monkeypatch, capsys):

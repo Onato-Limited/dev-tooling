@@ -43,7 +43,21 @@ class Violation:
     fix: str
 
 
+@dataclass(frozen=True)
+class Wording:
+    command: str
+    title: str
+    opening: str
+    again: str
+
+
 LABEL = "policy-violation"
+AUDIT = Wording(
+    "main-audit",
+    "main-audit: a push to main bypassed the policy",
+    "A push to main broke the policy:",
+    "Another push:",
+)
 # A push that creates the branch has no commit before it.
 CREATED = "0" * 40
 REFUSED_FIX = (
@@ -165,30 +179,29 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, rest: Rest = gh_rest) -> in
             return 0
         alarm = report(violations, args.run_url)
         print(alarm)
-        print(raise_alarm(args.repo, alarm, args.assignee, rest))
+        print(raise_alarm(args.repo, alarm, args.assignee, rest, AUDIT))
     except GitHubError as error:
         print(f"main-audit: GitHub refused: {error}")
         print(REFUSED_FIX)
     return 1
 
 
-def raise_alarm(repo: str, alarm: str, assignee: str, rest: Rest) -> str:
+def raise_alarm(repo: str, alarm: str, assignee: str, rest: Rest, wording: Wording) -> str:
     """Comment on the open policy-violation issue, or open one; say which."""
     already = rest("GET", f"repos/{repo}/issues?labels={LABEL}&state=open")
     if already:
         number = already[0]["number"]
-        rest(
-            "POST", f"repos/{repo}/issues/{number}/comments", {"body": f"Another push:\n\n{alarm}"}
-        )
-        return f"main-audit: commented on #{number}."
+        comment = {"body": f"{wording.again}\n\n{alarm}"}
+        rest("POST", f"repos/{repo}/issues/{number}/comments", comment)
+        return f"{wording.command}: commented on #{number}."
     issue = {
-        "title": "main-audit: a push to main bypassed the policy",
-        "body": f"A push to main broke the policy:\n\n{alarm}",
+        "title": wording.title,
+        "body": f"{wording.opening}\n\n{alarm}",
         "labels[]": LABEL,
         "assignees[]": assignee,
     }
     opened = rest("POST", f"repos/{repo}/issues", issue)
-    return f"main-audit: opened #{opened['number']} for {assignee}."
+    return f"{wording.command}: opened #{opened['number']} for {assignee}."
 
 
 def report(violations: list[Violation], run_url: str) -> str:

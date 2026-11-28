@@ -4,6 +4,7 @@ from importlib.metadata import version
 
 from devtool import (
     codeowners,
+    main_alarm,
     main_audit,
     merge_when_green,
     pr_shape,
@@ -31,6 +32,7 @@ COMMANDS = {
     "review-threads": review_threads,
     "merge-when-green": merge_when_green,
     "main-audit": main_audit,
+    "main-alarm": main_alarm,
     "ralph": ralph_command,
 }
 
