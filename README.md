@@ -121,8 +121,9 @@ whose job `approval-checks: false` turns off, and says which check to list inste
 same for any job a caller's input turns off, so a list that names one fails from this release.
 
 `approval.yml` leaves out `edited`, which would re-run both jobs on every title or body edit.
-GitHub also sends `edited` when a PR's base branch changes, so after a retarget push a commit or
-re-run the approval jobs, since `size` and `codeowners` were judged against the old base.
+GitHub also sends `edited` when a PR's base branch changes, so after a retarget push a commit:
+`size` and `codeowners` were judged against the old base. Re-running them doesn't help, because a
+re-run replays the original event, old base included.
 
 `required-checks` reads your workflows the way GitHub names checks: a job's `name:`, or its id; a
 job that calls a workflow reports `<job> / <called job>` for each called job, fetching the called
