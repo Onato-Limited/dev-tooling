@@ -5,9 +5,12 @@ permissions: {}
 jobs:
   threads:
     runs-on: ubuntu-latest
-    # No concurrency group: a review fires an event per inline comment at once, and a cancelled
-    # run blocks branch protection until it is re-run. Each run reads the threads live; only one
-    # that read just before a resolve reports stale, and the next review event's run corrects it.
+    # A review and its replies fire several events at once; each run reads the threads live, so
+    # only the newest is worth its billed minute. A cancelled run would block a required check,
+    # which is why this one must never be required.
+    concurrency:
+      group: review-threads-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: read
