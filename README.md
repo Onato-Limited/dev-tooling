@@ -71,7 +71,10 @@ jobs:
 | `pr-shape` | A title that isn't a conventional commit or `Structural: …`; a body that closes no issue (`Closes #12`, or any GitHub closing keyword); added lines matching `concurrency-pattern` without a `## Concurrency notes` section | `concurrency-pattern` (a regex, none by default, so that rule is off), `concurrency-paths` (gitignore-style, one per line, default all files) |
 
 An oversized PR is a warning you can accept: approve the PR, as `approver`, in GitHub's review
-UI. Where `main` is protected, turn on "Dismiss stale pull request approvals when new commits are
+UI. The review starts a run whose `size` passes, but where `main` is protected the earlier
+`pull_request` run's failed `size` keeps blocking the merge: re-run that failed job too (Re-run
+failed jobs, or `gh run rerun <run-id> --failed`). The same goes for `codeowners`. With
+merge-when-green the approval alone is enough. Where `main` is protected, turn on "Dismiss stale pull request approvals when new commits are
 pushed", so a later push needs a fresh approval. GitHub doesn't let you approve your own PR, so
 an oversized PR you opened yourself is split, or merged by an admin. A PR of yours that changes
 files you own needs another owner's approval, or an admin's merge. A merge past a red check makes

@@ -183,10 +183,14 @@ def test_each_message_reaches_stdout_before_the_notify_command_runs(monkeypatch)
     assert seen == [["one\n"]]
 
 
-def test_a_resumed_session_leaves_checks_that_failed_before_the_approval():
+def test_a_resumed_session_re_runs_the_checks_that_failed_before_the_approval():
+    text = " ".join(prompt_text().split())
+
     assert (
-        "That session doesn't re-run a `size` or `codeowners` run that failed before the "
-        "approval: the approving review starts them again." in prompt_text()
+        "That session re-runs each `pull_request` run whose `size` or `codeowners` failed before "
+        "the approval (`gh run rerun <run-id> --failed`): the approving review's own run passes, "
+        "but where `main` is protected the earlier failure keeps blocking the merge until it is "
+        "re-run." in text
     )
 
 
