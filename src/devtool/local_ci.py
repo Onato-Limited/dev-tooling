@@ -135,22 +135,56 @@ def workflow_files(ref: str) -> list[str]:
     return sorted(path for path in result.stdout.split("\0") if path.endswith((".yml", ".yaml")))
 
 
+LOCAL = re.compile(r"^\./\.github/workflows/([\w.-]+)$")
+
+
+def is_dev_tooling(ref: str) -> bool:
+    """Whether the base is dev-tooling itself. A pyproject.toml it can't read says it isn't."""
+    try:
+        project = tomllib.loads(read_at(ref, "pyproject.toml") or "").get("project")
+    except tomllib.TOMLDecodeError:
+        return False
+    return isinstance(project, dict) and project.get("name") == "devtool"
+
+
+def called_workflow(uses: str, ref: str, here_is_dev_tooling: bool) -> tuple[str, str] | None:
+    """The dev-tooling workflow file a `uses:` calls, and the ref it's called at."""
+    match = DEV_TOOLING.match(uses)
+    if match:
+        return match.group(1), match.group(2)
+    # dev-tooling calls its own workflows by path; anywhere else, a same-named file isn't them.
+    match = LOCAL.match(uses)
+    if match and here_is_dev_tooling:
+        return match.group(1), ref
+    return None
+
+
 def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:
     """Each check a dev-tooling job reports on a PR, by name, with what it would run."""
     planned: dict[str, Devtool | Unplannable] = {}
+    here_is_dev_tooling = is_dev_tooling(ref)
     for path in workflow_files(ref):
         workflow = yaml.safe_load(read_at(ref, path) or "") or {}
         if not runs_on_pull_requests(workflow):
             continue
         for job_id, job in (workflow.get("jobs") or {}).items():
-            match = DEV_TOOLING.match(str(job.get("uses", "")))
-            if not match or match.group(1) not in JOBS:
+            call = called_workflow(str(job.get("uses", "")), ref, here_is_dev_tooling)
+            if not call or call[0] not in JOBS:
                 continue
-            called = JOBS[match.group(1)]
-            given = {key: str(value) for key, value in (job.get("with") or {}).items()}
+            file, called_at = call
+            called = JOBS[file]
+            # A key with no value is null in YAML, and arrives on GitHub as empty.
+            given = {
+                key: "" if value is None else str(value)
+                for key, value in (job.get("with") or {}).items()
+            }
             for called_job, spec in called.jobs.items():
                 name = f"{job_label(job_id, job)} / {called_job}"
-                computed = [key for key in spec.flags if EXPRESSION.search(given.get(key, ""))]
+                computed = [
+                    key
+                    for key, flag in spec.flags.items()
+                    if flag and EXPRESSION.search(given.get(key, ""))
+                ]
                 if computed:
                     planned[name] = Unplannable(
                         f"{path.rsplit('/', 1)[-1]} sets `{computed[0]}` from an expression, "
@@ -158,12 +192,16 @@ def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:
                     )
                     continue
                 inputs = {key: given.get(key, called.defaults[key]) for key in spec.flags}
-                planned[name] = Devtool(match.group(1), match.group(2), spec, inputs)
+                planned[name] = Devtool(file, called_at, spec, inputs)
     return planned
 
 
 class NoRequiredChecks(Exception):
     pass
+
+
+class BadToml(Exception):
+    """local-ci.toml doesn't parse; the message is what tomllib said."""
 
 
 def plan(ref: str) -> list[tuple[str, Devtool | Shell | Unplannable]]:
@@ -172,12 +210,21 @@ def plan(ref: str) -> list[tuple[str, Devtool | Shell | Unplannable]]:
     if listed is None:
         raise NoRequiredChecks
     required = parse_required(listed)
-    own = tomllib.loads(read_at(ref, TOML) or "").get("checks", {})
+    try:
+        own = tomllib.loads(read_at(ref, TOML) or "").get("checks", {})
+    except tomllib.TOMLDecodeError as error:
+        raise BadToml(str(error)) from error
     jobs = dev_tooling_jobs(ref)
     planned: list[tuple[str, Devtool | Shell | Unplannable]] = []
     for name in required:
         if name in jobs:
             planned.append((name, jobs[name]))
+        elif name in own and not isinstance(own[name], str):
+            wrong = (
+                f"its command in {TOML} isn't a string. Write it as one shell command, such as "
+                f'`"{name}" = "make test"`.'
+            )
+            planned.append((name, Unplannable(wrong)))
         elif name in own:
             planned.append((name, Shell(own[name])))
         else:
@@ -197,6 +244,9 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
 
     try:
         planned = plan(args.base)
+    except BadToml as error:
+        print(f"Can't read {TOML} at {args.base}: {error}")
+        return 1
     except NoRequiredChecks:
         print(f"No .github/required-checks at {args.base}. Check --base, and the file.")
         return 1
