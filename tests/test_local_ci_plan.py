@@ -1,3 +1,4 @@
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -66,7 +67,7 @@ def test_a_dev_tooling_job_plans_its_command_with_the_callers_inputs(repo, capsy
 
     assert plan(capsys) == (
         0,
-        "policy / size: size from pr-policy.yml@v2 (limit=300, approver=owner)\n",
+        "policy / size: pr-size --limit 300 --approver owner (pr-policy.yml@v2)\n",
     )
 
 
@@ -78,7 +79,7 @@ def test_with_no_with_the_called_workflows_defaults_are_used(repo, capsys):
         }
     )
 
-    assert plan(capsys) == (0, "policy / size: size from pr-policy.yml@v2 (limit=400)\n")
+    assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
 
 
 def test_a_repos_own_check_plans_its_command_from_local_ci_toml(repo, capsys):
@@ -122,7 +123,7 @@ def test_a_caller_job_with_a_name_maps_under_that_name(repo, capsys):
         }
     )
 
-    assert plan(capsys) == (0, "Policy / size: size from pr-policy.yml@v2 (limit=400)\n")
+    assert plan(capsys) == (0, "Policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
 
 
 def test_an_input_set_from_an_expression_is_refused(repo, capsys):
@@ -138,6 +139,35 @@ def test_an_input_set_from_an_expression_is_refused(repo, capsys):
         "policy / size: pr.yml sets `limit` from an expression, which local-ci can't work out. "
         "Give it a literal value.\n",
     )
+
+
+def test_a_base_with_no_required_checks_fails_naming_the_ref(repo, capsys):
+    repo({"README.md": "a\n"})
+
+    assert plan(capsys) == (1, "No .github/required-checks at main. Check --base, and the file.\n")
+
+
+def test_without_plan_it_runs_nothing_and_exits_2(repo, capsys):
+    repo({".github/required-checks": "build\n"})
+
+    with pytest.raises(SystemExit) as exit_:
+        main(["--base", "main"])
+
+    assert exit_.value.code == 2
+    assert "the following arguments are required: --plan" in capsys.readouterr().err
+
+
+def test_workflows_are_found_from_a_subdirectory(repo, capsys):
+    root = repo(
+        {
+            ".github/workflows/pr.yml": caller(),
+            ".github/required-checks": "policy / size\n",
+            "src/a.txt": "a\n",
+        }
+    )
+    os.chdir(root / "src")
+
+    assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
 
 
 def test_a_workflow_that_doesnt_run_on_pull_requests_isnt_planned(repo, capsys):
@@ -169,8 +199,8 @@ def test_each_required_name_is_planned_in_the_lists_order(repo, capsys):
     assert plan(capsys) == (
         0,
         "build: $ make test\n"
-        "approval / codeowners: codeowners from pr-approval.yml@v2\n"
-        "policy / secrets: secrets from pr-policy.yml@v2\n",
+        "approval / codeowners: codeowners (pr-approval.yml@v2)\n"
+        "policy / secrets: gitleaks + secrets-report (pr-policy.yml@v2)\n",
     )
 
 
@@ -189,7 +219,7 @@ def test_the_table_of_dev_toolings_jobs_matches_its_workflow(file):
     assert set(table.jobs) == set(workflow["jobs"])
     for job_id, job in workflow["jobs"].items():
         assert "name" not in job, f"{file}'s {job_id} is named, so its check isn't its id"
-        assert set(table.jobs[job_id]) == inputs_read(job), f"{file}'s {job_id}"
+        assert set(table.jobs[job_id].flags) == inputs_read(job), f"{file}'s {job_id}"
     assert table.defaults == {key: str(spec.get("default", "")) for key, spec in declared.items()}
 
 
@@ -224,6 +254,22 @@ def test_a_multi_line_input_prints_on_one_line(repo, capsys):
 
     assert plan(capsys) == (
         0,
-        "policy / protected-paths: protected-paths from pr-policy.yml@v2 "
-        "(protected-paths=legacy/\\nvendor/)\n",
+        "policy / protected-paths: protected-paths --patterns 'legacy/\\nvendor/' "
+        "(pr-policy.yml@v2)\n",
+    )
+
+
+def test_the_review_plans_its_options_and_leaves_out_github_only_inputs(repo, capsys):
+    with_ = {"model": "m", "allowed-bots": "some-app"}
+    repo(
+        {
+            ".github/workflows/pr.yml": caller(with_, job="claude", workflow="claude-review.yml"),
+            ".github/required-checks": "claude / review\n",
+        }
+    )
+
+    assert plan(capsys) == (
+        0,
+        "claude / review: review-prompt + claude -p --model m --effort high "
+        "--standards CODING_STANDARDS.md --spec SPEC.md (claude-review.yml@v2)\n",
     )
