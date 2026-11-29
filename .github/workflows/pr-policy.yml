@@ -22,9 +22,16 @@ on:
         description: Gitignore-style patterns, one per line, limiting where the pattern applies
         type: string
         default: ""
+      approval-checks:
+        description: Run size and codeowners here; false when the caller runs pr-approval.yml
+        type: boolean
+        default: true
 permissions: {}
 jobs:
+  # size and codeowners are pr-approval.yml's jobs too, step for step (tests check it), so a
+  # caller can run them on review events without re-running the rest.
   size:
+    if: ${{ inputs.approval-checks }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -102,6 +109,7 @@ jobs:
           | uv run --quiet --frozen --no-dev --project .devtool devtool protected-paths
           --patterns "$PATTERNS"
   codeowners:
+    if: ${{ inputs.approval-checks }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

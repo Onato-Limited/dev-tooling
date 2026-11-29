@@ -77,6 +77,47 @@ an oversized PR you opened yourself is split, or merged by an admin. A PR of you
 files you own needs another owner's approval, or an admin's merge. A merge past a red check makes
 the [main audit](#main-audit) open a `policy-violation` issue; close it with a comment saying why.
 
+### Running size and codeowners on their own
+
+Every review, a reply to a thread included, re-runs every job above, and GitHub bills each job as
+at least a minute. Only `size` and `codeowners` read reviews, so a private repo can run those two
+from `pr-approval.yml`, on reviews too, and the rest on `pull_request` only:
+
+```yaml
+# .github/workflows/approval.yml
+# The name is what merge-when-green's workflow_run lists.
+name: approval
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  pull_request_review:
+    types: [submitted, dismissed]
+jobs:
+  approval:
+    uses: Onato-Limited/dev-tooling/.github/workflows/pr-approval.yml@v2
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      approver: <login>
+```
+
+In the same PR:
+- `pr.yml` drops `pull_request_review` and passes `approval-checks: false`, which skips its
+  `size` and `codeowners` jobs;
+- `.github/required-checks`, and `main`'s required status checks if it's protected, swap
+  `policy / size` and `policy / codeowners` for `approval / size` and `approval / codeowners`;
+- merge-when-green's `workflow_run` lists `approval`, the workflow's `name:`, beside your other
+  workflows.
+
+A skipped check counts as passing, so `required-checks` fails while the list still names a check
+whose job `approval-checks: false` turns off, and says which check to list instead. It does the
+same for any job a caller's input turns off, so a list that names one fails from this release.
+
+`approval.yml` leaves out `edited`, which would re-run both jobs on every title or body edit.
+GitHub also sends `edited` when a PR's base branch changes, so after a retarget push a commit or
+re-run the approval jobs, since `size` and `codeowners` were judged against the old base.
+
 `required-checks` reads your workflows the way GitHub names checks: a job's `name:`, or its id; a
 job that calls a workflow reports `<job> / <called job>` for each called job, fetching the called
 workflow at its ref when it is in another repo. Jobs in workflows that don't run on `pull_request`

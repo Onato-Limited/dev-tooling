@@ -1,0 +1,115 @@
+name: pr-approval
+# pr-policy's size and codeowners jobs on their own. They are the only policy checks a review can
+# change, so a caller runs this on pull_request_review too, and pr-policy on pull_request only,
+# with approval-checks false. A skipped check counts as passing, so that is the only safe split.
+on:
+  workflow_call:
+    inputs:
+      limit:
+        description: Most changed lines a PR may have, after `.github/pr-size-exclude`
+        type: number
+        default: 400
+      approver:
+        description: The only login whose approving review passes an oversized PR
+        type: string
+        default: ""
+permissions: {}
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The CLI comes from the same commit as this workflow, so a caller pinned at @v2 never runs
+      # a different version of the checks than the workflow it called. An empty repository would
+      # make checkout fall back to the caller's repo, so refuse that.
+      - name: Find this workflow's commit
+        env:
+          REPOSITORY: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          echo "devtool from $REPOSITORY@$SHA"
+          test -n "$REPOSITORY" && test -n "$SHA"
+      - name: Check out devtool at this workflow's commit
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .devtool
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Read the PR's reviews
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: >
+          gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[]'
+          | jq -s . > "$RUNNER_TEMP/reviews.json"
+      - name: Count changed lines
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          LIMIT: ${{ inputs.limit }}
+          APPROVER: ${{ inputs.approver }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: >
+          git -c core.quotePath=false diff -z --numstat "origin/$BASE_REF...HEAD"
+          | uv run --quiet --frozen --no-dev --project .devtool devtool pr-size
+          --limit "$LIMIT" --reviews "$RUNNER_TEMP/reviews.json" --author "$AUTHOR"
+          ${APPROVER:+--approver "$APPROVER"}
+  codeowners:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Find this workflow's commit
+        env:
+          REPOSITORY: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          echo "devtool from $REPOSITORY@$SHA"
+          test -n "$REPOSITORY" && test -n "$SHA"
+      - name: Check out devtool at this workflow's commit
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .devtool
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Read the PR's reviews
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: >
+          gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[]'
+          | jq -s . > "$RUNNER_TEMP/reviews.json"
+      # From the base branch, so a PR can't drop its own owners. GitHub reads the first of these.
+      - name: Read CODEOWNERS from the base branch
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          for path in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
+            if git show "origin/$BASE_REF:$path" > "$RUNNER_TEMP/CODEOWNERS" 2>/dev/null; then
+              echo "CODEOWNERS from $path on $BASE_REF"
+              exit 0
+            fi
+          done
+          rm -f "$RUNNER_TEMP/CODEOWNERS"
+      # --no-renames lists a moved file's old path too, so moving an owned file counts.
+      - name: Check code owners' approvals
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: >
+          git -c core.quotePath=false diff -z --name-only --no-renames "origin/$BASE_REF...HEAD"
+          | uv run --quiet --frozen --no-dev --project .devtool devtool codeowners
+          --codeowners "$RUNNER_TEMP/CODEOWNERS" --reviews "$RUNNER_TEMP/reviews.json"
+          --author "$AUTHOR"
