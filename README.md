@@ -177,8 +177,9 @@ review runs, and a skipped run counts as passing.
 ```yaml
 on:
   pull_request:
+  # Not pull_request_review_comment: a reply fires pull_request_review too, so it would only
+  # start a second billed run.
   pull_request_review:
-  pull_request_review_comment:
 jobs:
   review-threads:
     uses: Onato-Limited/dev-tooling/.github/workflows/review-threads.yml@v2
@@ -187,7 +188,8 @@ jobs:
       pull-requests: read
 ```
 
-A push, a review or a reply re-runs it, but resolving a thread starts no run. So don't make it a
+A push, a review or a reply re-runs it, and a newer run on the same PR cancels an older one.
+Resolving a thread starts no run. So don't make it a
 required check, in branch protection or in `.github/required-checks`. A run that failed while a
 thread was open would keep blocking the merge after the thread is resolved, until someone re-runs
 it. The check still runs, and its log lists what is left. Gate the merge on the threads
