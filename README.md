@@ -177,8 +177,9 @@ review runs, and a skipped run counts as passing.
 ```yaml
 on:
   pull_request:
+  # Not pull_request_review_comment: a reply fires pull_request_review too, so it would only
+  # start a second billed run.
   pull_request_review:
-  pull_request_review_comment:
 jobs:
   review-threads:
     uses: Onato-Limited/dev-tooling/.github/workflows/review-threads.yml@v2
@@ -187,7 +188,8 @@ jobs:
       pull-requests: read
 ```
 
-A push, a review or a reply re-runs it, but resolving a thread starts no run. So don't make it a
+A push, a review or a reply re-runs it, and a newer run on the same PR cancels an older one.
+Resolving a thread starts no run. So don't make it a
 required check, in branch protection or in `.github/required-checks`. A run that failed while a
 thread was open would keep blocking the merge after the thread is resolved, until someone re-runs
 it. The check still runs, and its log lists what is left. Gate the merge on the threads
@@ -213,7 +215,17 @@ workflows. Give the app read and write access to Contents, Pull requests and Wor
 access to Checks and Commit statuses. It needs Workflows to merge a PR that changes
 `.github/workflows`. Install the app on the repo, and keep its private key in an Actions secret.
 
-Every run checks all labelled PRs, so it can be triggered by anything that might make a PR ready:
+Every run checks all labelled PRs, so it can be triggered by anything that might make a PR ready.
+GitHub bills each job that starts as at least a minute, so the job doesn't start for an event that
+can't make a labelled PR mergeable:
+- an event on a PR without the label, or adding some other label to one;
+- a comment on an issue;
+- a `workflow_run` that didn't succeed, or ran for no PR other than for a push to the default
+  branch (a fork, or a scheduled or manual run).
+
+Every other event starts it, `status` and `push` included. A successful run for a push to the
+default branch starts it too, so after one PR merges, the PRs left behind `main` are updated then, not at the
+next scheduled run.
 
 ```yaml
 on:
@@ -227,8 +239,9 @@ on:
     workflows: [ci, policy]
     types: [completed]
   # Resolving a thread starts no run, so this catches it, and anything else that was missed.
+  # Every scheduled run is billed, so it runs hourly; every 15 minutes costs 96 minutes a day.
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "0 * * * *"
 jobs:
   merge-when-green:
     uses: Onato-Limited/dev-tooling/.github/workflows/merge-when-green.yml@v2
