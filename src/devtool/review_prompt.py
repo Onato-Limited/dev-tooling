@@ -9,7 +9,15 @@ from pathlib import Path, PurePosixPath
 from string import Template
 from typing import TextIO
 
-from devtool.review_threads import Query, QueryError, by_reviewer, gh_graphql, login, threads
+from devtool.review_threads import (
+    REVIEWER,
+    Query,
+    QueryError,
+    by_reviewer,
+    gh_graphql,
+    login,
+    threads,
+)
 
 RULES_DIR = Path(".review-rules")
 
@@ -28,9 +36,11 @@ def includes(review: str) -> list[str]:
     return [p for p in paths if ".." not in PurePosixPath(p).parts]
 
 
-def earlier_threads(repo: str, pr: int, query: Query) -> str:
+def earlier_threads(repo: str, pr: int, query: Query, reviewers: tuple[str, ...]) -> str:
     """The reviewer's earlier threads on the PR, each with its replies, as a Markdown list."""
-    found = [t for t in threads(repo, pr, query) if by_reviewer(t["comments"]["nodes"][0])]
+    found = [
+        t for t in threads(repo, pr, query) if by_reviewer(t["comments"]["nodes"][0], reviewers)
+    ]
     if not found:
         return "No earlier review threads."
     lines = []
@@ -52,6 +62,11 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
     parser.add_argument("--pr", type=int, required=True, help="the PR number")
     parser.add_argument("--standards", default="CODING_STANDARDS.md", help="required")
     parser.add_argument("--spec", default="SPEC.md", help="used if the base branch has it")
+    parser.add_argument(
+        "--reviewer",
+        action="append",
+        help="the app login (a Bot) whose threads are the review's; repeatable, `claude` if none",
+    )
     args = parser.parse_args(argv)
 
     if from_base(args.base, args.standards) is None:
@@ -76,7 +91,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
         if path == "REVIEW.md":
             pending += includes(text)
     try:
-        earlier = earlier_threads(args.repo, args.pr, query)
+        earlier = earlier_threads(args.repo, args.pr, query, tuple(args.reviewer or [REVIEWER]))
     except QueryError as error:
         print(f"Review: can't read PR #{args.pr}'s review threads: {error}", file=sys.stderr)
         print(

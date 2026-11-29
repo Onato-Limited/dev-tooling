@@ -110,6 +110,32 @@ def test_a_user_account_named_like_the_reviewer_is_not_an_earlier_finding(repo, 
     assert "No earlier review threads.\n" in capsys.readouterr().out
 
 
+def test_a_named_reviewer_apps_threads_are_earlier_findings_and_claudes_no_longer(repo, capsys):
+    repo({"CODING_STANDARDS.md": "Rule 1.\n"})
+    app = review_thread("a.py", 1, [comment("my-app", "[Spec] hard: from the app", kind="Bot")])
+    claude = review_thread("b.py", 2, [comment("claude", "[Spec] hard: from claude", kind="Bot")])
+    person = review_thread("c.py", 3, [comment("my-app", "[Spec] hard: a person")])
+
+    run("--reviewer", "my-app", query=serving(app, claude, person))
+
+    out = capsys.readouterr().out
+    assert "- `a.py:1`, open\n  - my-app: [Spec] hard: from the app\n" in out
+    assert "from claude" not in out
+    assert "a person" not in out
+
+
+def test_reviewer_can_be_given_more_than_once(repo, capsys):
+    repo({"CODING_STANDARDS.md": "Rule 1.\n"})
+    app = review_thread("a.py", 1, [comment("my-app", "[Spec] hard: from the app", kind="Bot")])
+    claude = review_thread("b.py", 2, [comment("claude", "[Spec] hard: from claude", kind="Bot")])
+
+    run("--reviewer", "my-app", "--reviewer", "claude", query=serving(app, claude))
+
+    out = capsys.readouterr().out
+    assert "from the app" in out
+    assert "from claude" in out
+
+
 def test_a_thread_whose_first_author_was_deleted_is_not_an_earlier_finding(repo, capsys):
     repo({"CODING_STANDARDS.md": "Rule 1.\n"})
     deleted = review_thread("w.yml", 5, [{"author": None, "body": "Hm", "url": "u"}])
