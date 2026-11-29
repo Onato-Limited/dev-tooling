@@ -146,15 +146,17 @@ def input_defaults(workflow: dict) -> dict:
     return {k: v.get("default") for k, v in ((declared or {}).get("inputs") or {}).items()}
 
 
-# A check its caller's inputs turn off: the input, what turned it off, the called workflow.
-Off = tuple[str, str, str]
+# A check its caller's inputs turn off: the input, what turned it off, the called workflow, and
+# the workflow whose `with:` it is read from.
+Off = tuple[str, str, str, str]
 
 
 def job_names(
-    workflow: dict, source: Source, given: dict | None = None, file: str = ""
+    workflow: dict, source: Source, file: str, given: dict | None = None, caller: str = ""
 ) -> tuple[list[str], dict[str, Off]]:
     """The checks a workflow's jobs report; a job calling a workflow reports one per called job.
-    Also the checks of jobs their caller's inputs turn off."""
+    Also the checks of jobs their caller's inputs turn off. `file` is this workflow's file name,
+    `caller` the one whose `with:` gave `given`."""
     names, off = [], {}
     defaults = input_defaults(workflow)
     for job_id, job in workflow.get("jobs", {}).items():
@@ -162,11 +164,13 @@ def job_names(
         # Only a called workflow's inputs come from its caller; read directly, its jobs are left
         # alone, as `inputs` is empty on a pull_request run whatever the default says.
         if given is not None and (switch := switched_off(job, defaults, given)):
-            off[name] = (*switch, file)
+            off[name] = (*switch, file, caller)
         elif "uses" in job:
             called, called_from = source.load(job["uses"])
             called_file = PurePosixPath(job["uses"].split("@", 1)[0]).name
-            inner, inner_off = job_names(called, called_from, job.get("with") or {}, called_file)
+            inner, inner_off = job_names(
+                called, called_from, called_file, job.get("with") or {}, file
+            )
             names += [f"{name} / {called_name}" for called_name in inner]
             off |= {f"{name} / {called_name}": why for called_name, why in inner_off.items()}
         else:
@@ -174,8 +178,8 @@ def job_names(
     return names, off
 
 
-def turned_off(name: str, caller: str, off: Off, existing: set[str]) -> str:
-    switch, by, called = off
+def turned_off(name: str, off: Off, existing: set[str], required: list[str]) -> str:
+    switch, by, called, caller = off
     if by == "undeclared":
         why = (
             f"{called}'s job reads `inputs.{switch}`, which {called} doesn't declare, so the job "
@@ -190,23 +194,25 @@ def turned_off(name: str, caller: str, off: Off, existing: set[str]) -> str:
         why = f"{caller} turns its job off with `{switch}: false`, so it's skipped"
     job = name.rsplit(" / ", 1)[-1]
     replacements = sorted(e for e in existing if e.rsplit(" / ", 1)[-1] == job)
-    if replacements:
-        advice = "Rename it to " + " or ".join(f"`{r}`" for r in replacements) + "."
+    listed = [r for r in replacements if r in required]
+    if listed:
+        advice = f"Remove it from .github/required-checks, since `{listed[0]}` is listed already."
+    elif replacements:
+        names = " or ".join(f"`{r}`" for r in replacements)
+        advice = f"In .github/required-checks, rename it to {names}."
     else:
         advice = "Remove the name from .github/required-checks, or list the check that replaces it."
     return f"{name}: {why}, and a skipped check passes. {advice}"
 
 
-def check_names(
-    root: Path, fetch: Fetch
-) -> tuple[set[str], dict[str, str], dict[str, tuple[str, Off]]]:
+def check_names(root: Path, fetch: Fetch) -> tuple[set[str], dict[str, str], dict[str, Off]]:
     """The checks jobs report on PRs, the jobs that never do with their workflow file, and the
-    jobs a caller turns off, with its file and the input."""
+    jobs their callers' inputs turn off."""
     on_prs, elsewhere, off = set(), {}, {}
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         workflow = yaml.safe_load(path.read_text())
         try:
-            names, switched = job_names(workflow, Source(root, fetch))
+            names, switched = job_names(workflow, Source(root, fetch), path.name)
         except Unreadable as error:
             error.caller = path.name
             raise
@@ -217,7 +223,7 @@ def check_names(
                 elsewhere[name] = path.name
         # Off a PR, a turned-off job never reports anyway, which is the truer message.
         if runs_on_pull_requests(workflow):
-            off |= {name: (path.name, why) for name, why in switched.items()}
+            off |= switched
         else:
             elsewhere |= dict.fromkeys(switched, path.name)
     return on_prs, elsewhere, off
@@ -252,7 +258,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, fetch: Fetch = gh_fetch) ->
     for name in unmatched:
         label = find(name, elsewhere)
         if name in off:
-            print(turned_off(name, *off[name], existing))
+            print(turned_off(name, off[name], existing, required))
         elif label is not None:
             print(
                 f"{name}: a job in {elsewhere[label]}, which doesn't run on pull requests, "
