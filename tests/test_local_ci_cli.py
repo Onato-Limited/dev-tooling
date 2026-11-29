@@ -1,0 +1,83 @@
+import json
+import subprocess
+
+import pytest
+
+from devtool import local_ci, local_ci_run
+from devtool.local_ci_run import GhForge, PullRequest
+from devtool.merge_when_green import GitHubError
+
+
+class FakeGh:
+    """`gh` as GhForge runs it: each command's output, by the start of its arguments."""
+
+    def __init__(self, outputs, fail=None):
+        self.outputs, self.fail = outputs, fail
+        self.calls = []
+
+    def __call__(self, args, **kwargs):
+        self.calls.append(args)
+        if self.fail:
+            return subprocess.CompletedProcess(args, 1, "", self.fail)
+        key = next(k for k in self.outputs if " ".join(args[1:]).startswith(k))
+        return subprocess.CompletedProcess(args, 0, self.outputs[key], "")
+
+
+PR_JSON = json.dumps(
+    {
+        "number": 7,
+        "headRefOid": "abc1234",
+        "baseRefName": "main",
+        "author": {"login": "app/loop-app"},
+        "title": "t",
+        "body": "b",
+    }
+)
+
+
+def test_ghforge_reads_the_pr_its_repository_and_who_is_running_it_through_gh():
+    gh = FakeGh({"pr view 7": PR_JSON, "repo view": "o/r\n", "api user": "owner\n"})
+    forge = GhForge(run=gh)
+
+    assert forge.pull(7) == PullRequest(7, "o/r", "abc1234", "main", "app/loop-app", "t", "b")
+    assert forge.viewer() == "owner"
+
+
+def test_ghforge_raises_what_gh_said():
+    with pytest.raises(GitHubError, match="no pull requests found"):
+        GhForge(run=FakeGh({}, fail="no pull requests found")).pull(7)
+
+
+def test_ghforge_fetches_files_and_queries_through_gh():
+    gh = FakeGh({"api -H": "on: push\n", "api graphql": '{"data": {"viewer": {"login": "o"}}}'})
+    forge = GhForge(run=gh)
+
+    assert forge.fetch("o/r", ".github/workflows/x.yml", "v2") == "on: push\n"
+    assert forge.query("{viewer{login}}", {}) == {"viewer": {"login": "o"}}
+    assert [call[:2] for call in gh.calls] == [["gh", "api"], ["gh", "api"]]
+
+
+def test_local_ci_with_a_pr_number_runs_its_checks_through_github(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        local_ci_run, "run", lambda number, forge: seen.append((number, forge)) or 0
+    )
+
+    assert local_ci.main(["7"]) == 0
+    assert seen[0][0] == 7
+    assert isinstance(seen[0][1], GhForge)
+
+
+def test_with_neither_a_pr_nor_plan_it_runs_nothing_and_exits_2(capsys):
+    with pytest.raises(SystemExit) as exit_:
+        local_ci.main([])
+
+    assert exit_.value.code == 2
+    assert "give a PR number to run its checks, or --plan" in capsys.readouterr().err
+
+
+def test_a_pr_github_cant_read_fails_with_its_message(monkeypatch, capsys):
+    monkeypatch.setattr(local_ci_run, "GhForge", lambda: GhForge(run=FakeGh({}, fail="not found")))
+
+    assert local_ci.main(["7"]) == 1
+    assert capsys.readouterr().out == "Can't read PR #7: not found\n"

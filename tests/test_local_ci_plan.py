@@ -142,16 +142,6 @@ def test_a_base_with_no_required_checks_fails_naming_the_ref(repo, capsys):
     assert plan(capsys) == (1, "No .github/required-checks at main. Check --base, and the file.\n")
 
 
-def test_without_plan_it_runs_nothing_and_exits_2(repo, capsys):
-    repo({".github/required-checks": "build\n"})
-
-    with pytest.raises(SystemExit) as exit_:
-        main(["--base", "main"])
-
-    assert exit_.value.code == 2
-    assert "the following arguments are required: --plan" in capsys.readouterr().err
-
-
 def test_workflows_are_found_from_a_subdirectory(repo, capsys):
     root = repo(
         {

@@ -11,6 +11,7 @@ from typing import TextIO
 
 import yaml
 
+from devtool.merge_when_green import GitHubError
 from devtool.required_checks import EXPRESSION, job_label, parse_required, runs_on_pull_requests
 
 DEV_TOOLING = re.compile(r"^Onato-Limited/dev-tooling/\.github/workflows/([\w.-]+)@(.+)$")
@@ -235,12 +236,23 @@ def plan(ref: str) -> list[tuple[str, Devtool | Shell | Unplannable]]:
 
 def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     parser = argparse.ArgumentParser(prog="devtool local-ci", description=__doc__)
-    # Required until local-ci can run the checks, so no call passes having run none.
+    parser.add_argument("pr", type=int, nargs="?", help="the PR whose checks to run")
+    parser.add_argument("--plan", action="store_true", help="print each check's command, and stop")
     parser.add_argument(
-        "--plan", action="store_true", required=True, help="print each check's command, and stop"
+        "--base", default="origin/HEAD", help="--plan's ref to read the checks from"
     )
-    parser.add_argument("--base", default="origin/HEAD", help="the ref to read the checks from")
     args = parser.parse_args(argv)
+    if not args.plan:
+        if args.pr is None:
+            parser.error("give a PR number to run its checks, or --plan")
+        # Imported here, since local_ci_run builds on this module.
+        from devtool import local_ci_run
+
+        try:
+            return local_ci_run.run(args.pr, local_ci_run.GhForge())
+        except GitHubError as error:
+            print(f"Can't read PR #{args.pr}: {error}")
+            return 1
 
     try:
         planned = plan(args.base)
