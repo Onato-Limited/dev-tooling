@@ -121,35 +121,64 @@ class Source:
             raise Unreadable(f"{repository}/{path}@{ref}", str(error)) from error
 
 
-def job_names(workflow: dict, source: Source) -> list[str]:
-    """The checks a workflow's jobs report; a job calling a workflow reports one per called job."""
-    names = []
+# A job whose `if:` is just one of its workflow's inputs: its caller can turn it off.
+SWITCH = re.compile(r"^\s*(?:\$\{\{)?\s*inputs\.([\w-]+)\s*(?:\}\})?\s*$")
+
+
+def switched_off(job: dict, inputs: dict) -> str | None:
+    """The input that turns this job off, or None when it runs."""
+    match = SWITCH.match(str(job.get("if", "")))
+    if match and not inputs.get(match.group(1), True):
+        return match.group(1)
+    return None
+
+
+def input_values(workflow: dict, given: dict) -> dict:
+    triggers = workflow.get("on", workflow.get(True))
+    declared = (triggers or {}).get("workflow_call") if isinstance(triggers, dict) else None
+    defaults = {k: v.get("default") for k, v in ((declared or {}).get("inputs") or {}).items()}
+    return {**defaults, **given}
+
+
+def job_names(
+    workflow: dict, source: Source, inputs: dict | None = None
+) -> tuple[list[str], dict[str, str]]:
+    """The checks a workflow's jobs report; a job calling a workflow reports one per called job.
+    Also the checks of jobs their caller's inputs turn off, with the input that does it."""
+    names, off = [], {}
+    values = input_values(workflow, inputs or {})
     for job_id, job in workflow.get("jobs", {}).items():
         name = job_label(job_id, job)
-        if "uses" in job:
+        if switch := switched_off(job, values):
+            off[name] = switch
+        elif "uses" in job:
             called, called_from = source.load(job["uses"])
-            names += [f"{name} / {called_name}" for called_name in job_names(called, called_from)]
+            inner, inner_off = job_names(called, called_from, job.get("with") or {})
+            names += [f"{name} / {called_name}" for called_name in inner]
+            off |= {f"{name} / {called_name}": why for called_name, why in inner_off.items()}
         else:
             names.append(name)
-    return names
+    return names, off
 
 
-def check_names(root: Path, fetch: Fetch) -> tuple[set[str], dict[str, str]]:
-    """The checks jobs report on PRs, and the jobs that never do, with their workflow file."""
-    on_prs, elsewhere = set(), {}
+def check_names(root: Path, fetch: Fetch) -> tuple[set[str], dict[str, str], dict[str, tuple]]:
+    """The checks jobs report on PRs, the jobs that never do with their workflow file, and the
+    jobs a caller turns off, with its file and the input."""
+    on_prs, elsewhere, off = set(), {}, {}
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         workflow = yaml.safe_load(path.read_text())
         try:
-            names = job_names(workflow, Source(root, fetch))
+            names, turned_off = job_names(workflow, Source(root, fetch))
         except Unreadable as error:
             error.caller = path.name
             raise
+        off |= {name: (path.name, switch) for name, switch in turned_off.items()}
         for name in names:
             if runs_on_pull_requests(workflow):
                 on_prs.add(name)
             else:
                 elsewhere[name] = path.name
-    return on_prs, elsewhere
+    return on_prs, elsewhere, off
 
 
 def main(argv: list[str], stdin: TextIO = sys.stdin, fetch: Fetch = gh_fetch) -> int:
@@ -163,7 +192,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, fetch: Fetch = gh_fetch) ->
         return 1
     required = parse_required(required_file.read_text())
     try:
-        existing, elsewhere = check_names(args.root, fetch)
+        existing, elsewhere, off = check_names(args.root, fetch)
     except Unreadable as error:
         print(f"Can't read {error.target}, called by a job in {error.caller}: {error.reason}")
         print(UNREADABLE_FIX)
@@ -180,7 +209,13 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, fetch: Fetch = gh_fetch) ->
         return 0
     for name in unmatched:
         label = find(name, elsewhere)
-        if label is not None:
+        if name in off:
+            caller, switch = off[name]
+            print(
+                f"{name}: {caller} turns its job off with `{switch}: false`, so it's skipped, and "
+                "a skipped check passes. Remove it, or list the check that replaces it."
+            )
+        elif label is not None:
             print(
                 f"{name}: a job in {elsewhere[label]}, which doesn't run on pull requests, "
                 "so it never reports on a PR."

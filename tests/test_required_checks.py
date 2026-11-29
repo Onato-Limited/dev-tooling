@@ -276,3 +276,56 @@ def test_a_called_workflow_that_cannot_be_fetched_fails_naming_it_and_the_fix(tm
         "Check the job's `uses:` path and ref. A workflow in a private repo needs a token that "
         "can read it.\n"
     )
+
+
+SWITCHED = """
+on:
+  workflow_call:
+    inputs:
+      approval-checks:
+        type: boolean
+        default: true
+jobs:
+  size:
+    if: ${{ inputs.approval-checks }}
+    runs-on: ubuntu-latest
+  secrets:
+    runs-on: ubuntu-latest
+"""
+
+
+def calls_switched(with_block=""):
+    return f"""
+on: pull_request
+jobs:
+  policy:
+    uses: ./.github/workflows/policy.yml
+{with_block}"""
+
+
+def test_a_job_its_caller_turns_off_reports_no_check_and_fails_saying_which_input(
+    tmp_path, capsys
+):
+    caller = calls_switched("    with:\n      approval-checks: false\n")
+    argv = repo(tmp_path, "policy / size\npolicy / secrets\n", pr=caller, policy=SWITCHED)
+
+    code = run(argv)
+
+    assert code == 1
+    assert capsys.readouterr().out.splitlines()[0] == (
+        "policy / size: pr.yml turns its job off with `approval-checks: false`, so it's skipped, "
+        "and a skipped check passes. Remove it, or list the check that replaces it."
+    )
+
+
+def test_a_job_switched_on_by_its_inputs_default_reports_its_check(tmp_path, capsys):
+    argv = repo(tmp_path, "policy / size\n", pr=calls_switched(), policy=SWITCHED)
+
+    assert run(argv) == 0
+
+
+def test_a_job_its_caller_switches_on_reports_its_check(tmp_path, capsys):
+    caller = calls_switched("    with:\n      approval-checks: true\n")
+    argv = repo(tmp_path, "policy / size\n", pr=caller, policy=SWITCHED)
+
+    assert run(argv) == 0
