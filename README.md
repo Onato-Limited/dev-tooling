@@ -75,7 +75,8 @@ jobs:
 An oversized PR is a warning you can accept: approve the PR, as `approver`, in GitHub's review UI.
 The review starts a run whose `size` passes, but where `main` is protected the earlier
 `pull_request` run's failed `size` keeps blocking the merge: re-run that failed job too (Re-run
-failed jobs, or `gh run rerun <run-id> --failed`). The same goes for `codeowners`. With
+failed jobs, or `gh run rerun <run-id> --failed`), or have
+[approval-rerun](#re-running-them-after-an-approval) do it. The same goes for `codeowners`. With
 merge-when-green the approval alone is enough. Where `main` is protected, turn on "Dismiss stale
 pull request approvals when new commits are pushed", so a later push needs a fresh approval. GitHub
 doesn't let you approve your own PR, so an oversized PR you opened yourself is split, or merged by
@@ -155,6 +156,31 @@ Where `main` can be protected, turn on "Require review from Code Owners" and you
 The check counts an approving review from any one of a file's owners, as GitHub does. It reads
 `CODEOWNERS` from the base branch, so a PR can't drop its own owners. It can't tell who is in a
 team or behind an email, so it fails on files only those own.
+
+### Re-running them after an approval
+
+Where `main` is protected, an approval passes `size` and `codeowners` in the review's own run, but
+the PR's failed `pull_request` run of them still blocks the merge until it is re-run.
+`approval-rerun.yml` re-runs those failed jobs when someone approves:
+
+```yaml
+# .github/workflows/approval-rerun.yml
+name: approval-rerun
+on:
+  pull_request_review:
+    types: [submitted]
+jobs:
+  approval-rerun:
+    uses: Onato-Limited/dev-tooling/.github/workflows/approval-rerun.yml@v2
+    permissions:
+      actions: write
+      contents: read
+```
+
+It is a workflow of its own because it needs `actions: write`: a caller that doesn't grant that
+would fail to start any workflow whose job asks for it. A review that isn't an approval, or one on
+a fork's PR, starts no job. It re-runs only failed jobs whose check name ends in `/ size` or
+`/ codeowners`, in the PR head's `pull_request` runs. Don't list it in `.github/required-checks`.
 
 ## Claude review
 

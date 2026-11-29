@@ -3,6 +3,7 @@ import sys
 from importlib.metadata import version
 
 from devtool import (
+    approval_rerun,
     codeowners,
     local_ci,
     main_alarm,
@@ -36,6 +37,7 @@ COMMANDS = {
     "main-alarm": main_alarm,
     "ralph": ralph_command,
     "local-ci": local_ci,
+    "approval-rerun": approval_rerun,
 }
 
 
