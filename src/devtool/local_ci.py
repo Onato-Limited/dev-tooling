@@ -99,6 +99,8 @@ class Devtool:
     ref: str
     job: Job
     inputs: dict[str, str]
+    caller: str = ""  # the caller's workflow file
+    local: bool = False  # dev-tooling calling its own workflow by path
 
     def __str__(self) -> str:
         words = [self.job.command]
@@ -147,15 +149,15 @@ def is_dev_tooling(ref: str) -> bool:
     return isinstance(project, dict) and project.get("name") == "devtool"
 
 
-def called_workflow(uses: str, ref: str, here_is_dev_tooling: bool) -> tuple[str, str] | None:
+def called_workflow(uses: str, ref: str, here_is_dev_tooling: bool) -> tuple[str, str, bool] | None:
     """The dev-tooling workflow file a `uses:` calls, and the ref it's called at."""
     match = DEV_TOOLING.match(uses)
     if match:
-        return match.group(1), match.group(2)
+        return match.group(1), match.group(2), False
     # dev-tooling calls its own workflows by path; anywhere else, a same-named file isn't them.
     match = LOCAL.match(uses)
     if match and here_is_dev_tooling:
-        return match.group(1), ref
+        return match.group(1), ref, True
     return None
 
 
@@ -171,7 +173,7 @@ def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:
             call = called_workflow(str(job.get("uses", "")), ref, here_is_dev_tooling)
             if not call or call[0] not in JOBS:
                 continue
-            file, called_at = call
+            file, called_at, local = call
             called = JOBS[file]
             # A key with no value is null in YAML, and arrives on GitHub as empty.
             given = {
@@ -192,7 +194,8 @@ def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:
                     )
                     continue
                 inputs = {key: given.get(key, called.defaults[key]) for key in spec.flags}
-                planned[name] = Devtool(file, called_at, spec, inputs)
+                caller = path.rsplit("/", 1)[-1]
+                planned[name] = Devtool(file, called_at, spec, inputs, caller, local)
     return planned
 
 
@@ -235,7 +238,8 @@ def plan(ref: str) -> list[tuple[str, Devtool | Shell | Unplannable]]:
 
 def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     parser = argparse.ArgumentParser(prog="devtool local-ci", description=__doc__)
-    # Required until local-ci can run the checks, so no call passes having run none.
+    # Required until local-ci can run a PR's checks from the command line, so no call passes
+    # having run none.
     parser.add_argument(
         "--plan", action="store_true", required=True, help="print each check's command, and stop"
     )
