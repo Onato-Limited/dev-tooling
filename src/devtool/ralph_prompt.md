@@ -45,7 +45,8 @@ What to do:
    finishes the PR. That session re-runs each `pull_request` run whose `size` or `codeowners`
    failed before the approval (`gh run rerun <run-id> --failed`): the approving review's own run
    passes, but where `main` is protected the earlier failure keeps blocking the merge until it is
-   re-run.
+   re-run. If GitHub refuses the re-run, carry on when the PR isn't blocked by it; otherwise stop
+   with `NEEDS_HUMAN: PR #<number> needs a re-run of <check>: the app has no Actions permission`.
 7. Before you finish, post a PR comment headed `## Retro notes` with a few lines: what slowed you
    down, what the review caught, what you had to guess, and any check or doc that would have
    prevented it. If an earlier session already posted one, a resumed session heads its comment

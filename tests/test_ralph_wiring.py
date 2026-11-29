@@ -192,6 +192,11 @@ def test_a_resumed_session_re_runs_the_checks_that_failed_before_the_approval():
         "but where `main` is protected the earlier failure keeps blocking the merge until it is "
         "re-run." in text
     )
+    assert (
+        "If GitHub refuses the re-run, carry on when the PR isn't blocked by it; otherwise stop "
+        "with `NEEDS_HUMAN: PR #<number> needs a re-run of <check>: the app has no Actions "
+        "permission`." in text
+    )
 
 
 def test_a_resumed_session_posts_its_own_retro_heading():
