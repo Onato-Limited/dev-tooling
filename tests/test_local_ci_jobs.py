@@ -25,4 +25,7 @@ def test_the_table_of_dev_toolings_jobs_matches_its_workflow(file):
     for job_id, job in workflow["jobs"].items():
         assert "name" not in job, f"{file}'s {job_id} is named, so its check isn't its id"
         assert set(table.jobs[job_id].flags) == inputs_read(job), f"{file}'s {job_id}"
+        steps = yaml.safe_dump(job)
+        for flag in filter(None, table.jobs[job_id].flags.values()):
+            assert flag in steps, f"{file}'s {job_id} doesn't pass {flag}"
     assert table.defaults == {key: str(spec.get("default", "")) for key, spec in declared.items()}
