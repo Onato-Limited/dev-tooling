@@ -155,7 +155,9 @@ def job_names(
     defaults = input_defaults(workflow)
     for job_id, job in workflow.get("jobs", {}).items():
         name = job_label(job_id, job)
-        if switch := switched_off(job, defaults, given or {}):
+        # Only a called workflow's inputs come from its caller; read directly, its jobs are left
+        # alone, as `inputs` is empty on a pull_request run whatever the default says.
+        if given is not None and (switch := switched_off(job, defaults, given)):
             off[name] = (*switch, file)
         elif "uses" in job:
             called, called_from = source.load(job["uses"])

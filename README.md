@@ -85,6 +85,8 @@ from `pr-approval.yml`, on reviews too, and the rest on `pull_request` only:
 
 ```yaml
 # .github/workflows/approval.yml
+# The name is what merge-when-green's workflow_run lists.
+name: approval
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -105,7 +107,8 @@ In the same PR:
   `size` and `codeowners` jobs;
 - `.github/required-checks`, and `main`'s required status checks if it's protected, swap
   `policy / size` and `policy / codeowners` for `approval / size` and `approval / codeowners`;
-- merge-when-green's `workflow_run` lists `approval` beside your other workflows.
+- merge-when-green's `workflow_run` lists `approval`, the workflow's `name:`, beside your other
+  workflows.
 
 A skipped check counts as passing, so `required-checks` fails while the list still names a check
 whose job `approval-checks: false` turns off, and says which check to list instead. It does the

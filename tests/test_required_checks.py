@@ -386,3 +386,40 @@ def test_a_job_its_caller_switches_on_reports_its_check(tmp_path, capsys):
     argv = repo(tmp_path, "policy / size\n", pr=caller, policy=SWITCHED)
 
     assert run(argv) == 0
+
+
+def test_a_job_switched_by_a_bare_inputs_if_is_read_as_turned_off(tmp_path, capsys):
+    bare = SWITCHED.replace("if: ${{ inputs.approval-checks }}", "if: inputs.approval-checks")
+    caller = calls_switched("    with:\n      approval-checks: false\n")
+    argv = repo(tmp_path, "policy / size\n", pr=caller, policy=bare)
+
+    assert run(argv) == 1
+    assert "turns its job off with `approval-checks: false`" in capsys.readouterr().out
+
+
+def test_an_input_with_no_default_that_the_caller_doesnt_set_turns_its_job_off(tmp_path):
+    no_default = SWITCHED.replace("        default: true\n", "")
+    argv = repo(tmp_path, "policy / size\n", pr=calls_switched(), policy=no_default)
+
+    assert run(argv) == 1
+
+
+DIRECT = """
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
+jobs:
+  lint:
+    if: inputs.full
+    runs-on: ubuntu-latest
+"""
+
+
+def test_a_job_in_a_workflow_read_directly_is_left_alone_whatever_its_if(tmp_path, capsys):
+    argv = repo(tmp_path, "lint\n", ci=DIRECT)
+
+    assert run(argv) == 0
