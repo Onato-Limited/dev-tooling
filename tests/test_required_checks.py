@@ -303,9 +303,7 @@ jobs:
 {with_block}"""
 
 
-def test_a_job_its_caller_turns_off_reports_no_check_and_fails_saying_which_input(
-    tmp_path, capsys
-):
+def test_a_job_its_caller_turns_off_reports_no_check_and_fails_saying_which_input(tmp_path, capsys):
     caller = calls_switched("    with:\n      approval-checks: false\n")
     argv = repo(tmp_path, "policy / size\npolicy / secrets\n", pr=caller, policy=SWITCHED)
 
