@@ -31,7 +31,7 @@ def test_an_unknown_command_exits_2_and_lists_the_commands(capsys):
         "choose from pr-size, pr-shape, protected-paths, codeowners, required-checks, "
         "secrets-report, "
         "review-verdict, review-comment, review-prompt, review-threads, merge-when-green, "
-        "main-audit, main-alarm, ralph, local-ci" in err
+        "main-audit, main-alarm, ralph, local-ci, approval-rerun" in err
     )
 
 

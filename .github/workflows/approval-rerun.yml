@@ -1,0 +1,40 @@
+name: approval-rerun
+on:
+  workflow_call:
+permissions: {}
+jobs:
+  rerun:
+    # An approval passes `size` and `codeowners` in its own run, but where main is protected the
+    # PR's failed `pull_request` run of them keeps blocking the merge until it is re-run. Any
+    # other review starts no billed job. A fork PR's token can't re-run anything.
+    if: >-
+      github.event_name == 'pull_request_review' &&
+      github.event.review.state == 'approved' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      # The CLI comes from the same commit as this workflow, so a caller pinned at @v2 never runs
+      # a different version of the command than the workflow it called.
+      - name: Find this workflow's commit
+        env:
+          REPOSITORY: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          echo "devtool from $REPOSITORY@$SHA"
+          test -n "$REPOSITORY" && test -n "$SHA"
+      - name: Check out devtool at this workflow's commit
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .devtool
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Re-run the failed size and codeowners jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run --quiet --frozen --no-dev --project .devtool devtool approval-rerun \
+            --event "$GITHUB_EVENT_PATH"
