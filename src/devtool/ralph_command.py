@@ -42,6 +42,13 @@ class NoDevices:
         return None
 
 
+def from_home(entry: str) -> Path | None:
+    """`~` or `~/…` from the home directory. `~name` isn't expanded: it stays from the checkout."""
+    if entry == "~" or entry.startswith("~/"):
+        return Path.home() / entry[2:]
+    return None
+
+
 def assemble(
     config: Config,
     repo: Path,
@@ -67,7 +74,7 @@ def assemble(
         audit_check=config.audit_check,
     )
     session_path = config.session_path and ":".join(
-        str(repo / entry) for entry in config.session_path.split(":")
+        str(from_home(entry) or repo / entry) for entry in config.session_path.split(":")
     )
     session = ClaudeSession(
         repo=repo,
