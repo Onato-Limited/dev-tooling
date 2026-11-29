@@ -184,7 +184,7 @@ def test_each_message_reaches_stdout_before_the_notify_command_runs(monkeypatch)
 
 
 def test_a_resumed_session_re_runs_the_checks_that_failed_before_the_approval():
-    text = " ".join(prompt_text().split())
+    text = prompt_text()
 
     assert (
         "That session re-runs each `pull_request` run whose `size` or `codeowners` failed before "
