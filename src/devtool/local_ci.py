@@ -139,8 +139,12 @@ LOCAL = re.compile(r"^\./\.github/workflows/([\w.-]+)$")
 
 
 def is_dev_tooling(ref: str) -> bool:
-    project = tomllib.loads(read_at(ref, "pyproject.toml") or "").get("project", {})
-    return project.get("name") == "devtool"
+    """Whether the base is dev-tooling itself. A pyproject.toml it can't read says it isn't."""
+    try:
+        project = tomllib.loads(read_at(ref, "pyproject.toml") or "").get("project")
+    except tomllib.TOMLDecodeError:
+        return False
+    return isinstance(project, dict) and project.get("name") == "devtool"
 
 
 def called_workflow(uses: str, ref: str, here_is_dev_tooling: bool) -> tuple[str, str] | None:
@@ -218,7 +222,7 @@ def plan(ref: str) -> list[tuple[str, Devtool | Shell | Unplannable]]:
         elif name in own and not isinstance(own[name], str):
             wrong = (
                 f"its command in {TOML} isn't a string. Write it as one shell command, such as "
-                f'`{name} = "make test"`.'
+                f'`"{name}" = "make test"`.'
             )
             planned.append((name, Unplannable(wrong)))
         elif name in own:

@@ -278,6 +278,10 @@ def test_an_input_given_no_value_is_empty(repo, capsys):
     assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
 
 
+NO_COMMAND = (
+    "policy / size: no local command. Add one under [checks] in .github/local-ci.toml on the base "
+    "branch.\n"
+)
 LOCAL_POLICY = "on: [pull_request]\njobs:\n  policy:\n    uses: ./.github/workflows/pr-policy.yml\n"
 
 
@@ -302,7 +306,20 @@ def test_elsewhere_a_local_workflow_of_the_same_name_isnt_dev_toolings(repo, cap
         }
     )
 
-    assert plan(capsys)[0] == 1
+    assert plan(capsys) == (1, NO_COMMAND)
+
+
+@pytest.mark.parametrize("pyproject", ["[project\n", 'project = "x"\n'])
+def test_a_pyproject_that_cant_be_read_isnt_dev_toolings(repo, capsys, pyproject):
+    repo(
+        {
+            "pyproject.toml": pyproject,
+            ".github/workflows/pr.yml": LOCAL_POLICY,
+            ".github/required-checks": "policy / size\n",
+        }
+    )
+
+    assert plan(capsys) == (1, NO_COMMAND)
 
 
 def test_a_local_ci_toml_that_doesnt_parse_fails_naming_the_file_and_ref(repo, capsys):
@@ -330,5 +347,5 @@ def test_a_check_whose_command_isnt_a_string_is_refused(repo, capsys):
     assert plan(capsys) == (
         1,
         "build: its command in .github/local-ci.toml isn't a string. Write it as one shell "
-        'command, such as `build = "make test"`.\n',
+        'command, such as `"build" = "make test"`.\n',
     )
