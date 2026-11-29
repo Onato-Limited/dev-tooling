@@ -1,0 +1,4 @@
+# What `devtool local-ci` runs for this repo's own required checks, as ci.yml runs them.
+[checks]
+lint = "make lint"
+coverage = "make coverage"

@@ -249,3 +249,86 @@ def test_the_review_plans_its_options_and_leaves_out_github_only_inputs(repo, ca
         "claude / review: review-prompt + claude -p --model m --effort high "
         "--standards CODING_STANDARDS.md --spec SPEC.md (claude-review.yml@v2)\n",
     )
+
+
+def test_an_expression_in_an_input_local_ci_doesnt_use_is_allowed(repo, capsys):
+    with_ = {"allowed-bots": "${{ vars.BOTS }}"}
+    repo(
+        {
+            ".github/workflows/pr.yml": caller(with_, job="claude", workflow="claude-review.yml"),
+            ".github/required-checks": "claude / review\n",
+        }
+    )
+
+    assert plan(capsys) == (
+        0,
+        "claude / review: review-prompt + claude -p --effort high "
+        "--standards CODING_STANDARDS.md --spec SPEC.md (claude-review.yml@v2)\n",
+    )
+
+
+def test_an_input_given_no_value_is_empty(repo, capsys):
+    repo(
+        {
+            ".github/workflows/pr.yml": caller({"approver": ""}),
+            ".github/required-checks": "policy / size\n",
+        }
+    )
+
+    assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
+
+
+LOCAL_POLICY = "on: [pull_request]\njobs:\n  policy:\n    uses: ./.github/workflows/pr-policy.yml\n"
+
+
+def test_in_dev_tooling_a_local_call_to_its_own_workflow_is_planned(repo, capsys):
+    repo(
+        {
+            "pyproject.toml": '[project]\nname = "devtool"\n',
+            ".github/workflows/pr.yml": LOCAL_POLICY,
+            ".github/required-checks": "policy / size\n",
+        }
+    )
+
+    assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@main)\n")
+
+
+def test_elsewhere_a_local_workflow_of_the_same_name_isnt_dev_toolings(repo, capsys):
+    repo(
+        {
+            "pyproject.toml": '[project]\nname = "something-else"\n',
+            ".github/workflows/pr.yml": LOCAL_POLICY,
+            ".github/required-checks": "policy / size\n",
+        }
+    )
+
+    assert plan(capsys)[0] == 1
+
+
+def test_a_local_ci_toml_that_doesnt_parse_fails_naming_the_file_and_ref(repo, capsys):
+    repo(
+        {
+            ".github/local-ci.toml": "[checks]\nbuild = make test\n",
+            ".github/required-checks": "build\n",
+        }
+    )
+
+    code, out = plan(capsys)
+
+    assert code == 1
+    assert out.startswith("Can't read .github/local-ci.toml at main: Invalid value")
+
+
+def test_a_check_whose_command_isnt_a_string_is_refused(repo, capsys):
+    repo(
+        {
+            ".github/local-ci.toml": '[checks]\nbuild = ["make", "test"]\n',
+            ".github/required-checks": "build\n",
+        }
+    )
+
+    assert plan(capsys) == (
+        1,
+        "build: its command in .github/local-ci.toml isn't a string. Write it as one shell "
+        'command, such as `build = "make test"`.\n',
+    )
