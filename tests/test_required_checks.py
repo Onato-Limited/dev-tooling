@@ -493,3 +493,16 @@ def test_a_turned_off_name_beside_a_misspelt_one_gets_both_lines_and_the_fix(tmp
         "Every name in .github/required-checks must be a check a PR reports, or merges wait for it "
         "forever. Fix the name, or remove it.\n"
     )
+
+
+def test_a_turned_off_job_in_a_workflow_not_run_on_prs_says_it_never_reports(tmp_path, capsys):
+    caller = calls_switched("    with:\n      approval-checks: false\n").replace(
+        "on: pull_request", "on: push"
+    )
+    argv = repo(tmp_path, "policy / size\n", release=caller, policy=SWITCHED)
+
+    assert run(argv) == 1
+    assert capsys.readouterr().out.splitlines()[0] == (
+        "policy / size: a job in release.yml, which doesn't run on pull requests, so it never "
+        "reports on a PR."
+    )

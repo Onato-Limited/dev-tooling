@@ -210,12 +210,16 @@ def check_names(
         except Unreadable as error:
             error.caller = path.name
             raise
-        off |= {name: (path.name, why) for name, why in switched.items()}
         for name in names:
             if runs_on_pull_requests(workflow):
                 on_prs.add(name)
             else:
                 elsewhere[name] = path.name
+        # Off a PR, a turned-off job never reports anyway, which is the truer message.
+        if runs_on_pull_requests(workflow):
+            off |= {name: (path.name, why) for name, why in switched.items()}
+        else:
+            elsewhere |= dict.fromkeys(switched, path.name)
     return on_prs, elsewhere, off
 
 
