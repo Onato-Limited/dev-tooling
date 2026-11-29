@@ -4,6 +4,7 @@ from importlib.metadata import version
 
 from devtool import (
     codeowners,
+    local_ci,
     main_alarm,
     main_audit,
     merge_when_green,
@@ -34,6 +35,7 @@ COMMANDS = {
     "main-audit": main_audit,
     "main-alarm": main_alarm,
     "ralph": ralph_command,
+    "local-ci": local_ci,
 }
 
 
