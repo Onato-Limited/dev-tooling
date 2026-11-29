@@ -87,8 +87,8 @@ def test_a_workflow_run_that_didnt_succeed_doesnt_start(conclusion):
     assert not starts("workflow_run", run(conclusion=conclusion))
 
 
-def test_a_workflow_run_with_no_pr_off_the_default_branch_doesnt_start():
-    assert not starts("workflow_run", run(prs=()))
+def test_a_push_to_another_branch_with_no_pr_doesnt_start():
+    assert not starts("workflow_run", run(prs=(), event="push"))
 
 
 @pytest.mark.parametrize("event_name", ["status", "push", "check_suite", "repository_dispatch"])
