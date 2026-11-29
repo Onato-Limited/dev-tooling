@@ -67,6 +67,14 @@ def test_the_check_before_the_loop_mints_a_token(tmp_path):
     assert minted == [1]
 
 
+def test_a_session_path_entry_starting_with_a_tilde_is_from_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", "/home/someone")
+
+    built = parts(tmp_path, replace(CONFIG, session_path="~/bin:tools/bin"))
+
+    assert built.session.session_path == f"/home/someone/bin:{tmp_path}/tools/bin"
+
+
 def test_a_relative_session_path_is_resolved_against_the_checkout(tmp_path):
     built = parts(tmp_path, replace(CONFIG, session_path="tools/bin:/opt/bin"))
 

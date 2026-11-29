@@ -67,7 +67,7 @@ def assemble(
         audit_check=config.audit_check,
     )
     session_path = config.session_path and ":".join(
-        str(repo / entry) for entry in config.session_path.split(":")
+        str(repo / Path(entry).expanduser()) for entry in config.session_path.split(":")
     )
     session = ClaudeSession(
         repo=repo,
