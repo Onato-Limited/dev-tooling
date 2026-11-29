@@ -1,12 +1,13 @@
 import subprocess
-from importlib.metadata import version
+import tomllib
 from pathlib import Path
 
 import pytest
 
 from devtool.local_ci_run import PullRequest, run
 
-MAJOR = version("devtool").split(".")[0]
+PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
+DECLARED = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
 WORKFLOWS = Path(__file__).parent.parent / ".github" / "workflows"
 
 
@@ -95,7 +96,7 @@ def test_each_check_runs_at_the_prs_head_and_the_table_lists_each(caller, tmp_pa
 
     assert run_local_ci(forge, tmp_path) == 1
     out = capsys.readouterr().out
-    assert out.startswith(f"PR #7 at {forge.pr.head[:7]}, with devtool {version('devtool')}\n")
+    assert out.startswith(f"PR #7 at {forge.pr.head[:7]}, with devtool {DECLARED}\n")
     assert "build: pass\n" in out
     assert "lint: fail\n" in out
 
@@ -139,7 +140,7 @@ def test_a_local_ci_toml_command_sees_no_github_token(caller, tmp_path, monkeypa
 def test_review_threads_runs_last_whatever_its_place_in_the_list(caller, tmp_path, capsys):
     workflow = (
         "on: [pull_request]\njobs:\n  review-threads:\n"
-        f"    uses: Onato-Limited/dev-tooling/.github/workflows/review-threads.yml@v{MAJOR}\n"
+        "    uses: Onato-Limited/dev-tooling/.github/workflows/review-threads.yml@v2\n"
     )
     files = checks('build = "true"\n', "review-threads / threads\nbuild\n")
     forge = caller(files | {".github/workflows/threads.yml": workflow})
@@ -154,7 +155,7 @@ def test_required_checks_runs_in_process_on_the_prs_tree_reading_workflows_throu
 ):
     workflow = (
         "on: [pull_request]\njobs:\n  policy:\n"
-        f"    uses: Onato-Limited/dev-tooling/.github/workflows/pr-policy.yml@v{MAJOR}\n"
+        "    uses: Onato-Limited/dev-tooling/.github/workflows/pr-policy.yml@v2\n"
         "  build:\n    runs-on: ubuntu-latest\n    steps: [{run: make}]\n"
     )
     files = checks('build = "true"\n', "policy / required-checks\nbuild\n")
@@ -171,7 +172,7 @@ def test_required_checks_runs_in_process_on_the_prs_tree_reading_workflows_throu
 def test_unresolved_review_threads_fail_the_threads_check(caller, tmp_path, capsys):
     workflow = (
         "on: [pull_request]\njobs:\n  review-threads:\n"
-        f"    uses: Onato-Limited/dev-tooling/.github/workflows/review-threads.yml@v{MAJOR}\n"
+        "    uses: Onato-Limited/dev-tooling/.github/workflows/review-threads.yml@v2\n"
     )
     thread = {
         "isResolved": False,
@@ -199,7 +200,7 @@ def test_the_worktree_is_removed_after_a_failure(caller, tmp_path):
 def test_a_dev_tooling_check_with_no_runner_yet_is_not_run_and_fails(caller, tmp_path, capsys):
     workflow = (
         "on: [pull_request]\njobs:\n  policy:\n"
-        f"    uses: Onato-Limited/dev-tooling/.github/workflows/pr-policy.yml@v{MAJOR}\n"
+        "    uses: Onato-Limited/dev-tooling/.github/workflows/pr-policy.yml@v2\n"
     )
     forge = caller(
         {".github/workflows/pr.yml": workflow, ".github/required-checks": "policy / size\n"}
