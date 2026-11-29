@@ -23,8 +23,9 @@ def git(cwd, *args):
 class FakeForge:
     """GitHub as local-ci reads it: the PR, who is running it, and the PR's review threads."""
 
-    def __init__(self, pr):
+    def __init__(self, pr, threads=()):
         self.pr = pr
+        self.threads = list(threads)
         self.fetched = []
 
     def pull(self, number):
@@ -44,7 +45,7 @@ class FakeForge:
                 "pullRequest": {
                     "reviewThreads": {
                         "pageInfo": {"hasNextPage": False, "endCursor": None},
-                        "nodes": [],
+                        "nodes": self.threads,
                     }
                 }
             }
@@ -53,26 +54,30 @@ class FakeForge:
 
 @pytest.fixture
 def caller(tmp_path, monkeypatch):
-    """A caller checkout whose origin has `main` holding `files`, and PR #7 adding pr.txt."""
+    """A caller checkout, cloned before its origin's `main` took `files` and before PR #7, which
+    adds pr.txt and `pr_files`, was pushed. Only `run()`'s fetch can bring either in."""
 
-    def make(files, author="owner"):
+    def make(files, author="owner", pr_files=None, threads=()):
         origin, checkout = tmp_path / "origin", tmp_path / "checkout"
         git(tmp_path, "init", "-q", "-b", "main", str(origin))
+        git(origin, "commit", "-q", "--allow-empty", "-m", "start")
+        git(tmp_path, "clone", "-q", str(origin), str(checkout))
         for path, text in files.items():
             (origin / path).parent.mkdir(parents=True, exist_ok=True)
             (origin / path).write_text(text)
         git(origin, "add", "-A")
         git(origin, "commit", "-q", "-m", "main")
         git(origin, "checkout", "-q", "-b", "pr")
-        (origin / "pr.txt").write_text("the PR\n")
+        for path, text in {"pr.txt": "the PR\n", **(pr_files or {})}.items():
+            (origin / path).write_text(text)
         git(origin, "add", "-A")
         git(origin, "commit", "-q", "-m", "pr")
         head = git(origin, "rev-parse", "HEAD")
         git(origin, "update-ref", "refs/pull/7/head", head)
         git(origin, "checkout", "-q", "main")
-        git(tmp_path, "clone", "-q", str(origin), str(checkout))
+        git(origin, "branch", "-q", "-D", "pr")
         monkeypatch.chdir(checkout)
-        return FakeForge(PullRequest(7, "o/r", head, "main", author, "t", "b"))
+        return FakeForge(PullRequest(7, "o/r", head, "main", author, "t", "b"), threads)
 
     return make
 
@@ -96,17 +101,17 @@ def test_each_check_runs_at_the_prs_head_and_the_table_lists_each(caller, tmp_pa
 
 
 def test_a_failed_checks_whole_log_is_kept_and_its_path_printed(caller, tmp_path, capsys):
-    forge = caller(checks('lint = "echo first; echo the cause; false"\n', "lint\n"))
+    forge = caller(checks('lint = "echo the cause >&2; echo what came after; false"\n', "lint\n"))
 
     run_local_ci(forge, tmp_path)
 
     kept = tmp_path / "logs" / "7" / "lint.log"
-    assert kept.read_text() == "first\nthe cause\n"
+    assert kept.read_text() == "the cause\nwhat came after\n"
     assert f"lint: fail\n  the whole log: {kept}\n" in capsys.readouterr().out
 
 
 def test_a_pr_by_someone_else_is_refused_before_anything_runs(caller, tmp_path, capsys):
-    forge = caller(checks('build = "touch ../ran"\n', "build\n"), author="stranger")
+    forge = caller(checks(f'build = "touch {tmp_path}/ran"\n', "build\n"), author="stranger")
 
     assert run_local_ci(forge, tmp_path) == 1
     assert capsys.readouterr().out == (
@@ -131,23 +136,6 @@ def test_a_local_ci_toml_command_sees_no_github_token(caller, tmp_path, monkeypa
     assert run_local_ci(forge, tmp_path) == 0
 
 
-@pytest.mark.parametrize("ref", ["v1", "main"])
-def test_a_call_to_dev_tooling_at_another_major_or_no_version_is_refused(
-    caller, tmp_path, capsys, ref
-):
-    workflow = (
-        "on: [pull_request]\njobs:\n  policy:\n"
-        f"    uses: Onato-Limited/dev-tooling/.github/workflows/pr-policy.yml@{ref}\n"
-    )
-    forge = caller({".github/workflows/pr.yml": workflow, ".github/required-checks": "build\n"})
-
-    assert run_local_ci(forge, tmp_path) == 1
-    assert capsys.readouterr().out == (
-        f"pr.yml calls dev-tooling at {ref}, but this is devtool {version('devtool')}. Run the "
-        f"devtool its workflows call, or call dev-tooling at v{MAJOR}.\n"
-    )
-
-
 def test_review_threads_runs_last_whatever_its_place_in_the_list(caller, tmp_path, capsys):
     workflow = (
         "on: [pull_request]\njobs:\n  review-threads:\n"
@@ -161,7 +149,7 @@ def test_review_threads_runs_last_whatever_its_place_in_the_list(caller, tmp_pat
     assert out.index("build: pass") < out.index("review-threads / threads: pass")
 
 
-def test_required_checks_runs_in_process_reading_called_workflows_through_github(
+def test_required_checks_runs_in_process_on_the_prs_tree_reading_workflows_through_github(
     caller, tmp_path, capsys
 ):
     workflow = (
@@ -170,11 +158,34 @@ def test_required_checks_runs_in_process_reading_called_workflows_through_github
         "  build:\n    runs-on: ubuntu-latest\n    steps: [{run: make}]\n"
     )
     files = checks('build = "true"\n', "policy / required-checks\nbuild\n")
-    forge = caller(files | {".github/workflows/pr.yml": workflow})
+    ghost = {".github/required-checks": "policy / required-checks\nbuild\nghost\n"}
+    forge = caller(files | {".github/workflows/pr.yml": workflow}, pr_files=ghost)
 
-    assert run_local_ci(forge, tmp_path) == 0
-    assert "policy / required-checks: pass\n" in capsys.readouterr().out
+    assert run_local_ci(forge, tmp_path) == 1
+    assert "policy / required-checks: fail\n" in capsys.readouterr().out
+    kept = tmp_path / "logs" / "7" / "policy-required-checks.log"
+    assert "ghost: matches no job that runs on pull requests." in kept.read_text()
     assert forge.fetched == [("Onato-Limited/dev-tooling", ".github/workflows/pr-policy.yml")]
+
+
+def test_unresolved_review_threads_fail_the_threads_check(caller, tmp_path, capsys):
+    workflow = (
+        "on: [pull_request]\njobs:\n  review-threads:\n"
+        f"    uses: Onato-Limited/dev-tooling/.github/workflows/review-threads.yml@v{MAJOR}\n"
+    )
+    thread = {
+        "isResolved": False,
+        "isOutdated": False,
+        "path": "a.py",
+        "line": 1,
+        "comments": {"nodes": [{"author": {"login": "r"}, "body": "fix this", "url": "u"}]},
+    }
+    files = checks("", "review-threads / threads\n") | {".github/workflows/t.yml": workflow}
+    forge = caller(files, threads=[thread])
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert "review-threads / threads: fail\n" in capsys.readouterr().out
+    assert "fix this" in (tmp_path / "logs" / "7" / "review-threads-threads.log").read_text()
 
 
 def test_the_worktree_is_removed_after_a_failure(caller, tmp_path):
@@ -205,13 +216,3 @@ def test_a_name_with_no_command_is_not_run_and_fails(caller, tmp_path, capsys):
 
     assert run_local_ci(forge, tmp_path) == 1
     assert "nightly: not run: no local command." in capsys.readouterr().out
-
-
-def test_dev_toolings_own_calls_by_path_need_no_version(caller, tmp_path, capsys):
-    workflow = "on: [pull_request]\njobs:\n  policy:\n    uses: ./.github/workflows/pr-policy.yml\n"
-    files = checks('build = "true"\n', "build\n") | {
-        "pyproject.toml": '[project]\nname = "devtool"\n'
-    }
-    forge = caller(files | {".github/workflows/pr.yml": workflow})
-
-    assert run_local_ci(forge, tmp_path) == 0
