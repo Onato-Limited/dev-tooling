@@ -310,10 +310,69 @@ def test_a_job_its_caller_turns_off_reports_no_check_and_fails_saying_which_inpu
     code = run(argv)
 
     assert code == 1
-    assert capsys.readouterr().out.splitlines()[0] == (
+    assert capsys.readouterr().out == (
         "policy / size: pr.yml turns its job off with `approval-checks: false`, so it's skipped, "
-        "and a skipped check passes. Remove it, or list the check that replaces it."
+        "and a skipped check passes. Remove the name from .github/required-checks, or list the "
+        "check that replaces it.\n"
     )
+
+
+APPROVAL = """
+on: pull_request
+jobs:
+  approval:
+    uses: ./.github/workflows/approval-jobs.yml
+"""
+APPROVAL_JOBS = """
+on: workflow_call
+jobs:
+  size:
+    runs-on: ubuntu-latest
+"""
+
+
+def test_a_turned_off_job_whose_check_another_workflow_reports_names_that_check(tmp_path, capsys):
+    caller = calls_switched("    with:\n      approval-checks: false\n")
+    argv = repo(
+        tmp_path,
+        "policy / size\n",
+        pr=caller,
+        policy=SWITCHED,
+        approval=APPROVAL,
+        **{"approval-jobs": APPROVAL_JOBS},
+    )
+
+    code = run(argv)
+
+    assert code == 1
+    assert capsys.readouterr().out == (
+        "policy / size: pr.yml turns its job off with `approval-checks: false`, so it's skipped, "
+        "and a skipped check passes. Rename it to `approval / size`.\n"
+    )
+
+
+OFF_BY_DEFAULT = SWITCHED.replace("default: true", "default: false")
+
+
+def test_a_job_its_inputs_default_turns_off_reports_no_check_and_says_the_default_did_it(
+    tmp_path, capsys
+):
+    argv = repo(tmp_path, "policy / size\n", pr=calls_switched(), policy=OFF_BY_DEFAULT)
+
+    code = run(argv)
+
+    assert code == 1
+    assert capsys.readouterr().out.startswith(
+        "policy / size: policy.yml's `approval-checks` defaults to false and pr.yml doesn't set "
+        "it, so its job is skipped, and a skipped check passes."
+    )
+
+
+def test_a_caller_switching_on_a_job_its_default_turns_off_reports_its_check(tmp_path):
+    caller = calls_switched("    with:\n      approval-checks: true\n")
+    argv = repo(tmp_path, "policy / size\n", pr=caller, policy=OFF_BY_DEFAULT)
+
+    assert run(argv) == 0
 
 
 def test_a_job_switched_on_by_its_inputs_default_reports_its_check(tmp_path, capsys):
