@@ -42,8 +42,11 @@ What to do:
    approval`, naming the check and why the PR needs it, so the owner can decide from it. Keep this
    out of the PR body: it becomes the commit on `main`. Then stop with NEEDS_HUMAN. Once
    {approver} approves the PR, the loop moves the issue back to Todo, and a resumed session
-   finishes the PR. That session doesn't re-run a `size` or `codeowners` run that failed before
-   the approval: the approving review starts them again.
+   finishes the PR. That session re-runs each `pull_request` run whose `size` or `codeowners`
+   failed before the approval (`gh run rerun <run-id> --failed`): the approving review's own run
+   passes, but where `main` is protected the earlier failure keeps blocking the merge until it is
+   re-run. If GitHub refuses the re-run, carry on when the PR isn't blocked by it; otherwise stop
+   with `NEEDS_HUMAN: PR #<number> needs a re-run of <check>: the app has no Actions permission`.
 7. Before you finish, post a PR comment headed `## Retro notes` with a few lines: what slowed you
    down, what the review caught, what you had to guess, and any check or doc that would have
    prevented it. If an earlier session already posted one, a resumed session heads its comment

@@ -33,10 +33,12 @@ v2 asks for approval with GitHub's own tools, reviews and `CODEOWNERS`, instead 
   the list as it was before the push, flags the merge that moves you.
 - **The Ralph loop:** a session requests your review instead of asking for a label, and the loop
   takes the PR back when you approve it. `plan-approved` is still a label.
-- **Your own `.ralph/PROMPT.md`**, if you have one, needs the same change. When `size` fails, it
-  has the session request `{approver}`'s review and stop with `NEEDS_HUMAN: PR #<n> needs your
-  approval: …`. The loop watches only that stop, so with a v1 prompt the issue stays in In review
-  after you approve. See [Ralph loop](#ralph-loop), and the loop's own prompt for the wording.
+- **Your own `.ralph/PROMPT.md`**, if you have one, needs the same change. When `size` fails, it has
+  the session request `{approver}`'s review and stop with `NEEDS_HUMAN: PR #<n> needs your approval:
+  …`. The loop watches only that stop, so with a v1 prompt the issue stays in In review after you
+  approve. It also has the resumed session re-run the `size` or `codeowners` run that failed before
+  the approval, which a protected `main` needs. See [Ralph loop](#ralph-loop), and the loop's own
+  prompt for the wording.
 
 ## PR policy checks
 
@@ -70,12 +72,16 @@ jobs:
 | `secrets` | gitleaks finding a possible secret in the PR's commits (redacted; each finding with its fingerprint and the fix) | `.gitleaks.toml` (extra rules) and `.gitleaksignore` (fingerprints of false positives), read from your repo root |
 | `pr-shape` | A title that isn't a conventional commit or `Structural: …`; a body that closes no issue (`Closes #12`, or any GitHub closing keyword); added lines matching `concurrency-pattern` without a `## Concurrency notes` section | `concurrency-pattern` (a regex, none by default, so that rule is off), `concurrency-paths` (gitignore-style, one per line, default all files) |
 
-An oversized PR is a warning you can accept: approve the PR, as `approver`, in GitHub's review
-UI. Where `main` is protected, turn on "Dismiss stale pull request approvals when new commits are
-pushed", so a later push needs a fresh approval. GitHub doesn't let you approve your own PR, so
-an oversized PR you opened yourself is split, or merged by an admin. A PR of yours that changes
-files you own needs another owner's approval, or an admin's merge. A merge past a red check makes
-the [main audit](#main-audit) open a `policy-violation` issue; close it with a comment saying why.
+An oversized PR is a warning you can accept: approve the PR, as `approver`, in GitHub's review UI.
+The review starts a run whose `size` passes, but where `main` is protected the earlier
+`pull_request` run's failed `size` keeps blocking the merge: re-run that failed job too (Re-run
+failed jobs, or `gh run rerun <run-id> --failed`). The same goes for `codeowners`. With
+merge-when-green the approval alone is enough. Where `main` is protected, turn on "Dismiss stale
+pull request approvals when new commits are pushed", so a later push needs a fresh approval. GitHub
+doesn't let you approve your own PR, so an oversized PR you opened yourself is split, or merged by
+an admin. A PR of yours that changes files you own needs another owner's approval, or an admin's
+merge. A merge past a red check makes the [main audit](#main-audit) open a `policy-violation` issue;
+close it with a comment saying why.
 
 ### Running size and codeowners on their own
 
@@ -417,18 +423,18 @@ stop starts `Ralph loop stopped:` or `Ralph loop can't`.
   move cards on a user-owned project. Your login is the only one whose `plan-approved` label or
   approving review counts for the loop.
 - **The project's GitHub App**, in each session: commits, pushes and PRs, authored as
-  `<app_slug>[bot]`. The bot's user ID, for its commit email, isn't configured: each run, a dry
-  run included, looks it up with `gh api users/<app_slug>[bot]`, so a wrong `app_slug` stops the
-  loop there. Give the app read and write access to Contents, Pull requests and Issues, and
-  read access to Checks. It also needs Workflows if a session may change `.github/workflows`:
-  GitHub refuses the app's push of a commit that does. Pushing `main`'s merge to a PR's branch
-  needs no Workflows, even when `main`'s new commits change a workflow. Install the app on the
-  repo, and keep its private key in your login keychain under the app's slug:
-  `security add-generic-password -s <app_slug> -a private-key -w "$(cat <key>.pem)"`.
-  A real run mints a token before taking an issue, so a missing key stops it at once.
-  Add `allowed-bots: <app_slug>` to your [Claude review](#claude-review) caller too: the
-  review action refuses a PR a bot opened unless that bot is listed, so without it every loop
-  PR's `review` check fails.
+  `<app_slug>[bot]`. The bot's user ID, for its commit email, isn't configured: each run, a dry run
+  included, looks it up with `gh api users/<app_slug>[bot]`, so a wrong `app_slug` stops the loop
+  there. Give the app read and write access to Contents, Pull requests, Issues and Actions, and read
+  access to Checks. Actions lets a resumed session re-run a `size` or `codeowners` job that failed
+  before your approval, which a protected `main` needs. It also needs Workflows if a session may
+  change `.github/workflows`: GitHub refuses the app's push of a commit that does. Pushing `main`'s
+  merge to a PR's branch needs no Workflows, even when `main`'s new commits change a workflow.
+  Install the app on the repo, and keep its private key in your login keychain under the app's slug:
+  `security add-generic-password -s <app_slug> -a private-key -w "$(cat <key>.pem)"`. A real run
+  mints a token before taking an issue, so a missing key stops it at once. Add `allowed-bots:
+  <app_slug>` to your [Claude review](#claude-review) caller too: the review action refuses a PR a
+  bot opened unless that bot is listed, so without it every loop PR's `review` check fails.
 
 Branches use the repo's git identity as their prefix: `git config github.user`, or else your
 email's name without GitHub's `NNN+`.
