@@ -21,8 +21,11 @@ def pull(labels=(LABEL,), repo="o/r"):
     return {"labels": [{"name": n} for n in labels], "head": {"repo": {"full_name": repo}}}
 
 
-def run(conclusion="success", prs=({"number": 7},)):
-    found = {"conclusion": conclusion, "pull_requests": list(prs), "head_branch": "topic"}
+def run(
+    conclusion="success", prs=({"number": 7},), branch="topic", event="pull_request", repo="o/r"
+):
+    found = {"conclusion": conclusion, "pull_requests": list(prs), "head_branch": branch}
+    found |= {"event": event, "head_repository": {"full_name": repo}}
     return {"workflow_run": found}
 
 
@@ -93,8 +96,14 @@ def test_an_event_without_a_pr_that_isnt_named_still_starts(event_name):
     assert starts(event_name, {"state": "success"})
 
 
-def test_a_successful_workflow_run_on_the_default_branch_starts_to_update_behind_prs():
-    event = run(prs=())
-    event["workflow_run"]["head_branch"] = "main"
+def test_a_successful_run_for_a_push_to_the_default_branch_starts_to_update_behind_prs():
+    assert starts("workflow_run", run(prs=(), branch="main", event="push"))
 
-    assert starts("workflow_run", event)
+
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
+def test_a_scheduled_or_manual_run_on_the_default_branch_doesnt_start(event):
+    assert not starts("workflow_run", run(prs=(), branch="main", event=event))
+
+
+def test_a_forks_own_main_doesnt_start():
+    assert not starts("workflow_run", run(prs=(), branch="main", event="push", repo="f/r"))

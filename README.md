@@ -218,10 +218,11 @@ GitHub bills each job that starts as at least a minute, so the job doesn't start
 can't make a labelled PR mergeable:
 - an event on a PR without the label, or adding some other label to one;
 - a comment on an issue;
-- a `workflow_run` that didn't succeed, or ran for no PR off the default branch.
+- a `workflow_run` that didn't succeed, or ran for no PR other than for a push to the default
+  branch (a fork, or a scheduled or manual run).
 
-Every other event starts it, `status` and `push` included. A successful run on the default branch
-starts it too, so after one PR merges, the PRs left behind `main` are updated then, not at the
+Every other event starts it, `status` and `push` included. A successful run for a push to the
+default branch starts it too, so after one PR merges, the PRs left behind `main` are updated then, not at the
 next scheduled run.
 
 ```yaml
