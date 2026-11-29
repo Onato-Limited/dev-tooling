@@ -213,7 +213,17 @@ workflows. Give the app read and write access to Contents, Pull requests and Wor
 access to Checks and Commit statuses. It needs Workflows to merge a PR that changes
 `.github/workflows`. Install the app on the repo, and keep its private key in an Actions secret.
 
-Every run checks all labelled PRs, so it can be triggered by anything that might make a PR ready:
+Every run checks all labelled PRs, so it can be triggered by anything that might make a PR ready.
+GitHub bills each job that starts as at least a minute, so the job doesn't start for an event that
+can't make a labelled PR mergeable:
+- an event on a PR without the label, or adding some other label to one;
+- a comment on an issue;
+- a `workflow_run` that didn't succeed, or ran for no PR other than for a push to the default
+  branch (a fork, or a scheduled or manual run).
+
+Every other event starts it, `status` and `push` included. A successful run for a push to the
+default branch starts it too, so after one PR merges, the PRs left behind `main` are updated then, not at the
+next scheduled run.
 
 ```yaml
 on:
@@ -227,8 +237,9 @@ on:
     workflows: [ci, policy]
     types: [completed]
   # Resolving a thread starts no run, so this catches it, and anything else that was missed.
+  # Every scheduled run is billed, so it runs hourly; every 15 minutes costs 96 minutes a day.
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "0 * * * *"
 jobs:
   merge-when-green:
     uses: Onato-Limited/dev-tooling/.github/workflows/merge-when-green.yml@v2
