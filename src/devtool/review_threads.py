@@ -71,7 +71,7 @@ def login(comment: dict) -> str:
     return (comment["author"] or {"login": "ghost"})["login"]
 
 
-def by_reviewer(comment: dict, reviewers: tuple[str, ...] = (REVIEWER,)) -> bool:
+def by_reviewer(comment: dict, reviewers: tuple[str, ...]) -> bool:
     author = comment["author"] or {}
     return author.get("__typename") == "Bot" and author.get("login") in reviewers
 

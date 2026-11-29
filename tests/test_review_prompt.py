@@ -110,6 +110,15 @@ def test_a_user_account_named_like_the_reviewer_is_not_an_earlier_finding(repo, 
     assert "No earlier review threads.\n" in capsys.readouterr().out
 
 
+def test_with_no_reviewer_given_another_bots_threads_are_not_earlier_findings(repo, capsys):
+    repo({"CODING_STANDARDS.md": "Rule 1.\n"})
+    other = review_thread("a.py", 1, [comment("my-app", "[Spec] hard: x", kind="Bot")])
+
+    run(query=serving(other))
+
+    assert "No earlier review threads.\n" in capsys.readouterr().out
+
+
 def test_a_named_reviewer_apps_threads_are_earlier_findings_and_claudes_no_longer(repo, capsys):
     repo({"CODING_STANDARDS.md": "Rule 1.\n"})
     app = review_thread("a.py", 1, [comment("my-app", "[Spec] hard: from the app", kind="Bot")])
