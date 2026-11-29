@@ -16,10 +16,20 @@ on:
 permissions: {}
 jobs:
   merge:
-    # A fork's PR gets no secrets, so the token step would fail; the scheduled run covers it.
+    # A billed job starts only for an event that could make a labelled PR mergeable; GitHub
+    # bills every started job a whole minute, and a skipped one nothing. A fork's PR gets no
+    # secrets, so the token step would fail; the scheduled run covers it.
     if: >
-      github.event.pull_request == null ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.pull_requests[0] != null) ||
+      (github.event.pull_request != null &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'merge-when-green') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'merge-when-green')) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request != null &&
+        contains(github.event.issue.labels.*.name, 'merge-when-green'))
     runs-on: ubuntu-latest
     # Each run checks every labelled PR, so runs queue rather than race to merge the same one.
     concurrency:
