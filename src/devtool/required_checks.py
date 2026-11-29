@@ -125,15 +125,19 @@ class Source:
 SWITCH = re.compile(r"^\s*(?:\$\{\{)?\s*inputs\.([\w-]+)\s*(?:\}\})?\s*$")
 
 
-def switched_off(job: dict, defaults: dict, given: dict) -> tuple[str, bool] | None:
-    """The input that turns this job off, and whether its default did; None when it runs."""
+def switched_off(job: dict, defaults: dict, given: dict) -> tuple[str, str] | None:
+    """The input that turns this job off, and what did: the caller, the input's default, or the
+    input being undeclared, which leaves it always empty. None when the job runs."""
+    # str(): `if: false` reads as a boolean, and isn't a switch.
     match = SWITCH.match(str(job.get("if", "")))
     if not match:
         return None
     switch = match.group(1)
+    if switch not in defaults:
+        return switch, "undeclared"
     if switch in given:
-        return (switch, False) if not given[switch] else None
-    return (switch, True) if not defaults.get(switch, True) else None
+        return (switch, "caller") if not given[switch] else None
+    return (switch, "default") if not defaults[switch] else None
 
 
 def input_defaults(workflow: dict) -> dict:
@@ -142,8 +146,8 @@ def input_defaults(workflow: dict) -> dict:
     return {k: v.get("default") for k, v in ((declared or {}).get("inputs") or {}).items()}
 
 
-# A check its caller's inputs turn off: the input, whether its default did, the called workflow.
-Off = tuple[str, bool, str]
+# A check its caller's inputs turn off: the input, what turned it off, the called workflow.
+Off = tuple[str, str, str]
 
 
 def job_names(
@@ -171,8 +175,13 @@ def job_names(
 
 
 def turned_off(name: str, caller: str, off: Off, existing: set[str]) -> str:
-    switch, by_default, called = off
-    if by_default:
+    switch, by, called = off
+    if by == "undeclared":
+        why = (
+            f"{called}'s job reads `inputs.{switch}`, which {called} doesn't declare, so the job "
+            "is always skipped"
+        )
+    elif by == "default":
         why = (
             f"{called}'s `{switch}` defaults to false and {caller} doesn't set it, so its job is "
             "skipped"
@@ -180,7 +189,7 @@ def turned_off(name: str, caller: str, off: Off, existing: set[str]) -> str:
     else:
         why = f"{caller} turns its job off with `{switch}: false`, so it's skipped"
     job = name.rsplit(" / ", 1)[-1]
-    replacements = sorted(e for e in existing if e.rsplit(" / ", 1)[-1] == job and e != name)
+    replacements = sorted(e for e in existing if e.rsplit(" / ", 1)[-1] == job)
     if replacements:
         advice = "Rename it to " + " or ".join(f"`{r}`" for r in replacements) + "."
     else:

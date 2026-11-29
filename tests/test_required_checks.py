@@ -423,3 +423,73 @@ def test_a_job_in_a_workflow_read_directly_is_left_alone_whatever_its_if(tmp_pat
     argv = repo(tmp_path, "lint\n", ci=DIRECT)
 
     assert run(argv) == 0
+
+
+def test_a_job_switched_by_an_input_its_workflow_doesnt_declare_is_always_off(tmp_path, capsys):
+    undeclared = SWITCHED.replace("inputs.approval-checks }}", "inputs.missing }}")
+    argv = repo(tmp_path, "policy / size\n", pr=calls_switched(), policy=undeclared)
+
+    assert run(argv) == 1
+    assert capsys.readouterr().out.startswith(
+        "policy / size: policy.yml's job reads `inputs.missing`, which policy.yml doesn't "
+        "declare, so the job is always skipped, and a skipped check passes."
+    )
+
+
+def test_a_called_job_whose_if_isnt_a_string_is_left_alone(tmp_path):
+    literal = SWITCHED.replace("if: ${{ inputs.approval-checks }}", "if: false")
+    argv = repo(tmp_path, "policy / size\n", pr=calls_switched(), policy=literal)
+
+    assert run(argv) == 0
+
+
+def test_a_fetched_workflows_turned_off_job_names_its_file_without_the_ref(tmp_path, capsys):
+    argv = repo(tmp_path, "policy / size\n", pr=CALLS_REMOTE)
+
+    code = run(argv, fetch=lambda repository, path, ref: OFF_BY_DEFAULT)
+
+    assert code == 1
+    assert capsys.readouterr().out.startswith(
+        "policy / size: pr-policy.yml's `approval-checks` defaults to false and pr.yml doesn't "
+    )
+
+
+TOP_LEVEL_SIZE = """
+on: pull_request
+jobs:
+  size:
+    runs-on: ubuntu-latest
+"""
+
+
+def test_two_checks_that_could_replace_a_turned_off_one_are_both_named(tmp_path, capsys):
+    caller = calls_switched("    with:\n      approval-checks: false\n")
+    argv = repo(
+        tmp_path,
+        "policy / size\n",
+        pr=caller,
+        policy=SWITCHED,
+        approval=APPROVAL,
+        ci=TOP_LEVEL_SIZE,
+        **{"approval-jobs": APPROVAL_JOBS},
+    )
+
+    run(argv)
+
+    assert capsys.readouterr().out.endswith("Rename it to `approval / size` or `size`.\n")
+
+
+def test_a_turned_off_name_beside_a_misspelt_one_gets_both_lines_and_the_fix(tmp_path, capsys):
+    caller = calls_switched("    with:\n      approval-checks: false\n")
+    argv = repo(tmp_path, "policy / size\npolicy / sise\n", pr=caller, policy=SWITCHED)
+
+    assert run(argv) == 1
+    assert capsys.readouterr().out == (
+        "policy / size: pr.yml turns its job off with `approval-checks: false`, so it's skipped, "
+        "and a skipped check passes. Remove the name from .github/required-checks, or list the "
+        "check that replaces it.\n"
+        "policy / sise: matches no job that runs on pull requests.\n"
+        "Checks that exist: policy / secrets\n"
+        "Every name in .github/required-checks must be a check a PR reports, or merges wait for it "
+        "forever. Fix the name, or remove it.\n"
+    )
