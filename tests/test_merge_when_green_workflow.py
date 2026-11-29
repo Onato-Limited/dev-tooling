@@ -12,6 +12,7 @@ LABEL = "merge-when-green"
 
 def starts(event_name, event):
     condition = yaml.safe_load(WORKFLOW.read_text())["jobs"]["merge"]["if"]
+    event = {"repository": {"default_branch": "main"}, **event}
     github = {"event_name": event_name, "event": event, "repository": "o/r"}
     return bool(evaluate(condition, {"github": github}))
 
@@ -21,7 +22,8 @@ def pull(labels=(LABEL,), repo="o/r"):
 
 
 def run(conclusion="success", prs=({"number": 7},)):
-    return {"workflow_run": {"conclusion": conclusion, "pull_requests": list(prs)}}
+    found = {"conclusion": conclusion, "pull_requests": list(prs), "head_branch": "topic"}
+    return {"workflow_run": found}
 
 
 @pytest.mark.parametrize("event_name", ["schedule", "workflow_dispatch"])
@@ -82,5 +84,17 @@ def test_a_workflow_run_that_didnt_succeed_doesnt_start(conclusion):
     assert not starts("workflow_run", run(conclusion=conclusion))
 
 
-def test_a_workflow_run_with_no_pr_doesnt_start():
+def test_a_workflow_run_with_no_pr_off_the_default_branch_doesnt_start():
     assert not starts("workflow_run", run(prs=()))
+
+
+@pytest.mark.parametrize("event_name", ["status", "push", "check_suite", "repository_dispatch"])
+def test_an_event_without_a_pr_that_isnt_named_still_starts(event_name):
+    assert starts(event_name, {"state": "success"})
+
+
+def test_a_successful_workflow_run_on_the_default_branch_starts_to_update_behind_prs():
+    event = run(prs=())
+    event["workflow_run"]["head_branch"] = "main"
+
+    assert starts("workflow_run", event)

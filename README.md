@@ -215,8 +215,14 @@ access to Checks and Commit statuses. It needs Workflows to merge a PR that chan
 
 Every run checks all labelled PRs, so it can be triggered by anything that might make a PR ready.
 GitHub bills each job that starts as at least a minute, so the job doesn't start for an event that
-can't make a labelled PR mergeable: an event on a PR without the label, adding some other label, a
-comment on an issue, or a `workflow_run` that didn't succeed or has no PR.
+can't make a labelled PR mergeable:
+- an event on a PR without the label, or adding some other label to one;
+- a comment on an issue;
+- a `workflow_run` that didn't succeed, or ran for no PR off the default branch.
+
+Every other event starts it, `status` and `push` included. A successful run on the default branch
+starts it too, so after one PR merges, the PRs left behind `main` are updated then, not at the
+next scheduled run.
 
 ```yaml
 on:
