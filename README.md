@@ -179,8 +179,10 @@ jobs:
 
 It is a workflow of its own because it needs `actions: write`: a caller that doesn't grant that
 would fail to start any workflow whose job asks for it. A review that isn't an approval, or one on
-a fork's PR, starts no job. It re-runs only failed jobs whose check name ends in `/ size` or
-`/ codeowners`, in the PR head's `pull_request` runs. Don't list it in `.github/required-checks`.
+a fork's PR, starts no job. For each of the PR head's `pull_request` runs with a failed job whose
+check name ends in `/ size` or `/ codeowners`, it re-runs that run's failed jobs, as `gh run rerun
+<run-id> --failed` does, since GitHub takes one re-run of a run at a time. A run still going is
+skipped, and named. Don't list it in `.github/required-checks`.
 
 ## Claude review
 
