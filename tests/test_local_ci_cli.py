@@ -68,16 +68,29 @@ def test_local_ci_with_a_pr_number_runs_its_checks_through_github(monkeypatch):
     assert isinstance(seen[0][1], GhForge)
 
 
-def test_with_neither_a_pr_nor_plan_it_runs_nothing_and_exits_2(capsys):
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        ([], "give a PR number to run its checks, or --plan"),
+        (["7", "--plan"], "--plan prints the plan for --base, not a PR's: drop the 7"),
+        (["7", "--base", "release"], "--base is for --plan: a PR's checks come from its own base"),
+    ],
+)
+def test_arguments_that_dont_go_together_run_nothing_and_exit_2(argv, error, capsys):
     with pytest.raises(SystemExit) as exit_:
-        local_ci.main([])
+        local_ci.main(argv)
 
     assert exit_.value.code == 2
-    assert "give a PR number to run its checks, or --plan" in capsys.readouterr().err
+    assert error in capsys.readouterr().err
+
+
+def test_a_gh_call_that_fails_names_the_command():
+    with pytest.raises(GitHubError, match="^gh api user: no access$"):
+        GhForge(run=FakeGh({}, fail="no access")).viewer()
 
 
 def test_a_pr_github_cant_read_fails_with_its_message(monkeypatch, capsys):
     monkeypatch.setattr(local_ci_run, "GhForge", lambda: GhForge(run=FakeGh({}, fail="not found")))
 
     assert local_ci.main(["7"]) == 1
-    assert capsys.readouterr().out == "Can't read PR #7: not found\n"
+    assert capsys.readouterr().out == "Can't run PR #7's checks: gh pr view: not found\n"

@@ -177,7 +177,7 @@ class GhForge:
     def _gh(self, *args: str) -> str:
         result = self.run(["gh", *args], capture_output=True, text=True)
         if result.returncode != 0:
-            raise GitHubError(result.stderr.strip())
+            raise GitHubError(f"gh {' '.join(args[:2])}: {result.stderr.strip()}")
         return result.stdout
 
     def pull(self, number: int) -> PullRequest:
