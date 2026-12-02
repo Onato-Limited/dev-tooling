@@ -23,6 +23,7 @@ from devtool.local_ci import (
     Unplannable,
     plan,
     read_at,
+    wrong_version,
 )
 from devtool.merge_when_green import GitHubError
 
@@ -148,6 +149,9 @@ def run(number: int, forge: Forge, logs: Path = LOGS) -> int:
             f"PR #{number} is by {pr.author}. local-ci runs only PRs by {people} or the Ralph "
             "app, since the PR's code runs here as you."
         )
+        return 1
+    if reason := wrong_version(base, version("devtool")):
+        print(reason)
         return 1
     try:
         steps = sorted(plan(base), key=is_threads)
