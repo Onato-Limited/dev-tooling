@@ -161,6 +161,30 @@ def called_workflow(uses: str, ref: str, here_is_dev_tooling: bool) -> tuple[str
     return None
 
 
+def wrong_version(ref: str, running: str) -> str | None:
+    """Why devtool `running` isn't the one the workflows at `ref` call, if it isn't, so that one
+    run is one devtool version. Every call counts, whatever its workflow's triggers and whether
+    or not its inputs can be planned; dev-tooling's own `./` calls are always the running one."""
+    major = running.split(".")[0]
+    found: dict[tuple[str, str], None] = {}  # (file, ref), in file order, each once
+    for path in workflow_files(ref):
+        workflow = yaml.safe_load(read_at(ref, path) or "") or {}
+        for job in (workflow.get("jobs") or {}).values():
+            match = DEV_TOOLING.match(str(job.get("uses", "")))
+            if match and not re.fullmatch(rf"v{major}(\.\d+)*", match.group(2)):
+                found[path.rsplit("/", 1)[-1], match.group(2)] = None
+    if not found:
+        return None
+    (file, called_at), *rest = found
+    calls = ", ".join(
+        [f"{file} calls dev-tooling at {called_at}", *(f"{f} at {r}" for f, r in rest)]
+    )
+    return (
+        f"{calls}, but this is devtool {running}. Run the devtool its workflows call, or call "
+        f"dev-tooling at v{major}."
+    )
+
+
 def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:
     """Each check a dev-tooling job reports on a PR, by name, with what it would run."""
     planned: dict[str, Devtool | Unplannable] = {}
