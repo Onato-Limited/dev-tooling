@@ -5,9 +5,14 @@ from ralph_fakes import Clock, FakeDevices, FakeGitHub, FakeSession
 
 from devtool.ralph import (
     ATTENDED,
+    CHECKS_FAILED,
+    CHECKS_PASSED,
+    CHECKS_PENDING,
     DONE,
     IN_PROGRESS,
     IN_REVIEW,
+    MERGE_TIMEOUT,
+    POLL_SECONDS,
     TODO,
     Improvement,
     Issue,
@@ -1018,7 +1023,159 @@ def test_a_device_pruned_on_a_later_pass_is_not_listed_as_left_running():
 
 def approval_stop(pr):
     reason = f"PR #{pr} needs your approval: it has to change 600 lines at once"
-    return Outcome(pr=pr, needs_human=reason), PullRequest(number=pr), True
+    # It stopped because size failed: until the approval's re-run, its checks are red.
+    return Outcome(pr=pr, needs_human=reason), PullRequest(number=pr, checks=CHECKS_FAILED), True
+
+
+def approved_then(github, pr, *states):
+    """The owner approves `pr`, then each sleep shows the next state of its checks; once it
+    is arranged, it merges."""
+    states = list(states)
+
+    def on_sleep():
+        github.reviewed.add(pr)
+        if states:
+            github.prs[pr] = replace(github.prs[pr], **states.pop(0))
+        elif pr in github.arranged:
+            github.merge(7, pr)
+
+    return on_sleep
+
+
+def test_an_approved_pr_whose_checks_pass_is_merged_without_a_resumed_session():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, {"checks": CHECKS_PASSED})
+
+    stop = loop(github, session, clock=clock)
+
+    assert session.worked == [7]
+    assert github.arranged == [12]
+    assert (7, TODO) not in github.moves
+    assert github.moves[-1] == (7, IN_PROGRESS)
+    merging = "PR #12 was approved and its checks pass: the Ralph loop is merging it."
+    assert (7, merging) in github.comments
+    assert stop.startswith("Ralph loop stopped: milestone complete.")
+    assert "Moved to In review" not in stop
+
+
+def test_an_approved_green_pr_behind_main_is_brought_up_to_date_then_merged():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, {"checks": CHECKS_PASSED, "behind": True})
+
+    loop(github, session, clock=clock)
+
+    assert github.updates == [12]
+    assert github.arranged == [12]
+    assert session.worked == [7]
+
+
+@pytest.mark.parametrize(
+    "states",
+    [
+        [{"checks": CHECKS_PENDING}, {"checks": CHECKS_PENDING}, {"checks": CHECKS_PASSED}],
+        [{}, {}, {"checks": CHECKS_PASSED}],  # still red from before, until the re-run starts
+    ],
+    ids=["re-runs running", "re-runs not started yet"],
+)
+def test_the_loop_waits_for_the_approvals_re_runs_before_deciding(states):
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, *states)
+
+    loop(github, session, clock=clock)
+
+    assert session.worked == [7]
+    assert github.arranged == [12]
+
+
+# The approving review's own passing run of `size` hides the earlier failed run, which GitHub
+# still counts: the checks read as passed, but the PR is blocked.
+BLOCKED_BY_AN_OLD_RUN = {"checks": CHECKS_PASSED, "blocked_with_checks_passing": True}
+
+
+def test_an_approved_pr_blocked_by_an_earlier_failed_run_waits_for_its_re_run():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    re_run = {"checks": CHECKS_PASSED, "blocked_with_checks_passing": False}
+    states = approved_then(github, 12, BLOCKED_BY_AN_OLD_RUN, BLOCKED_BY_AN_OLD_RUN, re_run)
+    arranged_while_blocked = []
+
+    def on_sleep():
+        if github.prs[12].blocked_with_checks_passing:
+            arranged_while_blocked.extend(github.arranged)
+        states()
+
+    clock.on_sleep = on_sleep
+
+    loop(github, session, clock=clock)
+
+    assert arranged_while_blocked == []
+    assert session.worked == [7]
+    assert github.arranged == [12]
+
+
+def test_an_approved_pr_still_blocked_by_an_earlier_failed_run_goes_back_to_todo():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, BLOCKED_BY_AN_OLD_RUN)
+
+    loop(github, session, clock=clock)
+
+    assert session.worked[:2] == [7, 7]
+    assert (7, TODO) in github.moves
+
+
+def test_an_approval_whose_re_runs_outlast_the_hour_is_reported_as_approved():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+
+    def owner_approves_late():
+        if clock.now >= MERGE_TIMEOUT - 2 * POLL_SECONDS:
+            github.reviewed.add(12)
+
+    clock.on_sleep = owner_approves_late
+
+    stop = loop(github, session, clock=clock)
+
+    assert "Still without your approval" not in stop
+    assert (
+        "Approved, but its checks hadn't settled when the wait ran out: PR #12. Once they "
+        "pass, move the issue back to Todo." in stop
+    )
+
+
+@pytest.mark.parametrize(
+    ("state", "update_fails"),
+    [
+        ({}, None),  # still red after the re-runs had their time
+        ({"checks": CHECKS_PASSED, "unresolved_threads": 1}, None),
+        ({"checks": CHECKS_PASSED, "behind": True}, "merging main conflicts in b.txt"),
+    ],
+    ids=["red", "an open thread", "a conflict"],
+)
+def test_an_approved_pr_that_is_not_ready_goes_back_to_todo_for_a_resumed_session(
+    state, update_fails
+):
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    if update_fails:
+        session.update_fails = {12: update_fails}
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, state)
+
+    loop(github, session, clock=clock)
+
+    assert session.worked[:2] == [7, 7]
+    assert (7, TODO) in github.moves
+    assert (7, "Moved back to Todo by the Ralph loop: PR #12 was approved.") in github.comments
 
 
 def test_an_approval_the_owner_does_not_give_within_the_hour_is_left_with_them():

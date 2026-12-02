@@ -8,7 +8,15 @@ from devtool import main_audit
 from devtool.gates import approved_by, approved_by_review
 from devtool.merge_decision import GREEN, RETRO_HEADING
 from devtool.merge_decision import LABEL as MERGE_WHEN_GREEN
-from devtool.ralph import GitHubError, Issue, PullRequest, branch_name
+from devtool.ralph import (
+    CHECKS_FAILED,
+    CHECKS_PASSED,
+    CHECKS_PENDING,
+    GitHubError,
+    Issue,
+    PullRequest,
+    branch_name,
+)
 
 Run = Callable[[list[str], str | None], str]
 DRAFT, PLAN_APPROVED = "draft", "plan-approved"
@@ -239,6 +247,7 @@ class GitHubAdapter:
             ),
             blocked_with_checks_passing=pr["mergeStateStatus"] == "BLOCKED"
             and all_passed(commits[-1]),
+            checks=checks_state(commits[-1]),
         )
 
     def has_open_pr(self, issue: int) -> bool:
@@ -373,6 +382,13 @@ def check_runs(commit: dict) -> dict[str, str]:
 def all_passed(runs: dict[str, str]) -> bool:
     """Whether a commit has check runs and each one's newest run passed (or was skipped)."""
     return bool(runs) and all(conclusion in GREEN for conclusion in runs.values())
+
+
+def checks_state(runs: dict[str, str]) -> str:
+    """A commit's checks: pending while any runs, or none has started; then passed or failed."""
+    if not runs or None in runs.values():
+        return CHECKS_PENDING
+    return CHECKS_PASSED if all_passed(runs) else CHECKS_FAILED
 
 
 def trailing_failures(conclusions: list[str]) -> int:

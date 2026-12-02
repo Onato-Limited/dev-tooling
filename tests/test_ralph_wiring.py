@@ -157,9 +157,10 @@ def test_the_approval_request_is_a_pr_comment_not_the_pr_body():
     assert "say why in its body" not in prompt
 
 
-def test_the_prompt_says_the_loop_resumes_the_issue_once_the_pr_is_approved():
+def test_the_prompt_says_the_loop_merges_an_approved_green_pr_or_else_resumes_the_issue():
     assert (
-        "Once {approver} approves the PR, the loop moves the issue back to Todo, and a resumed "
+        "Once {approver} approves the PR, the loop merges it itself if every check then passes "
+        "and no review thread is open. Otherwise it moves the issue back to Todo, and a resumed "
         "session finishes the PR." in prompt_text()
     )
 
