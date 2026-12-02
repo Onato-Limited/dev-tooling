@@ -166,17 +166,23 @@ def wrong_version(ref: str, running: str) -> str | None:
     run is one devtool version. Every call counts, whatever its workflow's triggers and whether
     or not its inputs can be planned; dev-tooling's own `./` calls are always the running one."""
     major = running.split(".")[0]
+    found: dict[tuple[str, str], None] = {}  # (file, ref), in file order, each once
     for path in workflow_files(ref):
         workflow = yaml.safe_load(read_at(ref, path) or "") or {}
         for job in (workflow.get("jobs") or {}).values():
             match = DEV_TOOLING.match(str(job.get("uses", "")))
             if match and not re.fullmatch(rf"v{major}(\.\d+)*", match.group(2)):
-                return (
-                    f"{path.rsplit('/', 1)[-1]} calls dev-tooling at {match.group(2)}, but this "
-                    f"is devtool {running}. Run the devtool its workflows call, or call "
-                    f"dev-tooling at v{major}."
-                )
-    return None
+                found[path.rsplit("/", 1)[-1], match.group(2)] = None
+    if not found:
+        return None
+    (file, called_at), *rest = found
+    calls = ", ".join(
+        [f"{file} calls dev-tooling at {called_at}", *(f"{f} at {r}" for f, r in rest)]
+    )
+    return (
+        f"{calls}, but this is devtool {running}. Run the devtool its workflows call, or call "
+        f"dev-tooling at v{major}."
+    )
 
 
 def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:

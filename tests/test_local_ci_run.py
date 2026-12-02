@@ -244,7 +244,7 @@ def test_a_fetch_that_fails_says_what_git_said(caller, tmp_path, capsys):
     assert "refs/pull/8/head" in out
 
 
-MAJOR = DECLARED.split(".")[0]
+MAJOR = "2"  # what callers pin, `@v2`; a new major changes it here
 
 
 def calling(ref, file="pr-policy.yml", on="[pull_request]", inputs=""):
@@ -264,6 +264,20 @@ def test_a_call_to_dev_tooling_at_another_major_or_no_version_is_refused(
     assert capsys.readouterr().out == (
         f"pr.yml calls dev-tooling at {ref}, but this is devtool {DECLARED}. Run the devtool its "
         f"workflows call, or call dev-tooling at v{MAJOR}.\n"
+    )
+
+
+def test_every_workflow_at_another_version_is_named_in_one_refusal(caller, tmp_path, capsys):
+    files = checks('build = "true"\n', "build\n") | {
+        ".github/workflows/pr.yml": calling("v1"),
+        ".github/workflows/ok.yml": calling(f"v{MAJOR}"),
+        ".github/workflows/release.yml": calling("main"),
+    }
+
+    assert run_local_ci(caller(files), tmp_path) == 1
+    assert capsys.readouterr().out == (
+        f"pr.yml calls dev-tooling at v1, release.yml at main, but this is devtool {DECLARED}. "
+        f"Run the devtool its workflows call, or call dev-tooling at v{MAJOR}.\n"
     )
 
 
