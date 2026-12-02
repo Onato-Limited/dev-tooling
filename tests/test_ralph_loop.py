@@ -11,6 +11,8 @@ from devtool.ralph import (
     DONE,
     IN_PROGRESS,
     IN_REVIEW,
+    MERGE_TIMEOUT,
+    POLL_SECONDS,
     TODO,
     Improvement,
     Issue,
@@ -1089,6 +1091,65 @@ def test_the_loop_waits_for_the_approvals_re_runs_before_deciding(states):
 
     assert session.worked == [7]
     assert github.arranged == [12]
+
+
+# The approving review's own passing run of `size` hides the earlier failed run, which GitHub
+# still counts: the checks read as passed, but the PR is blocked.
+BLOCKED_BY_AN_OLD_RUN = {"checks": CHECKS_PASSED, "blocked_with_checks_passing": True}
+
+
+def test_an_approved_pr_blocked_by_an_earlier_failed_run_waits_for_its_re_run():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    re_run = {"checks": CHECKS_PASSED, "blocked_with_checks_passing": False}
+    states = approved_then(github, 12, BLOCKED_BY_AN_OLD_RUN, BLOCKED_BY_AN_OLD_RUN, re_run)
+    arranged_while_blocked = []
+
+    def on_sleep():
+        if github.prs[12].blocked_with_checks_passing:
+            arranged_while_blocked.extend(github.arranged)
+        states()
+
+    clock.on_sleep = on_sleep
+
+    loop(github, session, clock=clock)
+
+    assert arranged_while_blocked == []
+    assert session.worked == [7]
+    assert github.arranged == [12]
+
+
+def test_an_approved_pr_still_blocked_by_an_earlier_failed_run_goes_back_to_todo():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, BLOCKED_BY_AN_OLD_RUN)
+
+    loop(github, session, clock=clock)
+
+    assert session.worked[:2] == [7, 7]
+    assert (7, TODO) in github.moves
+
+
+def test_an_approval_whose_re_runs_outlast_the_hour_is_reported_as_approved():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+
+    def owner_approves_late():
+        if clock.now >= MERGE_TIMEOUT - 2 * POLL_SECONDS:
+            github.reviewed.add(12)
+
+    clock.on_sleep = owner_approves_late
+
+    stop = loop(github, session, clock=clock)
+
+    assert "Still without your approval" not in stop
+    assert (
+        "Approved, but its checks hadn't settled when the wait ran out: PR #12. Once they "
+        "pass, move the issue back to Todo." in stop
+    )
 
 
 @pytest.mark.parametrize(

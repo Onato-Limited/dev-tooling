@@ -130,6 +130,12 @@ def stuck_reason(outcome: Outcome, pr: PullRequest | None) -> str | None:
     return None
 
 
+def not_green(pr: PullRequest) -> bool:
+    """Red checks, or green ones GitHub still blocks on: the approving review's own passing run
+    of a check hides that check's earlier failed run, which keeps blocking the merge."""
+    return pr.checks == CHECKS_FAILED or pr.blocked_with_checks_passing
+
+
 def describe(issue: Issue) -> str:
     blocked = ", ".join(f"#{b}" for b in issue.open_blockers)
     draft = ", draft" if issue.draft else ""
@@ -207,6 +213,7 @@ class _Loop:
     pending: dict[int, int | None] = field(default_factory=dict)
     awaiting: dict[int, int] = field(default_factory=dict)  # PR → its issue, until approved
     unapproved: list[int] = field(default_factory=list)  # PRs whose approval wait ran out
+    unsettled: list[int] = field(default_factory=list)  # approved, but checks still settling
     taken_back: set[int] = field(default_factory=set)  # PRs, once each
     red_since_approval: dict[int, float] = field(default_factory=dict)  # PR → first seen
     stuck: dict[int, str] = field(default_factory=dict)
@@ -349,14 +356,14 @@ class _Loop:
         """Whether the approval's re-runs may still turn the PR's checks green."""
         if pr.checks == CHECKS_PENDING:
             return True
-        if pr.checks == CHECKS_FAILED:
+        if not_green(pr):
             first = self.red_since_approval.setdefault(pr.number, self.clock())
             return self.clock() - first < RERUN_GRACE
         return False
 
     def merge_approved(self, pr: PullRequest, issue: int) -> bool:
         """Whether the loop took over the approved PR's merge, with no resumed session."""
-        if pr.checks != CHECKS_PASSED or pr.unresolved_threads:
+        if not_green(pr) or pr.unresolved_threads:
             return False
         if pr.behind and self.session.update(pr):
             return False  # a resumed session resolves what the update couldn't
@@ -469,7 +476,8 @@ class _Loop:
             self.waiting_since = self.clock()
         if self.clock() - self.waiting_since >= MERGE_TIMEOUT:
             # An approval wait that runs out leaves the PR with the owner, as before it was watched.
-            self.unapproved += list(self.awaiting)
+            for pr in self.awaiting:
+                (self.unsettled if self.github.approved(pr) else self.unapproved).append(pr)
             self.awaiting.clear()
             if not self.pending:
                 return stop
@@ -565,6 +573,12 @@ class _Loop:
             lines.append(
                 f"Still without your approval: {prs}. Once you approve it, move the issue back to "
                 "Todo."
+            )
+        if self.unsettled:
+            prs = ", ".join(f"PR #{n}" for n in self.unsettled)
+            lines.append(
+                f"Approved, but its checks hadn't settled when the wait ran out: {prs}. Once they "
+                "pass, move the issue back to Todo."
             )
         return "\n".join(lines + self.improver_lines())
 
