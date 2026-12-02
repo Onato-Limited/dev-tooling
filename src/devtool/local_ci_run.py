@@ -13,7 +13,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Protocol
 
-from devtool import required_checks, review_threads
+from devtool import codeowners, pr_size, required_checks, review_threads
 from devtool.local_ci import (
     TOML,
     BadToml,
@@ -30,10 +30,12 @@ from devtool.merge_when_green import GitHubError
 LOGS = Path.home() / ".cache" / "devtool" / "local-ci"
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")
 PASS, FAIL = "pass", "fail"
+SIZE_DIFF = ["-c", "core.quotePath=false", "diff", "-z", "--numstat"]
+OWNERS_DIFF = ["-c", "core.quotePath=false", "diff", "-z", "--name-only", "--no-renames"]
+# Where GitHub looks for CODEOWNERS, in its order.
+OWNERS_PLACES = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 # The sub-issue of #171 that adds each check local-ci can't run yet.
 PENDING = {
-    "pr-size": "#206",
-    "codeowners": "#206",
     "protected-paths": "#206",
     "pr-shape": "#206",
     "gitleaks + secrets-report": "#206",
@@ -57,13 +59,59 @@ class Forge(Protocol):
     def viewer(self) -> str: ...
     def fetch(self, repository: str, path: str, ref: str) -> str: ...
     def query(self, text: str, variables: dict) -> dict: ...
+    def reviews(self, repository: str, number: int) -> list[dict]: ...
 
 
 @dataclass(frozen=True)
 class Context:
     pr: PullRequest
+    base: str
     tree: Path
     forge: Forge
+    scratch: Path
+
+
+def diff(ctx: Context, args: list[str]) -> str:
+    """The PR's diff from where it left its base, as its job's step reads it."""
+    return subprocess.run(
+        ["git", *args, f"{ctx.base}...HEAD"],
+        cwd=ctx.tree,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def flags(step: Devtool) -> list[str]:
+    """The step's inputs as its job passes them: an empty one isn't passed."""
+    return [
+        word
+        for key, value in step.inputs.items()
+        if (flag := step.job.flags[key]) and value
+        for word in (flag, value)
+    ]
+
+
+def reviews_file(ctx: Context) -> str:
+    path = ctx.scratch / "reviews.json"
+    path.write_text(json.dumps(ctx.forge.reviews(ctx.pr.repo, ctx.pr.number)))
+    return str(path)
+
+
+def run_size(ctx: Context, step: Devtool) -> int:
+    # The job runs in the PR's checkout, where pr-size finds the PR's own exclude file.
+    argv = [*flags(step), "--reviews", reviews_file(ctx), "--author", ctx.pr.author]
+    argv += ["--exclude-file", str(ctx.tree / ".github" / "pr-size-exclude")]
+    return pr_size.main(argv, stdin=io.StringIO(diff(ctx, SIZE_DIFF)))
+
+
+def run_codeowners(ctx: Context, step: Devtool) -> int:
+    owners = ctx.scratch / "CODEOWNERS"  # left missing when the base has none
+    found = (read_at(ctx.base, place) for place in OWNERS_PLACES)
+    if (text := next((t for t in found if t is not None), None)) is not None:
+        owners.write_text(text)
+    argv = ["--codeowners", str(owners), "--reviews", reviews_file(ctx), "--author", ctx.pr.author]
+    return codeowners.main(argv, stdin=io.StringIO(diff(ctx, OWNERS_DIFF)))
 
 
 Runner = Callable[[Context, Devtool], int]
@@ -74,6 +122,8 @@ RUNNERS: dict[str, Runner] = {
     "review-threads": lambda ctx, step: review_threads.main(
         ["--repo", ctx.pr.repo, "--pr", str(ctx.pr.number)], query=ctx.forge.query
     ),
+    "pr-size": run_size,
+    "codeowners": run_codeowners,
 }
 
 
@@ -166,7 +216,7 @@ def run(number: int, forge: Forge, logs: Path = LOGS) -> int:
         tree = Path(scratch) / "tree"
         git("worktree", "add", "-q", "--detach", str(tree), pr.head)
         try:
-            passed = run_all(Context(pr, tree, forge), steps, logs)
+            passed = run_all(Context(pr, base, tree, forge, Path(scratch)), steps, logs)
         finally:
             git("worktree", "remove", "--force", str(tree))
     return 0 if passed else 1
@@ -206,3 +256,8 @@ class GhForge:
 
     def query(self, text: str, variables: dict) -> dict:
         return review_threads.gh_graphql(text, variables, run=self.run)
+
+    def reviews(self, repository: str, number: int) -> list[dict]:
+        path = f"repos/{repository}/pulls/{number}/reviews"
+        lines = self._gh("api", "--paginate", path, "--jq", ".[]").splitlines()
+        return [json.loads(line) for line in lines if line]

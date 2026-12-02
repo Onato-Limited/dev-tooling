@@ -1,10 +1,12 @@
+import shlex
 import subprocess
 import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
-from devtool.local_ci_run import PullRequest, run
+from devtool.local_ci_run import OWNERS_DIFF, SIZE_DIFF, PullRequest, run
 
 PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
 DECLARED = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
@@ -24,10 +26,14 @@ def git(cwd, *args):
 class FakeForge:
     """GitHub as local-ci reads it: the PR, who is running it, and the PR's review threads."""
 
-    def __init__(self, pr, threads=()):
+    def __init__(self, pr, threads=(), reviews=()):
         self.pr = pr
         self.threads = list(threads)
+        self.given_reviews = list(reviews)
         self.fetched = []
+
+    def reviews(self, repository, number):
+        return self.given_reviews
 
     def pull(self, number):
         return self.pr
@@ -58,7 +64,7 @@ def caller(tmp_path, monkeypatch):
     """A caller checkout, cloned before its origin's `main` took `files` and before PR #7, which
     adds pr.txt and `pr_files`, was pushed. Only `run()`'s fetch can bring either in."""
 
-    def make(files, author="owner", pr_files=None, threads=()):
+    def make(files, author="owner", pr_files=None, threads=(), reviews=()):
         origin, checkout = tmp_path / "origin", tmp_path / "checkout"
         git(tmp_path, "init", "-q", "-b", "main", str(origin))
         git(origin, "commit", "-q", "--allow-empty", "-m", "start")
@@ -70,6 +76,7 @@ def caller(tmp_path, monkeypatch):
         git(origin, "commit", "-q", "-m", "main")
         git(origin, "checkout", "-q", "-b", "pr")
         for path, text in {"pr.txt": "the PR\n", **(pr_files or {})}.items():
+            (origin / path).parent.mkdir(parents=True, exist_ok=True)
             (origin / path).write_text(text)
         git(origin, "add", "-A")
         git(origin, "commit", "-q", "-m", "pr")
@@ -78,7 +85,8 @@ def caller(tmp_path, monkeypatch):
         git(origin, "checkout", "-q", "main")
         git(origin, "branch", "-q", "-D", "pr")
         monkeypatch.chdir(checkout)
-        return FakeForge(PullRequest(7, "o/r", head, "main", author, "t", "b"), threads)
+        pr = PullRequest(7, "o/r", head, "main", author, "t", "b")
+        return FakeForge(pr, threads, reviews)
 
     return make
 
@@ -203,12 +211,16 @@ def test_a_dev_tooling_check_with_no_runner_yet_is_not_run_and_fails(caller, tmp
         "    uses: Onato-Limited/dev-tooling/.github/workflows/pr-policy.yml@v2\n"
     )
     forge = caller(
-        {".github/workflows/pr.yml": workflow, ".github/required-checks": "policy / size\n"}
+        {
+            ".github/workflows/pr.yml": workflow,
+            ".github/required-checks": "policy / protected-paths\n",
+        }
     )
 
     assert run_local_ci(forge, tmp_path) == 1
     assert (
-        "policy / size: not run: local-ci can't run pr-size yet (#206)\n" in capsys.readouterr().out
+        "policy / protected-paths: not run: local-ci can't run protected-paths yet (#206)\n"
+        in capsys.readouterr().out
     )
 
 
@@ -312,3 +324,98 @@ def test_dev_toolings_own_calls_by_path_need_no_version(caller, tmp_path):
     }
 
     assert run_local_ci(caller(files), tmp_path) == 0
+
+
+def policy(check, inputs=""):
+    """A caller whose required check `check` comes from pr-policy.yml, called with `inputs`."""
+    workflow = calling(f"v{MAJOR}", inputs=f"    with:\n{inputs}" if inputs else "")
+    return {".github/workflows/pr.yml": workflow, ".github/required-checks": f"call / {check}\n"}
+
+
+def approval(login):
+    return {"user": {"login": login}, "state": "APPROVED"}
+
+
+TEN_LINES = {"big.txt": "".join(f"{n}\n" for n in range(10))}
+
+
+@pytest.mark.parametrize(
+    ("limit", "reviews", "result"),
+    [
+        ("400", [], "pass"),
+        ("5", [], "fail"),
+        ("5", [approval("boss")], "pass"),
+        ("5", [approval("someone")], "fail"),
+    ],
+    ids=["under the limit", "over it", "over it, approved", "approved by another"],
+)
+def test_size_counts_the_prs_lines_against_its_limit_and_the_approvers_review(
+    caller, tmp_path, capsys, limit, reviews, result
+):
+    files = policy("size", f"      limit: {limit}\n      approver: boss\n")
+    forge = caller(files, pr_files=TEN_LINES, reviews=reviews)
+
+    run_local_ci(forge, tmp_path)
+
+    assert f"call / size: {result}\n" in capsys.readouterr().out
+
+
+def test_size_knows_the_prs_author_so_it_tells_an_approver_who_opened_it_to_ask_an_admin(
+    caller, tmp_path
+):
+    forge = caller(policy("size", "      limit: 5\n      approver: owner\n"), pr_files=TEN_LINES)
+
+    run_local_ci(forge, tmp_path)
+
+    log = (tmp_path / "logs" / "7" / "call-size.log").read_text()
+    assert "GitHub doesn't let owner approve their own PR" in log
+
+
+def test_size_leaves_out_the_prs_excluded_files(caller, tmp_path, capsys):
+    files = policy("size", "      limit: 5\n") | {".github/pr-size-exclude": "big.txt\n"}
+    forge = caller(files, pr_files=TEN_LINES)
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / size: pass\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("reviews", "result"),
+    [([], "fail"), ([approval("boss")], "pass")],
+    ids=["no review", "the owner approved"],
+)
+def test_codeowners_needs_an_owners_approval_for_an_owned_file(
+    caller, tmp_path, capsys, reviews, result
+):
+    files = policy("codeowners") | {".github/CODEOWNERS": "pr.txt @boss\n"}
+    forge = caller(files, reviews=reviews)
+
+    run_local_ci(forge, tmp_path)
+
+    assert f"call / codeowners: {result}\n" in capsys.readouterr().out
+
+
+def test_codeowners_reads_codeowners_from_the_base_not_the_pr(caller, tmp_path, capsys):
+    forge = caller(policy("codeowners"), pr_files={".github/CODEOWNERS": "* @boss\n"})
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / codeowners: pass\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("place", ["CODEOWNERS", "docs/CODEOWNERS"])
+def test_codeowners_finds_the_file_where_github_looks(caller, tmp_path, capsys, place):
+    forge = caller(policy("codeowners") | {place: "pr.txt @boss\n"})
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / codeowners: fail\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("job", "diff"), [("size", SIZE_DIFF), ("codeowners", OWNERS_DIFF)])
+def test_each_runners_git_diff_is_its_jobs(job, diff):
+    workflow = yaml.safe_load((WORKFLOWS / "pr-policy.yml").read_text())
+    runs = " ".join(step.get("run", "") for step in workflow["jobs"][job]["steps"])
+
+    assert f'git {shlex.join(diff)} "origin/$BASE_REF...HEAD"' in " ".join(runs.split())
