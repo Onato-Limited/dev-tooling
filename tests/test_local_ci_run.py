@@ -217,3 +217,28 @@ def test_a_name_with_no_command_is_not_run_and_fails(caller, tmp_path, capsys):
 
     assert run_local_ci(forge, tmp_path) == 1
     assert "nightly: not run: no local command." in capsys.readouterr().out
+
+
+def test_a_base_with_no_required_checks_says_so_naming_the_prs_base(caller, tmp_path, capsys):
+    forge = caller({"README": "x\n"})
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert capsys.readouterr().out == (
+        "No .github/required-checks at origin/main, PR #7's base. Add it there.\n"
+    )
+
+
+def test_a_bad_local_ci_toml_says_so_naming_the_prs_base(caller, tmp_path, capsys):
+    forge = caller(checks("build = [\n", "build\n"))
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert capsys.readouterr().out.startswith("Can't read .github/local-ci.toml at origin/main: ")
+
+
+def test_a_fetch_that_fails_says_what_git_said(caller, tmp_path, capsys):
+    forge = caller(checks('build = "true"\n', "build\n"))
+
+    assert run(8, forge, logs=tmp_path / "logs") == 1
+    out = capsys.readouterr().out
+    assert out.startswith("Can't fetch PR #8 from origin: ")
+    assert "refs/pull/8/head" in out

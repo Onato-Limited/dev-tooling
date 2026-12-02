@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -13,7 +14,17 @@ from pathlib import Path
 from typing import Protocol
 
 from devtool import required_checks, review_threads
-from devtool.local_ci import Devtool, Shell, Unplannable, plan, read_at
+from devtool.local_ci import (
+    TOML,
+    BadToml,
+    Devtool,
+    NoRequiredChecks,
+    Shell,
+    Unplannable,
+    plan,
+    read_at,
+)
+from devtool.merge_when_green import GitHubError
 
 LOGS = Path.home() / ".cache" / "devtool" / "local-ci"
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")
@@ -124,7 +135,11 @@ def run_all(ctx: Context, steps: list, logs: Path) -> bool:
 
 def run(number: int, forge: Forge, logs: Path = LOGS) -> int:
     pr = forge.pull(number)
-    git("fetch", "-q", "origin", pr.base, f"refs/pull/{number}/head")
+    try:
+        git("fetch", "-q", "origin", pr.base, f"refs/pull/{number}/head")
+    except subprocess.CalledProcessError as error:
+        print(f"Can't fetch PR #{number} from origin: {error.stderr.decode().strip()}")
+        return 1
     base = f"origin/{pr.base}"
     allowed = authors(forge.viewer(), base)
     if pr.author not in allowed:
@@ -134,7 +149,14 @@ def run(number: int, forge: Forge, logs: Path = LOGS) -> int:
             "app, since the PR's code runs here as you."
         )
         return 1
-    steps = sorted(plan(base), key=is_threads)
+    try:
+        steps = sorted(plan(base), key=is_threads)
+    except BadToml as error:
+        print(f"Can't read {TOML} at {base}: {error}")
+        return 1
+    except NoRequiredChecks:
+        print(f"No .github/required-checks at {base}, PR #{number}'s base. Add it there.")
+        return 1
     print(f"PR #{number} at {pr.head[:7]}, with devtool {version('devtool')}")
     with tempfile.TemporaryDirectory() as scratch:
         tree = Path(scratch) / "tree"
@@ -144,3 +166,39 @@ def run(number: int, forge: Forge, logs: Path = LOGS) -> int:
         finally:
             git("worktree", "remove", "--force", str(tree))
     return 0 if passed else 1
+
+
+@dataclass
+class GhForge:
+    """GitHub through `gh` and the token of whoever runs local-ci."""
+
+    run: Callable = subprocess.run
+
+    def _gh(self, *args: str) -> str:
+        result = self.run(["gh", *args], capture_output=True, text=True)
+        if result.returncode != 0:
+            raise GitHubError(f"gh {' '.join(args[:2])}: {result.stderr.strip()}")
+        return result.stdout
+
+    def pull(self, number: int) -> PullRequest:
+        fields = "number,headRefOid,baseRefName,author,title,body"
+        found = json.loads(self._gh("pr", "view", str(number), "--json", fields))
+        repo = self._gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
+        return PullRequest(
+            found["number"],
+            repo.strip(),
+            found["headRefOid"],
+            found["baseRefName"],
+            found["author"]["login"],
+            found["title"],
+            found["body"],
+        )
+
+    def viewer(self) -> str:
+        return self._gh("api", "user", "-q", ".login").strip()
+
+    def fetch(self, repository: str, path: str, ref: str) -> str:
+        return required_checks.gh_fetch(repository, path, ref, run=self.run)
+
+    def query(self, text: str, variables: dict) -> dict:
+        return review_threads.gh_graphql(text, variables, run=self.run)
