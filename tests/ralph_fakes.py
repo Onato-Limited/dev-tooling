@@ -26,6 +26,8 @@ class FakeGitHub:
         self.violations = []  # open policy-violation issues
         self.reviewed = set()  # PRs the owner has approved by review
         self.review_asks = []
+        self.review_requested = []  # PRs the owner's review was requested on, in order
+        self.review_request_fails = {}  # PR → why requesting the owner's review failed
 
     def board_workflows(self):
         return self.workflows
@@ -80,6 +82,11 @@ class FakeGitHub:
     def comment(self, issue, body):
         self.comments.append((issue, body))
         return f"https://github.com/owner/repo/issues/{issue}#issuecomment-1"
+
+    def request_review(self, pr):
+        if failed := self.review_request_fails.get(pr):
+            raise GitHubError(failed)
+        self.review_requested.append(pr)
 
     def merge(self, issue, pr):
         self.issues[issue] = replace(self.issues[issue], is_open=False, status="Done")

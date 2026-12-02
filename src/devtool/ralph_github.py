@@ -322,6 +322,10 @@ class GitHubAdapter:
             args = ["pr", "merge", str(pr), "-R", self._repo(), "--auto", "--squash"]
         self.run(args, None)
 
+    def request_review(self, pr: int) -> None:
+        args = ["pr", "edit", str(pr), "-R", self._repo(), "--add-reviewer", self.approver]
+        self.run(args, None)
+
     def failed_audit(self) -> str | None:
         """The newest completed audit run on main's latest commits, by its URL if it failed. A
         repo without one (its main is protected instead) has nothing to fail. A skipped run

@@ -680,3 +680,13 @@ def test_a_pr_is_approved_only_by_the_loops_logins_latest_deciding_review(reply,
     assert adapter(gh).approved(12) is approved
     args, _ = gh.calls[0]
     assert args == ["api", "--paginate", "repos/owner/repo/pulls/12/reviews", "--jq", ".[]"]
+
+
+def test_request_review_asks_for_the_approvers_review_on_the_pr():
+    gh = FakeGh("")
+
+    adapter(gh).request_review(40)
+
+    assert gh.calls == [
+        (["pr", "edit", "40", "-R", "owner/repo", "--add-reviewer", "the-owner"], None)
+    ]

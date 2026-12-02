@@ -427,7 +427,8 @@ The issue stays In progress while it waits. In review means you're needed: an is
 and you're told, only when the session says `NEEDS_HUMAN:` or opens no
 PR, or when its PR has had changes requested 3 times, has failed CI 3 runs in a row, can't be
 brought up to date with `main` (a conflict, or `update_hook` failed), or is green but held by an
-unresolved review thread. After 5 merged PRs, and before it
+unresolved review thread. Your review is then requested on each of the issue's open PRs, so
+everything that needs you is in your review requests. After 5 merged PRs, and before it
 stops, an improver session reviews them if the project has `.ralph/IMPROVE.md`.
 
 A session whose PR can only pass `size` or `codeowners` on your approval requests your review,

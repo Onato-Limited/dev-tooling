@@ -80,6 +80,7 @@ class GitHub(ReadsBoard, Protocol):
     def approved(self, pr: int) -> bool: ...  # the owner's latest deciding review approves
     def undraft(self, issue: int) -> None: ...
     def arrange_merge(self, pr: int) -> None: ...  # per the project's merge mode
+    def request_review(self, pr: int) -> None: ...  # the approver's
     def failed_audit(self) -> str | None: ...  # main's latest audit run's URL, if it is red
     def policy_violations(self) -> list[int]: ...  # the open policy-violation issues
 
@@ -207,6 +208,7 @@ class _Loop:
     errors_while_running: list[str] = field(default_factory=list)
     not_brought_up_to_date: list[str] = field(default_factory=list)  # PRs no issue holds
     held_by_threads: list[str] = field(default_factory=list)  # PRs no issue holds, too
+    review_requests_failed: list[str] = field(default_factory=list)
     waiting_since: float | None = None
 
     def run(self) -> str:
@@ -351,14 +353,24 @@ class _Loop:
         if issue is None:
             unowned.append(reason)
             self.notify(f"Ralph loop: {reason}.")
+            self.ask_for_review((pr,))
             return
-        self.needs_owner(issue, reason)
+        self.needs_owner(issue, reason, (pr,))
 
-    def needs_owner(self, issue: int, reason: str) -> None:
+    def needs_owner(self, issue: int, reason: str, prs: tuple[int, ...]) -> None:
+        """Puts the issue in In review, and its open PRs in the owner's review requests."""
         self.stuck[issue] = reason
+        self.ask_for_review(prs)
         self.github.set_status(issue, IN_REVIEW)
         url = self.github.comment(issue, f"Moved to In review by the Ralph loop: {reason}.")
         self.notify(f"Ralph loop: #{issue} needs you (moved to In review): {reason}.\n{url}")
+
+    def ask_for_review(self, prs: tuple[int, ...]) -> None:
+        for pr in prs:
+            try:
+                self.github.request_review(pr)
+            except GitHubError as error:
+                self.review_requests_failed.append(f"PR #{pr}: {error}")
 
     def update_behind_pending(self) -> None:
         """While a session runs: a GitHub error is reported at the end, not raised into it."""
@@ -441,7 +453,10 @@ class _Loop:
             self.opened.append(pr.number)
         self.opened += outcome.also
         if reason := stuck_reason(outcome, pr):
-            self.needs_owner(issue.number, reason)  # its PRs, and any others, are the owner's
+            own = (pr.number,) if pr is not None and not pr.merged else ()
+            others = tuple(n for n in outcome.also if not self.github.pull_request(n).merged)
+            # its PRs, and any others, are the owner's
+            self.needs_owner(issue.number, reason, own + others)
             self.await_approval(issue.number, outcome)
             return
         merged_others = []
@@ -503,6 +518,11 @@ class _Loop:
             lines += ["Not brought up to date:", *(f"- {r}" for r in self.not_brought_up_to_date)]
         if self.held_by_threads:
             lines += ["Held by review threads:", *(f"- {r}" for r in self.held_by_threads)]
+        if self.review_requests_failed:
+            lines += [
+                "Your review couldn't be requested:",
+                *(f"- {r}" for r in self.review_requests_failed),
+            ]
         if self.unapproved:
             prs = ", ".join(f"PR #{n}" for n in self.unapproved)
             lines.append(

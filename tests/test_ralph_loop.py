@@ -242,6 +242,7 @@ def test_a_stuck_issues_worktree_is_kept_for_the_owner_even_if_its_pr_merged():
     loop(github, session)
 
     assert session.removed == []
+    assert github.review_requested == []  # its PR merged
 
 
 def test_a_failed_removal_is_listed_in_the_stop_message_and_the_loop_goes_on():
@@ -501,6 +502,7 @@ def test_a_pr_that_cannot_be_brought_up_to_date_puts_its_issue_in_review_and_is_
     assert f"Ralph loop: #7 needs you (moved to In review): {reason}.\n{url}" in notes
     assert f"- #7: {reason}" in stop.splitlines()
     assert clock.sleeps == []
+    assert github.review_requested == [40]
 
 
 def test_a_pr_with_no_issue_of_its_own_that_cannot_be_updated_is_reported_and_not_waited_for():
@@ -517,6 +519,47 @@ def test_a_pr_with_no_issue_of_its_own_that_cannot_be_updated_is_reported_and_no
     assert f"Ralph loop: {reason}." in notes
     assert stop.splitlines()[-2:] == ["Not brought up to date:", f"- {reason}"]
     assert clock.sleeps == []
+    assert github.review_requested == [127]
+
+
+def test_a_stop_that_needs_the_owner_requests_their_review_on_each_open_pr_of_the_issue():
+    github = FakeGitHub([Issue(7, TODO)])
+    github.prs[41] = PullRequest(number=41)
+    github.prs[42] = PullRequest(number=42, merged=True)
+    stuck = Outcome(pr=40, also=(41, 42), needs_human="I disagree with a review finding")
+    session = FakeSession(github, {7: (stuck, PullRequest(number=40), True)})
+
+    loop(github, session)
+
+    assert github.review_requested == [40, 41]
+
+
+def test_a_stop_with_no_pr_requests_no_review():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(
+        github, {7: (Outcome(pr=None, needs_human="pick a licence"), None, False)}
+    )
+
+    loop(github, session)
+
+    assert github.review_requested == []
+
+
+def test_a_review_request_that_fails_is_in_the_stop_message():
+    github = FakeGitHub([Issue(7, TODO)])
+    github.review_request_fails[40] = "gh pr edit: could not request reviewer"
+    github.prs[41] = PullRequest(number=41)
+    stuck = Outcome(pr=40, also=(41,), needs_human="I disagree with a review finding")
+    session = FakeSession(github, {7: (stuck, PullRequest(number=40), True)})
+
+    stop = loop(github, session)
+
+    assert github.review_requested == [41]  # the rest are still requested
+    assert (7, IN_REVIEW) in github.moves
+    assert stop.splitlines()[-2:] == [
+        "Your review couldn't be requested:",
+        "- PR #40: gh pr edit: could not request reviewer",
+    ]
 
 
 def held_by_threads(pr, threads):
@@ -536,6 +579,7 @@ def test_a_green_pr_held_by_an_unresolved_thread_puts_its_issue_in_review_and_is
     assert github.comments == [(7, f"Moved to In review by the Ralph loop: {reason}.")]
     assert f"- #7: {reason}" in stop.splitlines()
     assert clock.sleeps == []
+    assert github.review_requested == [40]
 
 
 def test_a_green_pr_with_no_issue_of_its_own_held_by_an_unresolved_thread_is_in_the_stop_message():
@@ -549,6 +593,7 @@ def test_a_green_pr_with_no_issue_of_its_own_held_by_an_unresolved_thread_is_in_
     reason = "PR #127 is held by 1 unresolved review thread"
     assert stop.splitlines()[-2:] == ["Held by review threads:", f"- {reason}"]
     assert clock.sleeps == []
+    assert github.review_requested == [127]
 
 
 def test_other_prs_a_session_opened_are_brought_up_to_date_and_waited_for():
