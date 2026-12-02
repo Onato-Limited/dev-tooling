@@ -18,7 +18,6 @@ APPROVAL_STOP = re.compile(r"PR #(\d+) needs your approval:")
 REQUIRED_WORKFLOWS = (
     "Item closed",
     "Pull request merged",
-    "Pull request linked to issue",
     "Auto-add to project",
 )
 
@@ -371,6 +370,10 @@ class _Loop:
     def wait_on(self, pr: int, issue: int | None) -> None:
         self.github.arrange_merge(pr)
         self.pending[pr] = issue
+        if issue is not None:
+            # In review is kept for the owner. The board's "Pull request linked to issue"
+            # workflow, if it is on, has moved the issue there as the PR opened.
+            self.github.set_status(issue, IN_PROGRESS)
 
     def remove_worktree(self, issue: int) -> bool:
         """Whether the issue's worktree and branch are gone; what kept them is reported."""
