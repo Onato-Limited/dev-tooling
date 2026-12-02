@@ -514,7 +514,8 @@ of the value.
 
 Each session keeps one comment on its PR for you to decide from, without reading the diff. Its
 first line is `<!-- devtool:brief -->`, and its sections are `## Why this needs you` (`Nothing
-yet.` until something does), `## Summary`, `## Changes`, `## Risk` and `## Use cases`. The
+yet.` until something does), `## Summary`, `## Changes`, `## Risk` (the session's own view,
+with a link to the review's verdict) and `## Use cases`. The
 session edits that comment after each push and when it stops for you, so there is only ever
 one. A project with its own `.ralph/PROMPT.md` gets briefs once that prompt asks for them, with
 that marker and those headings.

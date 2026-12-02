@@ -78,9 +78,15 @@ def test_a_repeated_section_is_reported_and_the_first_is_kept():
 def test_the_built_in_prompt_names_the_marker_and_every_heading():
     prompt = files("devtool").joinpath("ralph_prompt.md").read_text()
 
-    assert "`<!-- devtool:brief -->`" in prompt
-    for heading in ("Why this needs you", "Summary", "Changes", "Risk", "Use cases"):
+    assert f"`{brief.MARKER}`" in prompt
+    for heading in brief.HEADINGS:
         assert f"`## {heading}`" in prompt
+
+
+def test_the_risk_section_links_the_reviews_verdict_rather_than_repeating_it():
+    prompt = " ".join(files("devtool").joinpath("ralph_prompt.md").read_text().split())
+
+    assert "Once the review has posted, link its verdict rather than repeating it." in prompt
 
 
 def test_the_built_in_prompt_no_longer_asks_for_a_needs_your_approval_comment():

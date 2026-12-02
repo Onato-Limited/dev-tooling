@@ -37,7 +37,8 @@ What to do:
    - `## Why this needs you`: `Nothing yet.` until something does.
    - `## Summary`: two or three sentences on what the PR does.
    - `## Changes`: what changed, by area, not by file.
-   - `## Risk`: what could break, how likely that is, and what covers it.
+   - `## Risk`: what could break, how likely that is, and what covers it. Once the review has
+     posted, link its verdict rather than repeating it.
    - `## Use cases`: what this fixes or improves, as its users would see it.
 
    Keep it true: after each later push, and when you stop for the owner, edit that same comment
