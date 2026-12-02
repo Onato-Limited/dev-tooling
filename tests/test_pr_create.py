@@ -14,8 +14,8 @@ KEY = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"
 class FakeRun:
     """`security`, `openssl` and `gh` as `devtool pr create` runs them; each call is kept."""
 
-    def __init__(self, key=KEY, gh_exit=0):
-        self.key, self.gh_exit = key, gh_exit
+    def __init__(self, key=KEY, gh_exit=0, openssl_says=None):
+        self.key, self.gh_exit, self.openssl_says = key, gh_exit, openssl_says
         self.calls = []
 
     def __call__(self, args, **kwargs):
@@ -25,6 +25,8 @@ class FakeRun:
                 return subprocess.CompletedProcess(args, 44, "", "not found")
             return subprocess.CompletedProcess(args, 0, self.key.encode().hex() + "\n", "")
         if args[0] == "openssl":
+            if self.openssl_says:
+                raise subprocess.CalledProcessError(1, args, b"", self.openssl_says.encode())
             return subprocess.CompletedProcess(args, 0, b"signature", b"")
         assert args[:3] == ["gh", "pr", "create"]
         return subprocess.CompletedProcess(args, self.gh_exit)
@@ -152,3 +154,48 @@ def test_the_repo_is_found_from_git_when_no_root_is_given(repo, monkeypatch):
     pr_create.main(["create", "--fill"], run=run, urlopen=FakeGitHub(), environ={})
 
     assert run.calls[-1][0] == ["gh", "pr", "create", "--fill"]
+
+
+def test_a_config_line_that_isnt_name_value_names_this_command(repo, capsys):
+    (repo / ".ralph" / "config").write_text(CONFIG + "nonsense\n")
+
+    assert create(repo, ["--fill"], FakeRun()) == 1
+
+    assert capsys.readouterr().out.startswith(
+        f"devtool pr create can't start: line 4 of {repo}/.ralph/config is 'nonsense'."
+    )
+
+
+def test_a_key_openssl_cant_sign_with_names_this_command(repo, capsys):
+    run = FakeRun(openssl_says="unable to load key")
+
+    assert create(repo, ["--fill"], run) == 1
+
+    assert capsys.readouterr().out.startswith(
+        "devtool pr create can't sign the app's token request: openssl: unable to load key."
+    )
+    assert "gh" not in [args[0] for args, _ in run.calls]
+
+
+def test_github_out_of_reach_names_this_command_and_says_to_try_again(repo, capsys):
+    unreachable = urllib.error.URLError("no route to host")
+
+    assert create(repo, ["--fill"], FakeRun(), github=FakeGitHub(error=unreachable)) == 1
+
+    out = capsys.readouterr().out
+    assert out.startswith(
+        "devtool pr create can't get a GitHub token: POST /app/installations/34/access_tokens "
+        "didn't reach GitHub:"
+    )
+    assert out.endswith("Check the network connection, then try again.\n")
+
+
+def test_outside_a_git_repo_it_says_where_to_run_it(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+
+    assert pr_create.main(["create", "--fill"], run=FakeRun(), urlopen=FakeGitHub()) == 1
+
+    assert capsys.readouterr().out == (
+        f"devtool pr create can't start: {tmp_path} isn't in a git repo. Run it from inside "
+        "the repo's checkout.\n"
+    )

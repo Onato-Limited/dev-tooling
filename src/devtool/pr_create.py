@@ -32,9 +32,12 @@ def app_settings(config: Path) -> dict[str, str]:
 
 
 def repo_root() -> Path:
-    found = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
-    )
+    found = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if found.returncode != 0:
+        raise ConfigError(
+            f"{WHO} can't start: {Path.cwd()} isn't in a git repo. Run it from inside the repo's "
+            "checkout."
+        )
     return Path(found.stdout.strip())
 
 

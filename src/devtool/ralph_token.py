@@ -94,7 +94,7 @@ def github_post(
         except OSError as error:
             raise TokenError(
                 f"{who} can't get a GitHub token: POST {path} didn't reach GitHub: {error}. "
-                "Check the network connection, then start the loop again."
+                "Check the network connection, then try again."
             ) from error
 
     return post
