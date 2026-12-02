@@ -214,11 +214,15 @@ jobs:
       # The title and body are text anyone opening a PR controls: they reach the shell only
       # through env, never by ${{ }} substitution into the script.
       # Labels come from the API: a re-run replays the event, with the labels the PR had then.
-      - name: Check the PR's title, body, diff and author
+      - name: Read the PR's labels
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$REPO/issues/$PR/labels" --jq '.[].name' > "$RUNNER_TEMP/labels.txt"
+      - name: Check the PR's title, body, diff and author
+        env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}
@@ -228,12 +232,12 @@ jobs:
           APPROVER: ${{ inputs.approver }}
         run: |
           printf '%s' "$BODY" > "$RUNNER_TEMP/body.md"
-          labels=$(gh api --paginate "repos/$REPO/issues/$PR/labels" --jq '.[].name')
           git -c core.quotePath=false diff -U0 "origin/$BASE_REF...HEAD" \
             | uv run --quiet --frozen --no-dev --project .devtool devtool pr-shape \
               --title "$TITLE" --body-file "$RUNNER_TEMP/body.md" \
               --concurrency-pattern "$PATTERN" --concurrency-paths "$PATHS" \
-              --author "$AUTHOR" --approver "$APPROVER" --labels "$labels"
+              --author "$AUTHOR" --approver "$APPROVER" \
+              --labels-file "$RUNNER_TEMP/labels.txt"
   secrets:
     runs-on: ubuntu-latest
     permissions:

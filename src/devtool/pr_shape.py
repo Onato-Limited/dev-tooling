@@ -147,10 +147,11 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     parser.add_argument(
         "--approver", default="", help="the only login whose approval counts; empty for none"
     )
-    parser.add_argument("--labels", default="", help="the PR's labels, one per line")
+    parser.add_argument("--labels-file", type=Path, help="a file of the PR's labels, one per line")
     args = parser.parse_args(argv)
 
     body = args.body_file.read_text()
+    labels = args.labels_file.read_text().splitlines() if args.labels_file else []
     paths = load_patterns(args.concurrency_paths)
     problems = [
         problem
@@ -158,7 +159,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
             title_problem(args.title),
             body_problem(body),
             concurrency_problem(body, stdin.read(), args.concurrency_pattern, paths),
-            owner_problem(args.author, args.approver, args.labels.splitlines()),
+            owner_problem(args.author, args.approver, labels),
         )
         if problem is not None
     ]

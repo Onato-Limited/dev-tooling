@@ -123,7 +123,9 @@ def test_without_concurrency_paths_the_pattern_applies_to_every_file(tmp_path, c
 
 
 def owner_shape(tmp_path, author, approver="the-owner", labels=""):
-    extra = ["--author", author, "--approver", approver, "--labels", labels]
+    labels_file = tmp_path / "labels.txt"
+    labels_file.write_text(labels)
+    extra = ["--author", author, "--approver", approver, "--labels-file", str(labels_file)]
     return shape(tmp_path, "feat: x", extra=extra)
 
 
@@ -147,3 +149,7 @@ def test_a_pr_by_anyone_but_the_approver_passes(tmp_path, author):
 
 def test_with_no_approver_nobody_is_held_to_it(tmp_path):
     assert owner_shape(tmp_path, "the-owner", approver="") == 0
+
+
+def test_a_label_that_looks_like_an_option_is_just_a_label(tmp_path):
+    assert owner_shape(tmp_path, "someone-else", labels="-wip\n--help\n") == 0
