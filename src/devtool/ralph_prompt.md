@@ -41,7 +41,8 @@ What to do:
    request code owners' reviews on every plan. Then post a PR comment headed `## Needs your
    approval`, naming the check and why the PR needs it, so the owner can decide from it. Keep this
    out of the PR body: it becomes the commit on `main`. Then stop with NEEDS_HUMAN. Once
-   {approver} approves the PR, the loop moves the issue back to Todo, and a resumed session
+   {approver} approves the PR, the loop merges it itself if every check then passes and no
+   review thread is open. Otherwise it moves the issue back to Todo, and a resumed session
    finishes the PR. That session re-runs each `pull_request` run whose `size` or `codeowners`
    failed before the approval (`gh run rerun <run-id> --failed`): the approving review's own run
    passes, but where `main` is protected the earlier failure keeps blocking the merge until it is

@@ -440,8 +440,12 @@ A session whose PR can only pass `size` or `codeowners` on your approval request
 says why in a PR comment headed `## Needs your approval`, and stops with `NEEDS_HUMAN: PR #<n>
 needs your approval: …`. It requests the review for `codeowners` too, since GitHub requests code
 owners' reviews on private repos only on paid plans. The loop watches that PR while it runs. Once
-you approve it in GitHub's review UI, the loop moves the issue back to Todo, and a resumed session
-finishes the PR, which may still need work. If the loop has stopped before you approve, its stop
+you approve it in GitHub's review UI, the loop waits for the approval's re-runs (see [Re-running
+them after an approval](#re-running-them-after-an-approval)): it gives a red check five minutes to
+start again. If every check then passes and no review thread is open, the loop brings the PR up to
+date with `main` if it's behind and merges it, with no resumed session; the issue stays In
+progress. Otherwise the loop moves the issue back to Todo, and a resumed session finishes the PR.
+If the loop has stopped before you approve, its stop
 message lists the PR; move the issue back to Todo yourself.
 
 The loop stops, and says why, when nothing is left to take, at the iteration cap, or when its

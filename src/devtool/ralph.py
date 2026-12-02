@@ -11,7 +11,12 @@ ATTENDED = "Attended"
 STUCK_AFTER = 3
 IMPROVE_AFTER = 5  # merged PRs between improver passes
 POLL_SECONDS = 60
+# A PR's checks on its newest commit.
+CHECKS_PENDING, CHECKS_PASSED, CHECKS_FAILED = "pending", "passed", "failed"
 MERGE_TIMEOUT = 3600
+# How long an approved PR's red checks are given to start their re-runs, which the
+# approval's own workflow run starts, before the loop counts them as red.
+RERUN_GRACE = 300
 # The shape the session prompt gives a stop that waits on the owner's approving review.
 APPROVAL_STOP = re.compile(r"PR #(\d+) needs your approval:")
 # The board only stays true while these GitHub Projects built-in workflows move the cards.
@@ -42,6 +47,7 @@ class PullRequest:
     branch: str = ""
     unresolved_threads: int = 0
     blocked_with_checks_passing: bool = False  # every check passed, yet GitHub won't merge it
+    checks: str = CHECKS_PASSED
 
 
 @dataclass(frozen=True)
@@ -202,6 +208,7 @@ class _Loop:
     awaiting: dict[int, int] = field(default_factory=dict)  # PR → its issue, until approved
     unapproved: list[int] = field(default_factory=list)  # PRs whose approval wait ran out
     taken_back: set[int] = field(default_factory=set)  # PRs, once each
+    red_since_approval: dict[int, float] = field(default_factory=dict)  # PR → first seen
     stuck: dict[int, str] = field(default_factory=dict)
     fixed: list[int] = field(default_factory=list)
     left_in_place: dict[int, str] = field(default_factory=dict)  # issue → why its worktree stayed
@@ -312,8 +319,9 @@ class _Loop:
         self.drop_held(prs)
 
     def take_back_approved(self) -> bool:
-        """An issue whose PR got the approval it stopped for goes back to Todo, so a resumed
-        session finishes the PR: it may still need work once the approval's check passes."""
+        """A PR that got the approval it stopped for is merged by the loop once its checks pass
+        and no thread is open. Otherwise its issue goes back to Todo, so a resumed session
+        finishes the PR."""
         taken = False
         for pr, issue in list(self.awaiting.items()):
             if not self.github.is_open(issue):  # merged or closed by the owner meanwhile
@@ -321,7 +329,13 @@ class _Loop:
                 continue
             if not self.github.approved(pr):
                 continue
+            state = self.github.pull_request(pr)
+            if self.reruns_running(state):
+                continue
             del self.awaiting[pr]
+            self.red_since_approval.pop(pr, None)
+            if self.merge_approved(state, issue):
+                continue
             self.taken_back.add(pr)
             self.stuck.pop(issue, None)
             self.github.set_status(issue, TODO)
@@ -330,6 +344,29 @@ class _Loop:
             )
             taken = True
         return taken
+
+    def reruns_running(self, pr: PullRequest) -> bool:
+        """Whether the approval's re-runs may still turn the PR's checks green."""
+        if pr.checks == CHECKS_PENDING:
+            return True
+        if pr.checks == CHECKS_FAILED:
+            first = self.red_since_approval.setdefault(pr.number, self.clock())
+            return self.clock() - first < RERUN_GRACE
+        return False
+
+    def merge_approved(self, pr: PullRequest, issue: int) -> bool:
+        """Whether the loop took over the approved PR's merge, with no resumed session."""
+        if pr.checks != CHECKS_PASSED or pr.unresolved_threads:
+            return False
+        if pr.behind and self.session.update(pr):
+            return False  # a resumed session resolves what the update couldn't
+        self.stuck.pop(issue, None)
+        self.github.comment(
+            issue,
+            f"PR #{pr.number} was approved and its checks pass: the Ralph loop is merging it.",
+        )
+        self.wait_on(pr.number, issue)
+        return True
 
     def drop_held(self, prs: list[PullRequest]) -> None:
         """Stop waiting for a green PR an unresolved review thread blocks: it never merges."""

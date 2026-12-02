@@ -4,7 +4,14 @@ import subprocess
 
 import pytest
 
-from devtool.ralph import GitHubError, Issue, PullRequest
+from devtool.ralph import (
+    CHECKS_FAILED,
+    CHECKS_PASSED,
+    CHECKS_PENDING,
+    GitHubError,
+    Issue,
+    PullRequest,
+)
 from devtool.ralph_github import GitHubAdapter, gh_runner
 
 
@@ -284,7 +291,9 @@ def test_pull_request_counts_review_change_requests_and_the_trailing_ci_failures
 
     pr = adapter(gh).pull_request(41)
 
-    assert pr == PullRequest(41, changes_requested=3, ci_failure_streak=2, has_retro_notes=False)
+    assert pr == PullRequest(
+        41, changes_requested=3, ci_failure_streak=2, has_retro_notes=False, checks=CHECKS_FAILED
+    )
     assert "number=41" in sent_variables(gh.calls[0])
 
 
@@ -295,7 +304,12 @@ def test_pull_request_reports_merged_and_a_retro_notes_comment():
         )
     )
 
-    assert adapter(gh).pull_request(44) == PullRequest(44, merged=True, has_retro_notes=True)
+    assert adapter(gh).pull_request(44) == PullRequest(
+        44,
+        merged=True,
+        has_retro_notes=True,
+        checks=CHECKS_PENDING,  # its commit ran nothing
+    )
 
 
 @pytest.mark.parametrize(
@@ -690,3 +704,21 @@ def test_request_review_asks_for_the_approvers_review_on_the_pr():
     assert gh.calls == [
         (["pr", "edit", "40", "-R", "owner/repo", "--add-reviewer", "the-owner"], None)
     ]
+
+
+@pytest.mark.parametrize(
+    ("commits", "checks"),
+    [
+        ([commit(ci="SUCCESS", claude_review="SUCCESS")], CHECKS_PASSED),
+        ([commit(ci="SKIPPED", lint="NEUTRAL")], CHECKS_PASSED),
+        ([commit(ci="FAILURE"), commit(ci="SUCCESS", size="FAILURE")], CHECKS_FAILED),
+        ([commit(ci="SUCCESS", size=None)], CHECKS_PENDING),  # a re-run, queued
+        ([commit(ci="FAILURE", size=None)], CHECKS_PENDING),
+        ([commit(ci="SUCCESS"), commit()], CHECKS_PENDING),  # nothing has run on the head yet
+    ],
+    ids=["green", "skipped", "red", "queued", "red-but-running", "no-runs"],
+)
+def test_a_pull_requests_checks_are_its_newest_commits(commits, checks):
+    gh = FakeGh(pr_reply(commits=commits))
+
+    assert adapter(gh).pull_request(201).checks == checks
