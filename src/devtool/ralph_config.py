@@ -64,7 +64,7 @@ def load(path: Path) -> Config:
     return Config(**{**settings, "board_number": int(settings["board_number"])})
 
 
-def read_settings(path: Path) -> dict[str, str]:
+def read_settings(path: Path, who: str = "Ralph loop") -> dict[str, str]:
     """Each `name=value` line's value, trimmed; blank values count as absent."""
     settings = {}
     for number, line in enumerate(path.read_text().splitlines(), start=1):
@@ -74,7 +74,7 @@ def read_settings(path: Path) -> dict[str, str]:
         name, equals, value = (part.strip() for part in line.partition("="))
         if not (name and equals):
             raise ConfigError(
-                f"Ralph loop can't start: line {number} of {path} is {line!r}. Write each "
+                f"{who} can't start: line {number} of {path} is {line!r}. Write each "
                 "setting as name=value, or start the line with # to make it a comment."
             )
         if value:

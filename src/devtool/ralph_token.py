@@ -19,7 +19,11 @@ class TokenError(Exception):
     pass
 
 
-def keychain_key(slug: str, subprocess_run: Callable[..., subprocess.CompletedProcess]) -> str:
+def keychain_key(
+    slug: str,
+    subprocess_run: Callable[..., subprocess.CompletedProcess],
+    who: str = "Ralph loop",
+) -> str:
     """The app's private key, kept in the login keychain under the app's slug."""
     result = subprocess_run(
         ["security", "find-generic-password", "-s", slug, "-a", "private-key", "-w"],
@@ -28,7 +32,7 @@ def keychain_key(slug: str, subprocess_run: Callable[..., subprocess.CompletedPr
     )
     if result.returncode != 0:
         raise TokenError(
-            f"Ralph loop can't start: no private key for the {slug} GitHub App in the login "
+            f"{who} can't start: no private key for the {slug} GitHub App in the login "
             f"keychain (service {slug}, account private-key). Add it with: security "
             f'add-generic-password -s {slug} -a private-key -w "$(cat <key>.pem)"'
         )
@@ -36,7 +40,11 @@ def keychain_key(slug: str, subprocess_run: Callable[..., subprocess.CompletedPr
     return bytes.fromhex(result.stdout.strip()).decode()
 
 
-def openssl_signer(key: str, subprocess_run: Callable[..., subprocess.CompletedProcess]) -> Sign:
+def openssl_signer(
+    key: str,
+    subprocess_run: Callable[..., subprocess.CompletedProcess],
+    who: str = "Ralph loop",
+) -> Sign:
     def sign(data: bytes) -> bytes:
         read, write = os.pipe()
         os.write(write, key.encode())
@@ -52,7 +60,7 @@ def openssl_signer(key: str, subprocess_run: Callable[..., subprocess.CompletedP
         except subprocess.CalledProcessError as error:
             said = error.stderr.decode().strip()
             raise TokenError(
-                f"Ralph loop can't sign the app's token request: openssl: {said}. "
+                f"{who} can't sign the app's token request: openssl: {said}. "
                 "The keychain key must be the app's private key, in PEM form."
             ) from error
         finally:
@@ -61,7 +69,9 @@ def openssl_signer(key: str, subprocess_run: Callable[..., subprocess.CompletedP
     return sign
 
 
-def github_post(urlopen: Callable[[urllib.request.Request], IO[bytes]]) -> Post:
+def github_post(
+    urlopen: Callable[[urllib.request.Request], IO[bytes]], who: str = "Ralph loop"
+) -> Post:
     def post(path: str, bearer: str) -> dict:
         request = urllib.request.Request(
             f"https://api.github.com{path}",
@@ -77,13 +87,13 @@ def github_post(urlopen: Callable[[urllib.request.Request], IO[bytes]]) -> Post:
                 return json.load(response)
         except urllib.error.HTTPError as error:
             raise TokenError(
-                f"Ralph loop can't get a GitHub token: POST {path}: HTTP {error.code} "
+                f"{who} can't get a GitHub token: POST {path}: HTTP {error.code} "
                 f"{error.reason}. Check app_id and installation_id in .ralph/config, and that the "
                 "keychain key is that app's."
             ) from error
         except OSError as error:
             raise TokenError(
-                f"Ralph loop can't get a GitHub token: POST {path} didn't reach GitHub: {error}. "
+                f"{who} can't get a GitHub token: POST {path} didn't reach GitHub: {error}. "
                 "Check the network connection, then start the loop again."
             ) from error
 
