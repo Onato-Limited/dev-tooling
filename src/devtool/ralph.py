@@ -357,7 +357,7 @@ class _Loop:
             return
         self.needs_owner(issue, reason, (pr,))
 
-    def needs_owner(self, issue: int, reason: str, prs: tuple[int, ...] = ()) -> None:
+    def needs_owner(self, issue: int, reason: str, prs: tuple[int, ...]) -> None:
         """Puts the issue in In review, and its open PRs in the owner's review requests."""
         self.stuck[issue] = reason
         self.ask_for_review(prs)

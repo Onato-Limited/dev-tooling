@@ -548,11 +548,14 @@ def test_a_stop_with_no_pr_requests_no_review():
 def test_a_review_request_that_fails_is_in_the_stop_message():
     github = FakeGitHub([Issue(7, TODO)])
     github.review_request_fails[40] = "gh pr edit: could not request reviewer"
-    stuck = Outcome(pr=40, needs_human="I disagree with a review finding")
+    github.prs[41] = PullRequest(number=41)
+    stuck = Outcome(pr=40, also=(41,), needs_human="I disagree with a review finding")
     session = FakeSession(github, {7: (stuck, PullRequest(number=40), True)})
 
     stop = loop(github, session)
 
+    assert github.review_requested == [41]  # the rest are still requested
+    assert (7, IN_REVIEW) in github.moves
     assert stop.splitlines()[-2:] == [
         "Your review couldn't be requested:",
         "- PR #40: gh pr edit: could not request reviewer",
