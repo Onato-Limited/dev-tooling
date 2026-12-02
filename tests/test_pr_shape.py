@@ -120,3 +120,36 @@ def test_without_concurrency_paths_the_pattern_applies_to_every_file(tmp_path, c
 
     assert code == 1
     assert "  docs/notes.md:1: A Lock in the docs.\n" in capsys.readouterr().out
+
+
+def owner_shape(tmp_path, author, approver="the-owner", labels=""):
+    labels_file = tmp_path / "labels.txt"
+    labels_file.write_text(labels)
+    extra = ["--author", author, "--approver", approver, "--labels-file", str(labels_file)]
+    return shape(tmp_path, "feat: x", extra=extra)
+
+
+def test_a_pr_its_approver_opened_fails_naming_devtool_pr_create_and_the_label(tmp_path, capsys):
+    assert owner_shape(tmp_path, "the-owner") == 1
+    assert capsys.readouterr().out == (
+        "PR by the-owner, the approver: GitHub won't let them approve their own PR.\n"
+        "  Open it with `devtool pr create`, so the project's GitHub App is its author. If you "
+        "meant to open it yourself, add the `opened-by-owner` label and re-run this check.\n"
+    )
+
+
+def test_the_opened_by_owner_label_excuses_it(tmp_path):
+    assert owner_shape(tmp_path, "the-owner", labels="ready\nopened-by-owner\n") == 0
+
+
+@pytest.mark.parametrize("author", ["someone-else", "app/the-app"])
+def test_a_pr_by_anyone_but_the_approver_passes(tmp_path, author):
+    assert owner_shape(tmp_path, author) == 0
+
+
+def test_with_no_approver_nobody_is_held_to_it(tmp_path):
+    assert owner_shape(tmp_path, "the-owner", approver="") == 0
+
+
+def test_a_label_that_looks_like_an_option_is_just_a_label(tmp_path):
+    assert owner_shape(tmp_path, "someone-else", labels="-wip\n--help\n") == 0

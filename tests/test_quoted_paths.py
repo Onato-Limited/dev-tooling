@@ -165,7 +165,7 @@ def test_size_counts_a_renamed_file_once_under_its_new_path(tmp_path, capsys):
 
 def test_pr_shape_limits_the_concurrency_rule_to_paths_git_quotes(tmp_path, capsys):
     repo = scratch_repo(tmp_path, *AWKWARD)
-    diff = changed_by("Check the PR's title, body and diff", repo)
+    diff = changed_by("Check the PR's title, body, diff and author", repo)
     (tmp_path / "body.md").write_text("Closes #1\n")
     argv = ["--title", "fix: x", "--body-file", str(tmp_path / "body.md")]
     argv += ["--concurrency-pattern", "Mutex", "--concurrency-paths", "/db/*.sql"]

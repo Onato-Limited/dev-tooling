@@ -115,6 +115,20 @@ def concurrency_problem(body: str, diff: str, pattern: str, paths: list[str]) ->
     )
 
 
+OPENED_BY_OWNER = "opened-by-owner"
+
+
+def owner_problem(author: str, approver: str, labels: list[str]) -> str | None:
+    """GitHub won't let a PR's author approve it, so the approver mustn't be its author."""
+    if not approver or author != approver or OPENED_BY_OWNER in labels:
+        return None
+    return (
+        f"PR by {author}, the approver: GitHub won't let them approve their own PR.\n"
+        "  Open it with `devtool pr create`, so the project's GitHub App is its author. If you "
+        f"meant to open it yourself, add the `{OPENED_BY_OWNER}` label and re-run this check."
+    )
+
+
 def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     parser = argparse.ArgumentParser(prog="devtool pr-shape", description=__doc__)
     parser.add_argument("--title", required=True)
@@ -129,9 +143,15 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
         default="",
         help="gitignore-style patterns, one per line, limiting where the pattern applies",
     )
+    parser.add_argument("--author", default="", help="the PR's author's login")
+    parser.add_argument(
+        "--approver", default="", help="the only login whose approval counts; empty for none"
+    )
+    parser.add_argument("--labels-file", type=Path, help="a file of the PR's labels, one per line")
     args = parser.parse_args(argv)
 
     body = args.body_file.read_text()
+    labels = args.labels_file.read_text().splitlines() if args.labels_file else []
     paths = load_patterns(args.concurrency_paths)
     problems = [
         problem
@@ -139,6 +159,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
             title_problem(args.title),
             body_problem(body),
             concurrency_problem(body, stdin.read(), args.concurrency_pattern, paths),
+            owner_problem(args.author, args.approver, labels),
         )
         if problem is not None
     ]
