@@ -242,3 +242,73 @@ def test_a_fetch_that_fails_says_what_git_said(caller, tmp_path, capsys):
     out = capsys.readouterr().out
     assert out.startswith("Can't fetch PR #8 from origin: ")
     assert "refs/pull/8/head" in out
+
+
+MAJOR = "2"  # what callers pin, `@v2`; a new major changes it here
+
+
+def calling(ref, file="pr-policy.yml", on="[pull_request]", inputs=""):
+    return (
+        f"on: {on}\njobs:\n  call:\n"
+        f"    uses: Onato-Limited/dev-tooling/.github/workflows/{file}@{ref}\n{inputs}"
+    )
+
+
+@pytest.mark.parametrize("ref", ["v1", "main", f"v{MAJOR}0", f"v{MAJOR}-beta"])
+def test_a_call_to_dev_tooling_at_another_major_or_no_version_is_refused(
+    caller, tmp_path, capsys, ref
+):
+    files = checks('build = "true"\n', "build\n") | {".github/workflows/pr.yml": calling(ref)}
+
+    assert run_local_ci(caller(files), tmp_path) == 1
+    assert capsys.readouterr().out == (
+        f"pr.yml calls dev-tooling at {ref}, but this is devtool {DECLARED}. Run the devtool its "
+        f"workflows call, or call dev-tooling at v{MAJOR}.\n"
+    )
+
+
+def test_every_workflow_at_another_version_is_named_in_one_refusal(caller, tmp_path, capsys):
+    files = checks('build = "true"\n', "build\n") | {
+        ".github/workflows/pr.yml": calling("v1"),
+        ".github/workflows/ok.yml": calling(f"v{MAJOR}"),
+        ".github/workflows/release.yml": calling("main"),
+    }
+
+    assert run_local_ci(caller(files), tmp_path) == 1
+    assert capsys.readouterr().out == (
+        f"pr.yml calls dev-tooling at v1, release.yml at main, but this is devtool {DECLARED}. "
+        f"Run the devtool its workflows call, or call dev-tooling at v{MAJOR}.\n"
+    )
+
+
+@pytest.mark.parametrize("ref", [f"v{MAJOR}", f"v{MAJOR}.5.1"])
+def test_a_call_at_a_version_tag_of_this_major_is_run(caller, tmp_path, ref):
+    files = checks('build = "true"\n', "build\n") | {".github/workflows/pr.yml": calling(ref)}
+
+    assert run_local_ci(caller(files), tmp_path) == 0
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        calling("v1", "claude-review.yml", inputs="    with:\n      model: ${{ vars.MODEL }}\n"),
+        calling("v1", "not-a-planned-job.yml"),
+        calling("v1", on="[push]"),
+    ],
+    ids=["an input that is an expression", "a workflow outside JOBS", "a push-only workflow"],
+)
+def test_every_call_to_dev_tooling_has_its_version_checked(caller, tmp_path, capsys, workflow):
+    files = checks('build = "true"\n', "build\n") | {".github/workflows/r.yml": workflow}
+
+    assert run_local_ci(caller(files), tmp_path) == 1
+    assert capsys.readouterr().out.startswith("r.yml calls dev-tooling at v1, ")
+
+
+def test_dev_toolings_own_calls_by_path_need_no_version(caller, tmp_path):
+    workflow = "on: [pull_request]\njobs:\n  policy:\n    uses: ./.github/workflows/pr-policy.yml\n"
+    files = checks('build = "true"\n', "build\n") | {
+        "pyproject.toml": '[project]\nname = "devtool"\n',
+        ".github/workflows/pr.yml": workflow,
+    }
+
+    assert run_local_ci(caller(files), tmp_path) == 0
