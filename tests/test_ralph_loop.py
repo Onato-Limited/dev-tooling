@@ -188,6 +188,22 @@ def test_an_issue_whose_pr_waits_to_merge_stays_in_progress_though_the_board_mov
     assert while_waiting == [IN_PROGRESS]
 
 
+def test_the_issue_is_in_progress_before_its_merge_is_arranged(monkeypatch):
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: pending_run(40)})
+    session.while_running[7] = lambda: github.set_status(7, IN_REVIEW)
+    clock, when_arranged = Clock(), []
+    # Auto-merge on a green PR merges at once, and the board then moves the issue to Done.
+    monkeypatch.setattr(
+        github, "arrange_merge", lambda pr: when_arranged.append(github.issues[7].status)
+    )
+    clock.on_sleep = lambda: github.merge(7, 40)
+
+    loop(github, session, clock=clock)
+
+    assert when_arranged == [IN_PROGRESS]
+
+
 def test_starts_without_the_board_moving_an_issue_when_its_pr_is_linked():
     github = FakeGitHub([Issue(7, TODO)])
     github.workflows["Pull request linked to issue"] = False

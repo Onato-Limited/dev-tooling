@@ -368,12 +368,14 @@ class _Loop:
             self.errors_while_running.append(str(error))
 
     def wait_on(self, pr: int, issue: int | None) -> None:
-        self.github.arrange_merge(pr)
-        self.pending[pr] = issue
         if issue is not None:
             # In review is kept for the owner. The board's "Pull request linked to issue"
-            # workflow, if it is on, has moved the issue there as the PR opened.
+            # workflow, if it is on, has moved the issue there as the PR opened. Set before the
+            # merge is arranged: auto-merge on a green PR merges at once, and the board then
+            # moves the issue to Done, which this must not overwrite.
             self.github.set_status(issue, IN_PROGRESS)
+        self.github.arrange_merge(pr)
+        self.pending[pr] = issue
 
     def remove_worktree(self, issue: int) -> bool:
         """Whether the issue's worktree and branch are gone; what kept them is reported."""
