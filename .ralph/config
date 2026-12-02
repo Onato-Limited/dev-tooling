@@ -1,0 +1,5 @@
+# The onato-agent GitHub App, which devtool pr create opens this repo's PRs as. Its private key
+# is in the owner's login keychain, never here.
+app_id=5872314
+installation_id=186281906
+app_slug=onato-agent

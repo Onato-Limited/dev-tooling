@@ -18,3 +18,5 @@ jobs:
     with:
       effort: high
       model: claude-fable-5-2
+      # This repo's PRs are opened by the app (`devtool pr create`), so the owner can approve them.
+      allowed-bots: onato-agent
