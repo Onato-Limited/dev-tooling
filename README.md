@@ -423,7 +423,8 @@ uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool ralph --m
 Each pass takes the lowest-numbered open Todo issue with no open blocker, moves it to In
 progress, and starts `claude` in a worktree of its own on `<prefix>/<issue>-ralph`. The session
 opens a PR, and the loop arranges its merge, keeps it up to date with `main`, and waits for it.
-An issue moves to In review, and you're told, when the session says `NEEDS_HUMAN:` or opens no
+The issue stays In progress while it waits. In review means you're needed: an issue moves there,
+and you're told, only when the session says `NEEDS_HUMAN:` or opens no
 PR, or when its PR has had changes requested 3 times, has failed CI 3 runs in a row, can't be
 brought up to date with `main` (a conflict, or `update_hook` failed), or is green but held by an
 unresolved review thread. After 5 merged PRs, and before it
@@ -472,8 +473,9 @@ email's name without GitHub's `NNN+`.
 
 A GitHub project with a Status field whose options are Todo, In progress, In review, Done and
 Attended. The loop never takes an Attended issue, so put the ones you work yourself there. Turn
-on the project's built-in workflows Item closed, Pull request merged, Pull request linked to
-issue and Auto-add to project; the loop won't start without them.
+on the project's built-in workflows Item closed, Pull request merged and Auto-add to project;
+the loop won't start without them. Turn off Pull request linked to issue: it moves an issue to
+In review as its PR opens. If it stays on, the loop moves the issue back to In progress.
 
 An issue labelled `draft` is proposed, not planned. Once you add `plan-approved` to the
 milestone, the loop removes `draft` and moves each draft to Todo, leaving Attended ones where

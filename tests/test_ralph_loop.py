@@ -170,6 +170,50 @@ def pending_run(pr, behind=False):
     return Outcome(pr=pr), PullRequest(number=pr, behind=behind), True
 
 
+def test_an_issue_whose_pr_waits_to_merge_stays_in_progress_though_the_board_moved_it():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: pending_run(40)})
+    # The board's "Pull request linked to issue" workflow, if it is on, moves it when the PR opens.
+    session.while_running[7] = lambda: github.set_status(7, IN_REVIEW)
+    clock, while_waiting = Clock(), []
+
+    def sleep():
+        while_waiting.append(github.issues[7].status)
+        github.merge(7, 40)
+
+    clock.on_sleep = sleep
+
+    loop(github, session, clock=clock)
+
+    assert while_waiting == [IN_PROGRESS]
+
+
+def test_the_issue_is_in_progress_before_its_merge_is_arranged(monkeypatch):
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: pending_run(40)})
+    session.while_running[7] = lambda: github.set_status(7, IN_REVIEW)
+    clock, when_arranged = Clock(), []
+    # Auto-merge on a green PR merges at once, and the board then moves the issue to Done.
+    monkeypatch.setattr(
+        github, "arrange_merge", lambda pr: when_arranged.append(github.issues[7].status)
+    )
+    clock.on_sleep = lambda: github.merge(7, 40)
+
+    loop(github, session, clock=clock)
+
+    assert when_arranged == [IN_PROGRESS]
+
+
+def test_starts_without_the_board_moving_an_issue_when_its_pr_is_linked():
+    github = FakeGitHub([Issue(7, TODO)])
+    github.workflows["Pull request linked to issue"] = False
+    session = FakeSession(github, {7: merged_run(40)})
+
+    loop(github, session)
+
+    assert session.worked == [7]
+
+
 def test_after_a_session_whose_pr_merged_its_worktree_and_branch_are_removed():
     github = FakeGitHub([Issue(7, TODO)])
     session = FakeSession(github, {7: merged_run(40)})
@@ -967,7 +1011,13 @@ def test_once_the_owner_approves_the_pr_the_issue_goes_back_to_todo_for_a_resume
 
     assert session.worked == [7, 7]
     assert github.arranged == [12]
-    assert github.moves == [(7, IN_PROGRESS), (7, IN_REVIEW), (7, TODO), (7, IN_PROGRESS)]
+    assert github.moves == [
+        (7, IN_PROGRESS),
+        (7, IN_REVIEW),
+        (7, TODO),
+        (7, IN_PROGRESS),
+        (7, IN_PROGRESS),  # while its PR waits to merge
+    ]
     assert (7, "Moved back to Todo by the Ralph loop: PR #12 was approved.") in github.comments
     assert stop.startswith("Ralph loop stopped: milestone complete.")
 
