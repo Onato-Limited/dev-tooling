@@ -529,7 +529,9 @@ author is `app/<app_slug>`, and you can approve it. The token goes to that one c
 and pushes keep your git identity, so push the branch first. It reads `app_id`, `installation_id`
 and `app_slug` from `.ralph/config` at the repo's root. Those are the same keys, the same app and
 the same keychain key as the [Ralph loop](#what-it-runs-as) uses, and none of the loop's other keys
-are needed. The app needs read and write access to Pull requests.
+are needed. The app needs read and write access to Pull requests. Add `allowed-bots: <app_slug>`
+to your [Claude review](#claude-review) caller too: the review action refuses a PR a bot opened
+unless that bot is listed, so without it the PR's `review` check fails.
 
 ## Develop
 
