@@ -50,6 +50,7 @@ JOBS = {
                 {
                     "concurrency-pattern": "--concurrency-pattern",
                     "concurrency-paths": "--concurrency-paths",
+                    "approver": "--approver",
                 },
             ),
             "secrets": Job("gitleaks + secrets-report", {}),

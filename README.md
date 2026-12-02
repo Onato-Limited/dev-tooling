@@ -70,7 +70,12 @@ jobs:
 | `codeowners` | Changing, moving or deleting a file that `CODEOWNERS` gives owners, until one of its owners approves the PR | `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS`, read from the base branch (none, so it passes) |
 | `required-checks` | A name in `.github/required-checks` that no job reports on a PR, or a missing file | `.github/required-checks`: one check name per line, `#` comments |
 | `secrets` | gitleaks finding a possible secret in the PR's commits (redacted; each finding with its fingerprint and the fix) | `.gitleaks.toml` (extra rules) and `.gitleaksignore` (fingerprints of false positives), read from your repo root |
-| `pr-shape` | A title that isn't a conventional commit or `Structural: …`; a body that closes no issue (`Closes #12`, or any GitHub closing keyword); added lines matching `concurrency-pattern` without a `## Concurrency notes` section | `concurrency-pattern` (a regex, none by default, so that rule is off), `concurrency-paths` (gitignore-style, one per line, default all files) |
+| `pr-shape` | A title that isn't a conventional commit or `Structural: …`; a body that closes no issue (`Closes #12`, or any GitHub closing keyword); added lines matching `concurrency-pattern` without a `## Concurrency notes` section; a PR opened by `approver`, who can't then approve it, unless it has the `opened-by-owner` label | `concurrency-pattern` (a regex, none by default, so that rule is off), `concurrency-paths` (gitignore-style, one per line, default all files), `approver` (none by default, so that rule is off) |
+
+A PR opened under `approver`'s own login fails `pr-shape`, since GitHub won't let them approve it.
+Open it with [`devtool pr create`](#opening-a-pr-as-the-projects-app) instead, so the project's app
+is its author. If you mean to open one yourself, add the `opened-by-owner` label and re-run the
+check. The labels are read when the check runs, not from the PR's event.
 
 An oversized PR is a warning you can accept: approve the PR, as `approver`, in GitHub's review UI.
 The review starts a run whose `size` passes, but where `main` is protected the earlier
