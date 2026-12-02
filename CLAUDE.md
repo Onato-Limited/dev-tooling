@@ -15,6 +15,9 @@ or read from the caller's repo, never written here.
 - One issue = one branch (`<prefix>/<issue#>-<slug>` from `origin/main`) in its own worktree = one
   PR whose body says `Closes #<n>`. The prefix is the repo's git identity: `git config github.user`,
   or else the local part of `git config user.email` without GitHub's `NNN+`.
+- Open PRs with `uv run devtool pr create --title "…" --body-file <file>` after pushing, never
+  `gh pr create`. The PR's author is then the onato-agent app, so the owner can approve it, and
+  `pr-shape` fails a PR its approver opened.
 - PR titles are conventional commits (`feat: …`, `fix: …`) or start `Structural:`. PRs are
   squash-merged, so the title and body become the commit on `main`.
 - `main` is protected: PR only, linear history, and the checks in `.github/required-checks` must
