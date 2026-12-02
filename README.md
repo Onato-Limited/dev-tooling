@@ -515,6 +515,24 @@ each issue it proposes; you're told about each proposal.
 
 Each session's output is in `.ralph/logs/`.
 
+## Opening a PR as the project's app
+
+GitHub won't let a PR's author approve it. So when you open PRs and approve them, your sessions
+should open them as the project's GitHub App:
+
+```sh
+devtool pr create --title "feat: …" --body-file body.md
+```
+
+It runs `gh pr create` with your arguments and a fresh installation token for the app, so the PR's
+author is `app/<app_slug>`, and you can approve it. The token goes to that one call only: commits
+and pushes keep your git identity, so push the branch first. It reads `app_id`, `installation_id`
+and `app_slug` from `.ralph/config` at the repo's root. Those are the same keys, the same app and
+the same keychain key as the [Ralph loop](#what-it-runs-as) uses, and none of the loop's other keys
+are needed. The app needs read and write access to Pull requests. Add `allowed-bots: <app_slug>`
+to your [Claude review](#claude-review) caller too: the review action refuses a PR a bot opened
+unless that bot is listed, so without it the PR's `review` check fails.
+
 ## Develop
 
 ```sh

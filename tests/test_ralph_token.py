@@ -166,7 +166,7 @@ def test_a_token_request_that_never_reached_github_says_so_without_the_config_hi
     assert str(error.value) == (
         "Ralph loop can't get a GitHub token: POST /app/installations/1/access_tokens didn't "
         "reach GitHub: <urlopen error nodename nor servname provided>. Check the network "
-        "connection, then start the loop again."
+        "connection, then try again."
     )
 
 

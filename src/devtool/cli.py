@@ -9,6 +9,7 @@ from devtool import (
     main_alarm,
     main_audit,
     merge_when_green,
+    pr_create,
     pr_shape,
     pr_size,
     protected_paths,
@@ -38,6 +39,7 @@ COMMANDS = {
     "ralph": ralph_command,
     "local-ci": local_ci,
     "approval-rerun": approval_rerun,
+    "pr": pr_create,
 }
 
 
