@@ -36,9 +36,9 @@ OWNERS_DIFF = ["-c", "core.quotePath=false", "diff", "-z", "--name-only", "--no-
 OWNERS_PLACES = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 # The sub-issue of #171 that adds each check local-ci can't run yet.
 PENDING = {
-    "protected-paths": "#206",
-    "pr-shape": "#206",
-    "gitleaks + secrets-report": "#206",
+    "protected-paths": "#238",
+    "pr-shape": "#238",
+    "gitleaks + secrets-report": "#239",
     "review-prompt + claude -p": "#189",
 }
 

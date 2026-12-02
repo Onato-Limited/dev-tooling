@@ -219,7 +219,7 @@ def test_a_dev_tooling_check_with_no_runner_yet_is_not_run_and_fails(caller, tmp
 
     assert run_local_ci(forge, tmp_path) == 1
     assert (
-        "policy / protected-paths: not run: local-ci can't run protected-paths yet (#206)\n"
+        "policy / protected-paths: not run: local-ci can't run protected-paths yet (#238)\n"
         in capsys.readouterr().out
     )
 
