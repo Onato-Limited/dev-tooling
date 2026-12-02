@@ -31,6 +31,18 @@ What to do:
    as below.
 5. Push, and open the PR with a body that says `Closes #{issue}`. The loop arranges its merge:
    don't merge it yourself, and never push to `main`.
+   Then post the PR's brief: one PR comment the owner decides from, written for someone who
+   hasn't read the diff. Its first line is `<!-- devtool:brief -->`, and it has exactly these
+   headings, in this order:
+   - `## Why this needs you`: `Nothing yet.` until something does.
+   - `## Summary`: two or three sentences on what the PR does.
+   - `## Changes`: what changed, by area, not by file.
+   - `## Risk`: what could break, how likely that is, and what covers it.
+   - `## Use cases`: what this fixes or improves, as its users would see it.
+
+   Keep it true: after each later push, and when you stop for the owner, edit that same comment
+   (`gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>`); never post a
+   second one. Keep all this out of the PR body: it becomes the commit on `main`.
 6. Wait for CI and the review (`gh pr checks <n> --watch`). Fix what they report with new commits,
    never force pushes. After three failed rounds of either, stop.
    For each inline finding you fix, reply on its thread saying what changed and where, then
@@ -38,9 +50,9 @@ What to do:
    Two checks pass only on a person's approving review: `size` and `codeowners`. When one fails
    and the change can't avoid it, don't try to make it pass with more commits. When either fails,
    request {approver}'s review (`gh pr edit <number> --add-reviewer {approver}`); GitHub doesn't
-   request code owners' reviews on every plan. Then post a PR comment headed `## Needs your
-   approval`, naming the check and why the PR needs it, so the owner can decide from it. Keep this
-   out of the PR body: it becomes the commit on `main`. Then stop with NEEDS_HUMAN. Once
+   request code owners' reviews on every plan. Then name the check, and why the PR needs it, in
+   the brief's `## Why this needs you`, so the owner can decide from it, and stop with
+   NEEDS_HUMAN. Once
    {approver} approves the PR, the loop merges it itself if every check then passes and no
    review thread is open. Otherwise it moves the issue back to Todo, and a resumed session
    finishes the PR. That session re-runs each `pull_request` run whose `size` or `codeowners`

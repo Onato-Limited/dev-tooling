@@ -437,7 +437,7 @@ everything that needs you is in your review requests. After 5 merged PRs, and be
 stops, an improver session reviews them if the project has `.ralph/IMPROVE.md`.
 
 A session whose PR can only pass `size` or `codeowners` on your approval requests your review,
-says why in a PR comment headed `## Needs your approval`, and stops with `NEEDS_HUMAN: PR #<n>
+says why in its [brief](#the-brief), and stops with `NEEDS_HUMAN: PR #<n>
 needs your approval: …`. It requests the review for `codeowners` too, since GitHub requests code
 owners' reviews on private repos only on paid plans. The loop watches that PR while it runs. Once
 you approve it in GitHub's review UI, the loop waits for the approval's re-runs (see [Re-running
@@ -509,6 +509,15 @@ of the value.
 | `session_path` | Directories put first on the session's `PATH`, separated by `:`. A leading `~/` (or `~` alone) is your home directory, and other entries that aren't absolute are from the checkout, `~name/…` included. |
 
 `notify` and the cleanup commands run in the checkout.
+
+### The brief
+
+Each session keeps one comment on its PR for you to decide from, without reading the diff. Its
+first line is `<!-- devtool:brief -->`, and its sections are `## Why this needs you` (`Nothing
+yet.` until something does), `## Summary`, `## Changes`, `## Risk` and `## Use cases`. The
+session edits that comment after each push and when it stops for you, so there is only ever
+one. A project with its own `.ralph/PROMPT.md` gets briefs once that prompt asks for them, with
+that marker and those headings.
 
 ### Prompts
 

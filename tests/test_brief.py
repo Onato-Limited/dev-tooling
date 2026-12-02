@@ -1,0 +1,89 @@
+from importlib.resources import files
+
+from devtool import brief
+
+BODY = """<!-- devtool:brief -->
+## Why this needs you
+`size` fails: 520 lines, and the migration can't be split.
+
+## Summary
+Moves the session table to one row per device.
+
+## Changes
+- Storage: a new table.
+## Not one of ours
+- API: unchanged.
+
+## Risk
+Low. The migration is covered by a round-trip test.
+
+## Use cases
+Signing in on a second phone no longer signs out the first.
+"""
+
+
+def test_a_comment_with_the_marker_gives_its_five_sections():
+    parsed = brief.parse(BODY)
+
+    assert parsed.problems == ()
+    assert parsed.sections == {
+        "Why this needs you": "`size` fails: 520 lines, and the migration can't be split.",
+        "Summary": "Moves the session table to one row per device.",
+        "Changes": "- Storage: a new table.\n## Not one of ours\n- API: unchanged.",
+        "Risk": "Low. The migration is covered by a round-trip test.",
+        "Use cases": "Signing in on a second phone no longer signs out the first.",
+    }
+
+
+def test_a_comment_without_the_marker_is_not_a_brief():
+    assert brief.parse(BODY.removeprefix(brief.MARKER + "\n")) is None
+    assert brief.parse("## Retro notes\n" + BODY) is None
+
+
+def test_a_missing_section_is_reported_by_name():
+    body = BODY.replace("## Risk\n", "")
+
+    parsed = brief.parse(body)
+
+    assert parsed.problems == (
+        "The brief has no `## Risk` section. Its sections are, in order: `## Why this needs "
+        "you`, `## Summary`, `## Changes`, `## Risk`, `## Use cases`.",
+    )
+    assert "Risk" not in parsed.sections
+
+
+def test_sections_out_of_order_are_reported_and_still_read():
+    body = "\n".join(
+        [brief.MARKER, "## Summary", "S", "## Why this needs you", "W"]
+        + ["## Changes", "C", "## Risk", "R", "## Use cases", "U"]
+    )
+
+    parsed = brief.parse(body)
+
+    assert parsed.problems == (
+        "The brief's sections are out of order: `## Summary` comes before `## Why this needs "
+        "you`. Their order is: `## Why this needs you`, `## Summary`, `## Changes`, `## Risk`, "
+        "`## Use cases`.",
+    )
+    assert parsed.sections["Summary"] == "S" and parsed.sections["Why this needs you"] == "W"
+
+
+def test_a_repeated_section_is_reported_and_the_first_is_kept():
+    parsed = brief.parse(BODY + "\n## Risk\nHigh, on second thoughts.\n")
+
+    assert parsed.problems == ("The brief has two `## Risk` sections. Keep one.",)
+    assert parsed.sections["Risk"] == "Low. The migration is covered by a round-trip test."
+
+
+def test_the_built_in_prompt_names_the_marker_and_every_heading():
+    prompt = files("devtool").joinpath("ralph_prompt.md").read_text()
+
+    assert "`<!-- devtool:brief -->`" in prompt
+    for heading in ("Why this needs you", "Summary", "Changes", "Risk", "Use cases"):
+        assert f"`## {heading}`" in prompt
+
+
+def test_the_built_in_prompt_no_longer_asks_for_a_needs_your_approval_comment():
+    prompt = " ".join(files("devtool").joinpath("ralph_prompt.md").read_text().split())
+
+    assert "## Needs your approval" not in prompt
