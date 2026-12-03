@@ -299,7 +299,8 @@ def test_outside_a_git_repo_it_says_where_to_run_it(tmp_path, monkeypatch, capsy
 
     assert inbox_command.main([], gh=FakeGh(), serve=None) == 1
 
-    assert "devtool inbox can't start:" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert out.startswith("devtool inbox can't start:") and "isn't in a git repo" in out
 
 
 def test_the_cli_knows_the_command():
