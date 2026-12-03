@@ -39,6 +39,7 @@ def adapter(gh, board_owner="owner", review_check="claude-review", merge_mode="a
         gh,
         branch_prefix="someone",
         approver="the-owner",
+        bot="the-app[bot]",
         merge_mode=merge_mode,
         audit_check="main-audit / audit",
     )

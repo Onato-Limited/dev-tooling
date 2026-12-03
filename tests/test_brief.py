@@ -93,3 +93,40 @@ def test_the_built_in_prompt_no_longer_asks_for_a_needs_your_approval_comment():
     prompt = " ".join(files("devtool").joinpath("ralph_prompt.md").read_text().split())
 
     assert "## Needs your approval" not in prompt
+
+
+def test_a_heading_or_marker_line_ending_in_whitespace_is_still_read():
+    body = BODY.replace("## Risk\n", "## Risk \n").replace(brief.MARKER, brief.MARKER + " ")
+
+    parsed = brief.parse(body)
+
+    assert parsed.problems == ()
+    assert parsed.sections["Risk"] == "Low. The migration is covered by a round-trip test."
+
+
+def test_with_why_replaces_the_why_section_and_keeps_the_other_four():
+    assert brief.with_why(BODY, "PR #40: CI failed on 3 runs in a row.") == (
+        "<!-- devtool:brief -->\n"
+        "## Why this needs you\n"
+        "PR #40: CI failed on 3 runs in a row.\n"
+        "\n"
+        "## Summary\n"
+        "Moves the session table to one row per device.\n"
+        "\n"
+        "## Changes\n"
+        "- Storage: a new table.\n"
+        "## Not one of ours\n"
+        "- API: unchanged.\n"
+        "\n"
+        "## Risk\n"
+        "Low. The migration is covered by a round-trip test.\n"
+        "\n"
+        "## Use cases\n"
+        "Signing in on a second phone no longer signs out the first.\n"
+    )
+
+
+def test_with_why_on_no_brief_gives_one_holding_only_the_why_section():
+    assert brief.with_why(None, "no PR checks ran.") == (
+        "<!-- devtool:brief -->\n## Why this needs you\nno PR checks ran.\n"
+    )
