@@ -113,8 +113,12 @@ def post_inline(ctx, findings: object) -> int:
         return 1
     failed = 0
     for number, found in enumerate(findings, 1):
-        if not (isinstance(found, dict) and found.keys() >= FIELDS):
-            print(f"Review: can't post inline comment {number}: it has no path, line or body.")
+        # `line` goes to `gh api -F`, which reads a value starting with `@` as a file to send.
+        if not (isinstance(found, dict) and found.keys() >= FIELDS and type(found["line"]) is int):
+            print(
+                f"Review: can't post inline comment {number}: it needs a path, a whole-number line "
+                "and a body."
+            )
             failed = 1
             continue
         path, line, body = found["path"], found["line"], found["body"]

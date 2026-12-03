@@ -1005,11 +1005,15 @@ def test_earlier_threads_by_the_ci_reviewer_and_the_ralph_app_both_count(caller,
     [
         (
             APPROVED | {"inline": [{"path": "pr.txt", "line": 1}]},
-            "Review: can't post inline comment 1: it has no path, line or body",
+            "Review: can't post inline comment 1: it needs a path, a whole-number line and a body",
         ),
         (
             APPROVED | {"inline": [7]},
-            "Review: can't post inline comment 1: it has no path, line or body",
+            "Review: can't post inline comment 1: it needs a path, a whole-number line and a body",
+        ),
+        (
+            APPROVED | {"inline": [{"path": "pr.txt", "line": "@/etc/hosts", "body": "b"}]},
+            "Review: can't post inline comment 1: it needs a path, a whole-number line and a body",
         ),
         (
             APPROVED | {"inline": "pr.txt:1"},
@@ -1020,6 +1024,7 @@ def test_earlier_threads_by_the_ci_reviewer_and_the_ralph_app_both_count(caller,
     ids=[
         "an entry missing its body",
         "an entry that isn't an object",
+        "a line that isn't a number, which gh -F would read as a file",
         "inline that isn't a list",
         "output that isn't an object",
     ],
