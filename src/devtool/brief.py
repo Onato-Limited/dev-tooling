@@ -52,3 +52,21 @@ def with_why(body: str | None, reason: str) -> str:
     sections = {**sections, HEADINGS[0]: reason}
     parts = [f"## {heading}\n{sections[heading]}\n" for heading in HEADINGS if heading in sections]
     return f"{MARKER}\n" + "\n".join(parts)
+
+
+def by(comment: dict, *logins: str) -> bool:
+    """Whether one of these wrote the comment. GitHub matches logins in any case, and a
+    deleted account's comment has no author."""
+    author = (comment["user"] or {}).get("login", "")
+    return author.casefold() in {login.casefold() for login in logins}
+
+
+def is_brief(comment: dict, *logins: str) -> bool:
+    """Anyone can comment on a public repo's PR, so a brief counts only from these logins: the
+    app's bot and the owner."""
+    return by(comment, *logins) and parse(comment["body"]) is not None
+
+
+def find(comments: list[dict], *logins: str) -> dict | None:
+    """A PR's brief among its comments, as GitHub's REST API lists them."""
+    return next((c for c in comments if is_brief(c, *logins)), None)
