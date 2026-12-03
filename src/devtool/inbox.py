@@ -62,7 +62,7 @@ class Inbox:
             raise ValueError("the page's token is empty: a post with no token would then pass")
         self.github = github
         self.token = token
-        self.path = re.compile(rf"/{re.escape(repo)}/pull/(\d+)")
+        self.path = re.compile(rf"/{re.escape(repo)}/pull/([0-9]{{1,10}})")
 
     def get(self, path: str) -> Response:
         return self._answer(path, lambda number: Response(200, self._page(path, number)))
