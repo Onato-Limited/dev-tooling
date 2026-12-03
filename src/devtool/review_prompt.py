@@ -20,6 +20,24 @@ from devtool.review_threads import (
 )
 
 RULES_DIR = Path(".review-rules")
+CI_WHERE = "The PR branch is checked out in the working\ndirectory."
+CI_INLINE = (
+    "Post each finding that concerns specific lines as an inline comment with\n"
+    "  `mcp__github_inline_comment__create_inline_comment` (`confirmed: true`)."
+)
+LOCAL_INLINE = (
+    "Return each finding that concerns specific lines in the structured output's `inline`\n  list."
+)
+LOCAL = """
+## Running locally
+
+This review runs on the owner's machine, not in CI. The PR branch is checked out at `{tree}`,
+not in the working directory: read the PR's files there. The rules are under `{rules}/`.
+
+There is no tool for inline comments. Return each in the structured output's `inline` list as
+`{{path, line, body}}`: `path` from the repository's root, and `line` an added or context line of
+the diff, on the new side. local-ci posts them.
+"""
 
 
 def from_base(base: str, path: str) -> str | None:
@@ -67,6 +85,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
         action="append",
         help="the app login (a Bot) whose threads are the review's; repeatable, `claude` if none",
     )
+    parser.add_argument("--local", type=Path, help="the PR's tree, for a review local-ci runs")
     args = parser.parse_args(argv)
 
     if from_base(args.base, args.standards) is None:
@@ -77,7 +96,8 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
             file=sys.stderr,
         )
         return 1
-    shutil.rmtree(RULES_DIR, ignore_errors=True)
+    rules_dir = args.local / RULES_DIR if args.local else RULES_DIR
+    shutil.rmtree(rules_dir, ignore_errors=True)
     copied: list[str] = []
     pending = [args.standards, "CLAUDE.md", args.spec, "REVIEW.md"]
     while pending:
@@ -85,8 +105,8 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
         text = None if path in copied else from_base(args.base, path)
         if text is None:
             continue
-        (RULES_DIR / path).parent.mkdir(parents=True, exist_ok=True)
-        (RULES_DIR / path).write_text(text)
+        (rules_dir / path).parent.mkdir(parents=True, exist_ok=True)
+        (rules_dir / path).write_text(text)
         copied.append(path)
         if path == "REVIEW.md":
             pending += includes(text)
@@ -100,8 +120,16 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
             file=sys.stderr,
         )
         return 1
-    rules = "\n".join(f"- `{RULES_DIR / path}`" for path in copied)
+    rules = "\n".join(f"- `{rules_dir / path}`" for path in copied)
     template = Template(files("devtool").joinpath("review_prompt.md").read_text())
-    prompt = template.substitute(repo=args.repo, pr=args.pr, rules=rules, earlier=earlier)
+    prompt = template.substitute(
+        repo=args.repo,
+        pr=args.pr,
+        rules=rules,
+        earlier=earlier,
+        where=f"The PR branch is checked out at `{args.local}`." if args.local else CI_WHERE,
+        inline=LOCAL_INLINE if args.local else CI_INLINE,
+        local=LOCAL.format(tree=args.local, rules=rules_dir) if args.local else "",
+    )
     print(prompt, end="")
     return 0
