@@ -566,6 +566,30 @@ are needed. The app needs read and write access to Pull requests. Add `allowed-b
 to your [Claude review](#claude-review) caller too: the review action refuses a PR a bot opened
 unless that bot is listed, so without it the PR's `review` check fails.
 
+## The inbox
+
+A page to decide a PR from, served from your own machine:
+
+```sh
+devtool inbox [--port 8377] [--host <name>]
+```
+
+Run it from the project's checkout, then open `http://127.0.0.1:8377/<owner>/<repo>/pull/<n>`.
+The page shows the PR's [brief](#the-brief) as plain text, with an **Approve** button and a text
+field. Approve posts your approving review; the field posts a PR comment, which the
+[Ralph loop](#ralph-loop) hands to a resumed session. Both go through `gh`, so they are yours,
+exactly as if made on GitHub, and the page holds nothing itself: every view is read from GitHub.
+It reads the app's slug from `.ralph/config`, since only the app's bot's comment, or yours,
+counts as the brief.
+
+**Who can reach it.** It listens on `127.0.0.1` only, and has no login of its own: whoever can
+reach the page can approve as you. To use it from your phone, publish it on a private network
+that only you are on, such as `tailscale serve 8377`, and never on a public address or a
+network you share. It answers only under a name it knows, which stops another site from
+reaching it through your browser: `localhost`, `127.0.0.1`, and each name you pass with
+`--host`, such as your machine's name on that network. If the page says it isn't served under
+that name, start it again with that name as `--host`.
+
 ## Develop
 
 ```sh

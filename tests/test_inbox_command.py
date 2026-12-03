@@ -1,9 +1,13 @@
+import io
 import json
 
+import pytest
 from test_ralph_github import FakeGh
 
-from devtool.inbox import Pull
-from devtool.inbox_command import GhGitHub
+from devtool import inbox_command
+from devtool.inbox import Pull, Response
+from devtool.inbox_command import GhGitHub, handler, server
+from devtool.ralph import GitHubError
 
 BRIEF = "<!-- devtool:brief -->\n## Why this needs you\nNothing yet.\n"
 URL = "https://github.com/owner/repo/pull/40"
@@ -51,3 +55,241 @@ def test_approve_and_comment_go_through_gh_as_the_owner():
         (["pr", "review", "40", "-R", "owner/repo", "--approve"], None),
         (["pr", "comment", "40", "-R", "owner/repo", "--body-file", "-"], "Use Postgres."),
     ]
+
+
+class FakeInbox:
+    def __init__(self):
+        self.gets = []
+        self.posts = []
+
+    def get(self, path):
+        self.gets.append(path)
+        return Response(200, "<p>Zażółć</p>")
+
+    def post(self, path, form):
+        self.posts.append((path, form))
+        return Response(303, location=path)
+
+
+class FakeSocket:
+    """A connection that has already sent `request`; what the handler answers is in `sent`."""
+
+    def __init__(self, request):
+        self.request = request
+        self.sent = b""
+
+    def makefile(self, mode, *args):
+        return io.BytesIO(self.request)
+
+    def sendall(self, data):
+        self.sent += data
+
+
+def ask(inbox, request, hosts=()):
+    socket = FakeSocket(request.encode())
+    handler(inbox, hosts)(socket, ("127.0.0.1", 50000), None)
+    head, _, body = socket.sent.partition(b"\r\n\r\n")
+    return head.decode().split("\r\n"), body.decode()
+
+
+def test_a_get_reaches_the_page_and_its_answer_comes_back_as_utf8_html():
+    inbox = FakeInbox()
+
+    head, body = ask(
+        inbox, "GET /owner/repo/pull/40?from=telegram HTTP/1.1\r\nHost: localhost:8377\r\n\r\n"
+    )
+
+    assert inbox.gets == ["/owner/repo/pull/40"]
+    assert head[0].endswith(" 200 OK")
+    assert "Content-Type: text/html; charset=utf-8" in head
+    assert "Content-Length: 17" in head
+    assert body == "<p>Zażółć</p>"
+
+
+def post(body, host="127.0.0.1:8377", length=None):
+    length = len(body.encode()) if length is None else length
+    return (
+        f"POST /owner/repo/pull/40 HTTP/1.1\r\nHost: {host}\r\n"
+        f"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {length}\r\n\r\n{body}"
+    )
+
+
+def test_a_form_post_reaches_the_page_and_its_redirect_comes_back():
+    inbox = FakeInbox()
+
+    head, body = ask(inbox, post("token=t&action=&comment=Use+Postgres%21+%C5%BB&comment=last"))
+
+    assert inbox.posts == [("/owner/repo/pull/40", {"token": "t", "action": "", "comment": "last"})]
+    assert head[0].endswith(" 303 See Other")
+    assert "Location: /owner/repo/pull/40" in head
+    assert body == ""
+
+
+def test_a_form_field_is_decoded_as_utf8():
+    inbox = FakeInbox()
+
+    ask(inbox, post("comment=Use+Postgres%21+%C5%BB"))
+
+    assert inbox.posts[0][1] == {"comment": "Use Postgres! Ż"}
+
+
+def test_a_form_fields_unescaped_text_is_read_as_utf8():
+    inbox = FakeInbox()
+
+    ask(inbox, post("comment=Zażółć"))
+
+    assert inbox.posts[0][1] == {"comment": "Zażółć"}
+
+
+@pytest.mark.parametrize("host", ["evil.example", "evil.example:8377", "localhost.evil.example"])
+def test_a_request_for_another_host_is_refused_so_a_rebound_name_cant_reach_the_page(host):
+    inbox = FakeInbox()
+
+    get = ask(inbox, f"GET /owner/repo/pull/40 HTTP/1.1\r\nHost: {host}\r\n\r\n")
+    posted = ask(inbox, post("token=t&action=approve", host=host))
+
+    for head, body in (get, posted):
+        assert head[0].endswith(" 403 Forbidden")
+        assert "--host" in body
+    assert (inbox.gets, inbox.posts) == ([], [])
+
+
+def test_a_request_with_no_host_is_refused():
+    inbox = FakeInbox()
+
+    head, _ = ask(inbox, "GET /owner/repo/pull/40 HTTP/1.0\r\n\r\n")
+
+    assert head[0].endswith(" 403 Forbidden")
+    assert inbox.gets == []
+
+
+def test_a_host_named_with_host_is_served_whatever_its_case_or_port():
+    inbox = FakeInbox()
+
+    head, _ = ask(
+        inbox, "GET /owner/repo/pull/40 HTTP/1.1\r\nHost: mac.tail1234.TS.net:443\r\n\r\n",
+        hosts=("Mac.Tail1234.ts.net",),
+    )  # fmt: skip
+
+    assert head[0].endswith(" 200 OK")
+
+
+@pytest.mark.parametrize("length", [inbox_command.MAX_FORM + 1, "9" * 5000, "abc", "-1"])
+def test_a_post_too_long_or_of_no_stated_length_is_refused_unread(length):
+    inbox = FakeInbox()
+
+    head, body = ask(inbox, post("token=t&comment=x", length=length))
+
+    assert head[0].endswith(" 413 Content Too Large") or head[0].endswith(
+        " 413 Request Entity Too Large"
+    )
+    assert "too long" in body
+    assert inbox.posts == []
+
+
+def test_the_server_binds_localhost_on_the_port_given():
+    with server(FakeInbox(), 0, ()) as first:
+        host, port = first.server_address
+    with server(FakeInbox(), port, ()) as second:
+        assert second.server_address == ("127.0.0.1", port)
+    assert host == "127.0.0.1"
+
+
+CONFIG = "app_id=1\ninstallation_id=2\napp_slug=the-app\n"
+
+
+@pytest.fixture
+def repo(tmp_path):
+    (tmp_path / ".ralph").mkdir()
+    (tmp_path / ".ralph" / "config").write_text(CONFIG)
+    return tmp_path
+
+
+def test_the_command_serves_the_repos_page_through_gh_and_says_where(repo, capsys):
+    gh = FakeGh("owner/repo\n", "The-Owner\n", VIEW, said("the-app[bot]"))
+    answers = []
+
+    def one_request(serving):
+        socket = FakeSocket(b"GET /owner/repo/pull/40 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        serving.RequestHandlerClass(socket, ("127.0.0.1", 50000), serving)
+        answers.append((serving.server_address[0], socket.sent.decode()))
+
+    assert inbox_command.main(["--port", "0"], gh=gh, root=repo, serve=one_request) == 0
+
+    bound, answer = answers[0]
+    assert bound == "127.0.0.1"
+    assert "<h1>Sessions per device</h1>" in answer and "<h2>Why this needs you</h2>" in answer
+    assert gh.calls[:2] == [
+        (["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], None),
+        (["api", "user", "--jq", ".login"], None),
+    ]
+    out = capsys.readouterr().out
+    assert "devtool inbox: a PR's page is http://127.0.0.1:" in out
+    assert out.rstrip().endswith("/owner/repo/pull/<number>")
+
+
+def test_each_start_makes_a_new_token(repo):
+    tokens = []
+
+    def read_token(serving):
+        socket = FakeSocket(b"GET /owner/repo/pull/40 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        serving.RequestHandlerClass(socket, ("127.0.0.1", 50000), serving)
+        tokens.append(socket.sent.decode().split('name="token" value="')[1].split('"')[0])
+
+    for _ in range(2):
+        gh = FakeGh("owner/repo\n", "the-owner\n", VIEW, said("the-app[bot]"))
+        inbox_command.main(["--port", "0"], gh=gh, root=repo, serve=read_token)
+
+    assert tokens[0] != tokens[1] and len(tokens[0]) >= 32
+
+
+def test_without_ralph_config_it_says_what_to_add(tmp_path, capsys):
+    assert inbox_command.main([], gh=FakeGh(), root=tmp_path, serve=None) == 1
+
+    out = capsys.readouterr().out
+    assert out.startswith("devtool inbox can't start:") and ".ralph/config is missing" in out
+
+
+def test_a_gh_that_cant_name_the_repo_stops_it_with_ghs_error(repo, capsys):
+    gh = FakeGh(GitHubError("gh repo view: not logged in"))
+
+    assert inbox_command.main([], gh=gh, root=repo, serve=None) == 1
+
+    assert capsys.readouterr().out == "devtool inbox can't start: gh repo view: not logged in\n"
+
+
+def test_outside_a_git_repo_it_says_where_to_run_it(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+
+    assert inbox_command.main([], gh=FakeGh(), serve=None) == 1
+
+    assert "devtool inbox can't start:" in capsys.readouterr().out
+
+
+def test_the_cli_knows_the_command():
+    from devtool.cli import COMMANDS
+
+    assert COMMANDS["inbox"] is inbox_command
+
+
+def test_a_port_already_in_use_says_to_pass_another(repo, capsys):
+    with server(FakeInbox(), 0, ()) as taken:
+        port = taken.server_address[1]
+        gh = FakeGh("owner/repo\n", "the-owner\n")
+
+        assert inbox_command.main(["--port", str(port)], gh=gh, root=repo, serve=None) == 1
+
+    out = capsys.readouterr().out
+    assert out.startswith(f"devtool inbox can't start: port {port} can't be used (")
+    assert out.endswith("Pass --port <other>.\n")
+
+
+def test_serving_ends_quietly_on_ctrl_c():
+    class Interrupted:
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+    try:
+        inbox_command.forever(Interrupted())
+    except KeyboardInterrupt:  # caught, or it would stop pytest itself rather than fail the test
+        pytest.fail("Ctrl-C escaped forever()")

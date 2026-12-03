@@ -1,10 +1,35 @@
-"""What the page the owner decides from reads and posts, through `gh`, as the owner."""
+"""Serve the page the owner decides from, on this machine only: a PR's brief, with Approve and
+a text field that post through `gh`, as the owner."""
 
+import argparse
 import json
+import re
+import secrets
+import subprocess
+import sys
+from collections.abc import Callable, Iterable
+from contextlib import suppress
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import TextIO
+from urllib.parse import parse_qs
 
 from devtool import brief
-from devtool.inbox import Pull
-from devtool.ralph_github import Run
+from devtool.inbox import Inbox, Pull, Response, message
+from devtool.pr_create import app_settings, repo_root
+from devtool.ralph import GitHubError
+from devtool.ralph_config import ConfigError
+from devtool.ralph_github import Run, gh_runner
+from devtool.ralph_wiring import approver
+
+WHO = "devtool inbox"
+LOCALHOST = "127.0.0.1"
+MAX_FORM = 65536  # bytes; a comment is far shorter
+WRONG_HOST = (
+    "This page isn't served under that name. Open it as localhost, or start devtool inbox with "
+    "--host <name> for each other name it is reached by."
+)
+TOO_LONG = "That form is too long, or didn't say how long it is. Shorten the text and retry."
 
 
 class GhGitHub:
@@ -30,3 +55,89 @@ class GhGitHub:
 
     def _pr(self, action: str, number: int, *args: str, stdin: str | None = None) -> str:
         return self.run(["pr", action, str(number), "-R", self.repo, *args], stdin)
+
+
+def handler(inbox: Inbox, hosts: Iterable[str]) -> type[BaseHTTPRequestHandler]:
+    """Requests are answered only under a name the page is known by. Without that, a site whose
+    name is rebound to this machine could read the page's token and post as the owner."""
+    names = {"localhost", LOCALHOST, *(host.casefold() for host in hosts)}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self._answer(inbox.get)
+
+        def do_POST(self) -> None:
+            def post(path: str) -> Response:
+                length = self.headers.get("Content-Length", "0")
+                if not re.fullmatch("[0-9]{1,6}", length) or int(length) > MAX_FORM:
+                    return message(413, TOO_LONG)
+                sent = self.rfile.read(int(length)).decode("utf-8", "replace")
+                fields = parse_qs(sent, keep_blank_values=True)
+                return inbox.post(path, {name: values[-1] for name, values in fields.items()})
+
+            self._answer(post)
+
+        def _answer(self, act: Callable[[str], Response]) -> None:
+            name = re.sub(":[0-9]*$", "", self.headers.get("Host", "")).casefold()
+            answer = act(self.path.partition("?")[0]) if name in names else message(403, WRONG_HOST)
+            body = answer.body.encode()
+            self.send_response(answer.status)
+            if answer.location:
+                self.send_header("Location", answer.location)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    return Handler
+
+
+def server(inbox: Inbox, port: int, hosts: Iterable[str]) -> ThreadingHTTPServer:
+    """Bound to this machine only: the page has no login, so whoever reaches it is the owner."""
+    return ThreadingHTTPServer((LOCALHOST, port), handler(inbox, hosts))
+
+
+def forever(serving: ThreadingHTTPServer) -> None:
+    with suppress(KeyboardInterrupt):  # Ctrl-C is how it is stopped
+        serving.serve_forever()
+
+
+def main(
+    argv: list[str],
+    stdin: TextIO = sys.stdin,
+    *,
+    gh: Run | None = None,
+    root: Path | None = None,
+    serve: Callable[[ThreadingHTTPServer], None] | None = None,
+) -> int:
+    parser = argparse.ArgumentParser(prog=WHO, description=__doc__)
+    parser.add_argument("--port", type=int, default=8377, help="the port on 127.0.0.1 (8377)")
+    parser.add_argument(
+        "--host",
+        action="append",
+        default=[],
+        help="another name the page is reached by, such as this machine's name on your private "
+        "network; repeat for more",
+    )
+    args = parser.parse_args(argv)
+    gh = gh or gh_runner(subprocess.run)
+    try:
+        settings = app_settings((root or repo_root(WHO)) / ".ralph" / "config", WHO)
+        repo = gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], None)
+        repo = repo.strip()
+        github = GhGitHub(repo, gh, bot=f"{settings['app_slug']}[bot]", owner=approver(gh))
+        serving = server(Inbox(repo, github, secrets.token_urlsafe(32)), args.port, args.host)
+    except ConfigError as error:
+        print(error)
+        return 1
+    except GitHubError as error:
+        print(f"{WHO} can't start: {error}")
+        return 1
+    except OSError as error:
+        print(f"{WHO} can't start: port {args.port} can't be used ({error}). Pass --port <other>.")
+        return 1
+    with serving:
+        port = serving.server_address[1]
+        print(f"{WHO}: a PR's page is http://{LOCALHOST}:{port}/{repo}/pull/<number>", flush=True)
+        (serve or forever)(serving)
+    return 0
