@@ -1,4 +1,7 @@
+import json
+import os
 import shlex
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -6,7 +9,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from devtool.local_ci_run import OWNERS_DIFF, SIZE_DIFF, PullRequest, run
+from devtool.local_ci_run import (
+    GITLEAKS_FLAGS,
+    OWNERS_DIFF,
+    SHAPE_DIFF,
+    SIZE_DIFF,
+    PullRequest,
+    run,
+)
 
 PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
 DECLARED = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
@@ -26,11 +36,15 @@ def git(cwd, *args):
 class FakeForge:
     """GitHub as local-ci reads it: the PR, who is running it, and the PR's review threads."""
 
-    def __init__(self, pr, threads=(), reviews=()):
+    def __init__(self, pr, threads=(), reviews=(), labels=()):
         self.pr = pr
         self.threads = list(threads)
         self.given_reviews = list(reviews)
+        self.given_labels = list(labels)
         self.fetched = []
+
+    def labels(self, repository, number):
+        return self.given_labels
 
     def reviews(self, repository, number):
         return self.given_reviews
@@ -64,7 +78,9 @@ def caller(tmp_path, monkeypatch):
     """A caller checkout, cloned before its origin's `main` took `files` and before PR #7, which
     adds pr.txt and `pr_files`, was pushed. Only `run()`'s fetch can bring either in."""
 
-    def make(files, author="owner", pr_files=None, threads=(), reviews=()):
+    def make(
+        files, author="owner", pr_files=None, threads=(), reviews=(), labels=(), title="t", body="b"
+    ):
         origin, checkout = tmp_path / "origin", tmp_path / "checkout"
         git(tmp_path, "init", "-q", "-b", "main", str(origin))
         git(origin, "commit", "-q", "--allow-empty", "-m", "start")
@@ -77,7 +93,7 @@ def caller(tmp_path, monkeypatch):
         git(origin, "checkout", "-q", "-b", "pr")
         for path, text in {"pr.txt": "the PR\n", **(pr_files or {})}.items():
             (origin / path).parent.mkdir(parents=True, exist_ok=True)
-            (origin / path).write_text(text)
+            (origin / path).write_bytes(text if isinstance(text, bytes) else text.encode())
         git(origin, "add", "-A")
         git(origin, "commit", "-q", "-m", "pr")
         head = git(origin, "rev-parse", "HEAD")
@@ -85,8 +101,8 @@ def caller(tmp_path, monkeypatch):
         git(origin, "checkout", "-q", "main")
         git(origin, "branch", "-q", "-D", "pr")
         monkeypatch.chdir(checkout)
-        pr = PullRequest(7, "o/r", head, "main", author, "t", "b")
-        return FakeForge(pr, threads, reviews)
+        pr = PullRequest(7, "o/r", head, "main", author, title, body)
+        return FakeForge(pr, threads, reviews, labels)
 
     return make
 
@@ -207,19 +223,19 @@ def test_the_worktree_is_removed_after_a_failure(caller, tmp_path):
 
 def test_a_dev_tooling_check_with_no_runner_yet_is_not_run_and_fails(caller, tmp_path, capsys):
     workflow = (
-        "on: [pull_request]\njobs:\n  policy:\n"
-        "    uses: Onato-Limited/dev-tooling/.github/workflows/pr-policy.yml@v2\n"
+        "on: [pull_request]\njobs:\n  claude:\n"
+        "    uses: Onato-Limited/dev-tooling/.github/workflows/claude-review.yml@v2\n"
     )
     forge = caller(
         {
             ".github/workflows/pr.yml": workflow,
-            ".github/required-checks": "policy / protected-paths\n",
+            ".github/required-checks": "claude / review\n",
         }
     )
 
     assert run_local_ci(forge, tmp_path) == 1
     assert (
-        "policy / protected-paths: not run: local-ci can't run protected-paths yet (#238)\n"
+        "claude / review: not run: local-ci can't run review-prompt + claude -p yet (#189)\n"
         in capsys.readouterr().out
     )
 
@@ -429,9 +445,177 @@ def test_codeowners_finds_the_file_where_github_looks(caller, tmp_path, capsys, 
     assert "call / codeowners: fail\n" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(("job", "diff"), [("size", SIZE_DIFF), ("codeowners", OWNERS_DIFF)])
+@pytest.mark.parametrize(
+    ("job", "diff"),
+    [
+        ("size", SIZE_DIFF),
+        ("codeowners", OWNERS_DIFF),
+        ("protected-paths", OWNERS_DIFF),
+        ("pr-shape", SHAPE_DIFF),
+    ],
+)
 def test_each_runners_git_diff_is_its_jobs(job, diff):
     workflow = yaml.safe_load((WORKFLOWS / "pr-policy.yml").read_text())
     runs = " ".join(step.get("run", "") for step in workflow["jobs"][job]["steps"])
 
     assert f'git {shlex.join(diff)} "origin/$BASE_REF...HEAD"' in " ".join(runs.split())
+
+
+@pytest.mark.parametrize(
+    ("patterns", "result"), [("pr.txt", "fail"), ("docs/**", "pass")], ids=["touched", "untouched"]
+)
+def test_protected_paths_fails_a_pr_touching_a_protected_path(
+    caller, tmp_path, capsys, patterns, result
+):
+    forge = caller(policy("protected-paths", f"      protected-paths: {patterns}\n"))
+
+    run_local_ci(forge, tmp_path)
+
+    assert f"call / protected-paths: {result}\n" in capsys.readouterr().out
+
+
+WELL_SHAPED = {"title": "feat: a change", "body": "Closes #1.\n"}
+
+
+@pytest.mark.parametrize(
+    ("shape", "result"),
+    [
+        (WELL_SHAPED, "pass"),
+        ({**WELL_SHAPED, "title": "a change"}, "fail"),
+        ({**WELL_SHAPED, "body": "No issue.\n"}, "fail"),
+    ],
+    ids=["well shaped", "a bad title", "no Closes"],
+)
+def test_pr_shape_checks_the_prs_title_and_body(caller, tmp_path, capsys, shape, result):
+    forge = caller(policy("pr-shape"), **shape)
+
+    run_local_ci(forge, tmp_path)
+
+    assert f"call / pr-shape: {result}\n" in capsys.readouterr().out
+
+
+def test_pr_shape_runs_on_a_pr_adding_a_line_that_isnt_utf_8(caller, tmp_path, capsys):
+    forge = caller(policy("pr-shape"), pr_files={"latin.txt": b"caf\xe9\n"}, **WELL_SHAPED)
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / pr-shape: pass\n" in capsys.readouterr().out
+
+
+def test_pr_shape_reads_the_prs_diff_for_the_concurrency_pattern(caller, tmp_path, capsys):
+    files = policy("pr-shape", "      concurrency-pattern: threading\n")
+    forge = caller(files, pr_files={"a.py": "import threading\n"}, **WELL_SHAPED)
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / pr-shape: fail\n" in capsys.readouterr().out
+    assert "Concurrency notes" in (tmp_path / "logs" / "7" / "call-pr-shape.log").read_text()
+
+
+@pytest.mark.parametrize(
+    ("labels", "result"),
+    [([], "fail"), (["opened-by-owner"], "pass")],
+    ids=["unlabelled", "labelled"],
+)
+def test_pr_shape_fails_a_pr_its_approver_opened_unless_it_is_labelled(
+    caller, tmp_path, capsys, labels, result
+):
+    forge = caller(policy("pr-shape", "      approver: owner\n"), labels=labels, **WELL_SHAPED)
+
+    run_local_ci(forge, tmp_path)
+
+    assert f"call / pr-shape: {result}\n" in capsys.readouterr().out
+
+
+FINDING = {
+    "File": "config.py",
+    "StartLine": 3,
+    "RuleID": "generic-api-key",
+    "Commit": "abcdef1234567",
+    "Fingerprint": "abcdef1:config.py:generic-api-key:3",
+}
+
+
+@pytest.fixture
+def gitleaks(tmp_path, monkeypatch):
+    """A gitleaks on the PATH that records its arguments, writes `report` where it's told and
+    exits with `status`."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    args = tmp_path / "gitleaks-args"
+
+    def install(report=(), status=0):
+        script = bin_dir / "gitleaks"
+        script.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$@" > {shlex.quote(str(args))}\n'
+            'while [ "$1" != "--report-path" ]; do shift; done\n'
+            f"printf '%s' {shlex.quote(json.dumps(list(report)))} > \"$2\"\n"
+            f"exit {status}\n"
+        )
+        script.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        return args
+
+    return install
+
+
+@pytest.mark.parametrize(
+    ("report", "status", "result"),
+    [([], 0, "pass"), ([FINDING], 2, "fail")],
+    ids=["no secrets", "a secret"],
+)
+def test_secrets_runs_gitleaks_and_reports_what_it_found(
+    caller, tmp_path, capsys, gitleaks, report, status, result
+):
+    gitleaks(report, status)
+
+    run_local_ci(caller(policy("secrets")), tmp_path)
+
+    assert f"call / secrets: {result}\n" in capsys.readouterr().out
+    if report:
+        log = (tmp_path / "logs" / "7" / "call-secrets.log").read_text()
+        assert "config.py:3  generic-api-key" in log
+
+
+def test_secrets_scans_the_prs_commits_with_the_jobs_flags(caller, tmp_path, gitleaks):
+    args = gitleaks()
+
+    run_local_ci(caller(policy("secrets")), tmp_path)
+
+    given = args.read_text().splitlines()
+    assert given[:2] == ["git", "--log-opts=origin/main..HEAD"]
+    assert given[2:-2] == GITLEAKS_FLAGS
+    assert given[-2] == "--report-path"
+
+
+def test_a_gitleaks_that_fails_to_run_fails_secrets_saying_so(caller, tmp_path, capsys, gitleaks):
+    gitleaks(status=1)
+
+    run_local_ci(caller(policy("secrets")), tmp_path)
+
+    assert "call / secrets: fail\n" in capsys.readouterr().out
+    log = (tmp_path / "logs" / "7" / "call-secrets.log").read_text()
+    assert "gitleaks failed to run (exit 1)" in log
+
+
+def test_no_gitleaks_fails_secrets_saying_how_to_install_it(caller, tmp_path, capsys, monkeypatch):
+    forge = caller(policy("secrets"))
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / secrets: fail\n" in capsys.readouterr().out
+    log = (tmp_path / "logs" / "7" / "call-secrets.log").read_text()
+    assert "No gitleaks on your PATH. Install it (`brew install gitleaks`" in log
+
+
+def test_the_gitleaks_flags_are_the_jobs():
+    workflow = yaml.safe_load((WORKFLOWS / "pr-policy.yml").read_text())
+    runs = " ".join(step.get("run", "") for step in workflow["jobs"]["secrets"]["steps"])
+    expected = (
+        f'gitleaks" git --log-opts="origin/$BASE_REF..HEAD" {shlex.join(GITLEAKS_FLAGS)} '
+        '--report-path "$report"'
+    )
+
+    assert expected in " ".join(runs.replace("\\\n", " ").split())

@@ -69,6 +69,13 @@ def test_ghforge_reads_every_page_of_the_prs_reviews():
     assert gh.calls[0][-2:] == ["--jq", ".[]"]
 
 
+def test_ghforge_reads_every_page_of_the_prs_labels():
+    gh = FakeGh({"api --paginate repos/o/r/issues/7/labels": "opened-by-owner\nbug\n"})
+
+    assert GhForge(run=gh).labels("o/r", 7) == ["opened-by-owner", "bug"]
+    assert gh.calls[0][-2:] == ["--jq", ".[].name"]
+
+
 def test_local_ci_with_a_pr_number_runs_its_checks_through_github(monkeypatch):
     seen = []
     monkeypatch.setattr(
