@@ -329,7 +329,8 @@ class GitHubAdapter:
         return by(comment, self.bot, self.approver) and brief.parse(comment["body"]) is not None
 
     def owner_comment(self, pr: int) -> int | None:
-        """A comment under the agent marker is a session's, though it is posted as the owner."""
+        """A comment under the agent marker was posted for the owner by a Claude session of
+        theirs, not written by them: Ralph's own sessions comment as the bot."""
         comments = self._each(f"issues/{pr}/comments")
         edited = max((c["updated_at"] for c in comments if self._is_brief(c)), default="")
         said = [

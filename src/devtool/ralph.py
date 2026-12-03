@@ -380,6 +380,10 @@ class _Loop:
             taken = True
         return taken
 
+    def no_longer_asked(self, issue: int) -> None:
+        """The issue has left In review, so none of its PRs waits for the owner's answer."""
+        self.asked = {pr: i for pr, i in self.asked.items() if i != issue}
+
     def reruns_running(self, pr: PullRequest) -> bool:
         """Whether the approval's re-runs may still turn the PR's checks green."""
         if pr.checks == CHECKS_PENDING:
@@ -396,6 +400,7 @@ class _Loop:
         if pr.behind and self.session.update(pr):
             return False  # a resumed session resolves what the update couldn't
         self.stuck.pop(issue, None)
+        self.no_longer_asked(issue)
         self.github.comment(
             issue,
             f"PR #{pr.number} was approved and its checks pass: the Ralph loop is merging it.",
@@ -527,6 +532,7 @@ class _Loop:
         self.waiting_since = None
         # The owner may have answered an approval wait another way and moved the issue back to Todo.
         self.awaiting = {pr: i for pr, i in self.awaiting.items() if i != issue.number}
+        self.no_longer_asked(issue.number)
         self.iterations += 1
         self.github.set_status(issue.number, IN_PROGRESS)
         outcome = self.session.work(issue, self.update_behind_pending)

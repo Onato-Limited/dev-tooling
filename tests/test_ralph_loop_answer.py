@@ -1,9 +1,18 @@
 from dataclasses import replace
 
 from ralph_fakes import Clock, FakeGitHub, FakeSession
-from test_ralph_loop import loop
+from test_ralph_loop import approval_stop, loop, pending_run
 
-from devtool.ralph import IN_REVIEW, MERGE_TIMEOUT, POLL_SECONDS, TODO, Issue, Outcome, PullRequest
+from devtool.ralph import (
+    CHECKS_PASSED,
+    IN_REVIEW,
+    MERGE_TIMEOUT,
+    POLL_SECONDS,
+    TODO,
+    Issue,
+    Outcome,
+    PullRequest,
+)
 
 
 def stuck_on(pr, reason="choose a database"):
@@ -85,3 +94,41 @@ def test_a_stop_with_no_pr_waits_for_nothing():
     loop(github, session, clock=clock)
 
     assert clock.sleeps == []
+
+
+def test_a_pr_the_loop_is_merging_on_the_owners_approval_no_longer_waits_for_an_answer():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+
+    def approved_then_commented():
+        github.reviewed.add(12)
+        github.prs[12] = replace(github.prs[12], checks=CHECKS_PASSED)
+        if 12 in github.arranged:  # its merge is arranged, and never happens
+            github.owner_comments[12] = 501
+
+    clock.on_sleep = approved_then_commented
+
+    stop = loop(github, session, clock=clock)
+
+    assert stop.startswith("Ralph loop stopped: auto-merge still pending after 60 minutes: PR #12")
+    assert "Still without your answer" not in stop
+    assert (7, TODO) not in github.moves
+
+
+def test_an_issue_the_owner_moved_back_to_todo_by_hand_no_longer_waits_for_an_answer():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: stuck_on(40)})
+    clock = Clock()
+
+    def moved_by_hand():
+        if session.worked == [7]:
+            session.runs[7] = pending_run(40)  # the resumed session leaves the PR to merge
+            github.set_status(7, TODO)
+
+    clock.on_sleep = moved_by_hand
+
+    stop = loop(github, session, clock=clock)
+
+    assert session.worked == [7, 7]
+    assert "Still without your answer" not in stop

@@ -453,9 +453,10 @@ review, the loop watches each of its PRs for a comment from you made since the P
 [brief](#the-brief) was last edited. On one, it moves the issue back to Todo, and the resumed
 session answers in a PR comment, makes the change you asked for, or both, then updates the brief;
 you're told again if it still needs you. Only your comments on the PR itself count, not replies
-on review threads, and each resumes one session. The loop waits an hour for your answer, as it
-does for an approval. After that its stop message lists the PR, and you move the issue back to
-Todo once you've commented.
+on review threads, nor a comment one of your own Claude sessions posted for you under the
+`> 🤖 Agent comment` marker. Each comment resumes one session. The loop waits an hour for your
+answer, as it does for an approval. After that its stop message lists the PR, and you move the
+issue back to Todo once you've commented.
 
 The loop stops, and says why, when nothing is left to take, at the iteration cap, or when its
 PRs still haven't merged, been approved, or had your answer, after it has waited an hour.
