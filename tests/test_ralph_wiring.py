@@ -148,11 +148,13 @@ def test_a_check_only_the_owners_approval_passes_is_not_fixed_with_commits():
     assert "label" not in prompt.replace("plan-approved", "").lower()
 
 
-def test_the_approval_request_is_a_pr_comment_not_the_pr_body():
+def test_the_approval_request_is_in_the_brief_not_the_pr_body():
     prompt = prompt_text()
 
-    assert "post a PR comment headed `## Needs your approval`" in prompt
-    assert "naming the check and why the PR needs it" in prompt
+    assert (
+        "name the check, and why the PR needs it, in the brief's `## Why this needs you`" in prompt
+    )
+    assert "Keep all this out of the PR body" in prompt
     assert "`NEEDS_HUMAN: PR #<number> needs your approval: <one-line reason>`" in prompt
     assert "say why in its body" not in prompt
 
