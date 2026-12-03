@@ -4,10 +4,12 @@ import contextlib
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import tempfile
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import version
@@ -16,6 +18,7 @@ from typing import Protocol
 
 from devtool import (
     codeowners,
+    pr_create,
     pr_shape,
     pr_size,
     protected_paths,
@@ -35,7 +38,10 @@ from devtool.local_ci import (
     wrong_version,
 )
 from devtool.merge_when_green import GitHubError
+from devtool.ralph_config import ConfigError
+from devtool.ralph_token import TokenError
 
+LOCAL_CI = "devtool local-ci"
 LOGS = Path.home() / ".cache" / "devtool" / "local-ci"
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")
 PASS, FAIL = "pass", "fail"
@@ -69,6 +75,8 @@ class Forge(Protocol):
     def query(self, text: str, variables: dict) -> dict: ...
     def reviews(self, repository: str, number: int) -> list[dict]: ...
     def labels(self, repository: str, number: int) -> list[str]: ...
+    def ready_to_comment(self) -> None: ...
+    def comment(self, repository: str, number: int, body: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -226,19 +234,32 @@ def git(*args: str) -> None:
     subprocess.run(["git", *args], check=True, capture_output=True)
 
 
-def run_all(ctx: Context, steps: list, logs: Path) -> bool:
-    passed = True
+def run_all(ctx: Context, steps: list, logs: Path) -> list[tuple[str, str]]:
+    """Each check's name and its result, in the order they ran."""
+    results = []
     for name, step in steps:
         log = io.StringIO()
         result = run_step(ctx, step, log)
-        passed &= result == PASS
+        results.append((name, result))
         print(f"{name}: {result}")
         if result == FAIL:
             kept = logs / str(ctx.pr.number) / f"{re.sub(r'[^\w.-]+', '-', name)}.log"
             kept.parent.mkdir(parents=True, exist_ok=True)
             kept.write_text(log.getvalue())
             print(f"  the whole log: {kept}")
-    return passed
+    return results
+
+
+def results_comment(pr: PullRequest, results: list[tuple[str, str]]) -> str:
+    rows = "".join(f"| {name} | {result} |\n" for name, result in results)
+    # The OS, not the hostname, which often names its owner: the comment may be public.
+    machine = f"{platform.system()} {platform.machine()}"
+    return (
+        f"## Checks run locally\n\nOn {machine}, at {pr.head}, with devtool "
+        f"{version('devtool')}.\n\n| Check | Result |\n|---|---|\n{rows}\n"
+        "GitHub still shows the jobs that couldn't start as failed. These results are the ones "
+        "that count.\n"
+    )
 
 
 def run(number: int, forge: Forge, logs: Path = LOGS) -> int:
@@ -268,25 +289,41 @@ def run(number: int, forge: Forge, logs: Path = LOGS) -> int:
     except NoRequiredChecks:
         print(f"No .github/required-checks at {base}, PR #{number}'s base. Add it there.")
         return 1
+    try:
+        forge.ready_to_comment()
+    except GitHubError as error:
+        print(
+            f"Can't post the results to PR #{number}, and they count only once posted, so no "
+            f"check is run: {error}"
+        )
+        return 1
     print(f"PR #{number} at {pr.head[:7]}, with devtool {version('devtool')}")
     with tempfile.TemporaryDirectory() as scratch:
         tree = Path(scratch) / "tree"
         git("worktree", "add", "-q", "--detach", str(tree), pr.head)
         try:
-            passed = run_all(Context(pr, base, tree, forge, Path(scratch)), steps, logs)
+            results = run_all(Context(pr, base, tree, forge, Path(scratch)), steps, logs)
         finally:
             git("worktree", "remove", "--force", str(tree))
-    return 0 if passed else 1
+    try:
+        forge.comment(pr.repo, number, results_comment(pr, results))
+    except GitHubError as error:
+        print(f"Can't post the results to PR #{number}, and they count only once posted: {error}")
+        return 1
+    return 0 if all(result == PASS for _, result in results) else 1
 
 
 @dataclass
 class GhForge:
-    """GitHub through `gh` and the token of whoever runs local-ci."""
+    """GitHub through `gh`: reads with the token of whoever runs local-ci, the results comment
+    with the project's app's."""
 
     run: Callable = subprocess.run
+    urlopen: Callable = urllib.request.urlopen
+    root: Path | None = None  # the caller's checkout, holding .ralph/config; else git finds it
 
-    def _gh(self, *args: str) -> str:
-        result = self.run(["gh", *args], capture_output=True, text=True)
+    def _gh(self, *args: str, env: dict[str, str] | None = None) -> str:
+        result = self.run(["gh", *args], capture_output=True, text=True, env=env)
         if result.returncode != 0:
             raise GitHubError(f"gh {' '.join(args[:2])}: {result.stderr.strip()}")
         return result.stdout
@@ -318,6 +355,25 @@ class GhForge:
         path = f"repos/{repository}/pulls/{number}/reviews"
         lines = self._gh("api", "--paginate", path, "--jq", ".[]").split("\n")
         return [json.loads(line) for line in lines if line]
+
+    def app_token(self) -> str:
+        """A fresh token for the project's app: each is minted, as Tokens does."""
+        try:
+            root = self.root or pr_create.repo_root(LOCAL_CI)
+            return pr_create.app_token(root, LOCAL_CI, self.run, self.urlopen)
+        except (ConfigError, TokenError) as error:
+            raise GitHubError(str(error)) from error
+        except OSError as error:  # no `security` or `openssl` to run
+            raise GitHubError(f"{LOCAL_CI} can't get the app's token: {error}") from error
+
+    def ready_to_comment(self) -> None:
+        """Mints a token, so a run that couldn't post its results stops before any check."""
+        self.app_token()
+
+    def comment(self, repository: str, number: int, body: str) -> None:
+        token = self.app_token()
+        path = f"repos/{repository}/issues/{number}/comments"
+        self._gh("api", path, "-f", f"body={body}", env={**os.environ, "GH_TOKEN": token})
 
     def labels(self, repository: str, number: int) -> list[str]:
         path = f"repos/{repository}/issues/{number}/labels"
