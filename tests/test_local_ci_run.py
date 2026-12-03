@@ -821,6 +821,7 @@ def test_a_denial_of_a_tool_the_review_needs_still_fails_it(caller, tmp_path, ca
 
 
 ERROR_RESULT = json.dumps({"type": "result", "is_error": True, "result": "Prompt is too long"})
+TURNS = {"type": "result", "is_error": True, "subtype": "error_max_turns", "errors": ["Max turns"]}
 
 
 @pytest.mark.parametrize(
@@ -828,8 +829,9 @@ ERROR_RESULT = json.dumps({"type": "result", "is_error": True, "result": "Prompt
     [
         ("not json\n", "Invalid API key", "Invalid API key"),
         (ERROR_RESULT, "", "Prompt is too long"),
+        (json.dumps(TURNS), "", "error_max_turns: Max turns"),
     ],
-    ids=["an error on stderr", "an error result"],
+    ids=["an error on stderr", "an error result", "an error result with no text"],
 )
 def test_a_failed_claude_run_fails_the_review_with_its_error(
     caller, tmp_path, capsys, claude, stdout, stderr, error
@@ -840,6 +842,10 @@ def test_a_failed_claude_run_fails_the_review_with_its_error(
     assert run_local_ci(forge, tmp_path) == 1
     assert "call / review: fail\n" in capsys.readouterr().out
     assert f"Review: claude -p failed (exit 1): {error}\n" in review_log(tmp_path)
+    assert (
+        "  Sign in with `claude` if it says you aren't, or fix what it names, then run local-ci "
+        "again.\n" in review_log(tmp_path)
+    )
     assert len(forge.comments) == 1  # only the results
 
 
@@ -884,3 +890,27 @@ def test_a_review_whose_standards_are_missing_fails_without_running_claude(
     assert "call / review: fail\n" in capsys.readouterr().out
     assert "Review: no CODING_STANDARDS.md on origin/main." in review_log(tmp_path)
     assert not seen.joinpath("args").exists()
+
+
+def test_two_reviews_in_one_run_each_run(caller, tmp_path, capsys, claude):
+    claude()
+    job = "    uses: Onato-Limited/dev-tooling/.github/workflows/claude-review.yml@v{}\n"
+    workflow = f"on: [pull_request]\njobs:\n  a:\n{job}  b:\n{job}".format(MAJOR, MAJOR)
+    files = {
+        ".github/workflows/pr.yml": workflow,
+        ".github/required-checks": "a / review\nb / review\n",
+        "CODING_STANDARDS.md": "Rule 1.\n",
+    }
+
+    assert run_local_ci(caller(files), tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "a / review: pass\n" in out
+    assert "b / review: pass\n" in out
+
+
+def test_the_checks_after_the_review_dont_see_its_rules(caller, tmp_path, capsys, claude):
+    claude()
+    files = reviewed() | checks('clean = "test ! -e .review-rules"\n', "call / review\nclean\n")
+
+    assert run_local_ci(caller(files), tmp_path) == 0
+    assert "clean: pass\n" in capsys.readouterr().out

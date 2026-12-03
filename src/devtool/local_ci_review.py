@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from devtool import review_comment, review_prompt, review_verdict
@@ -87,6 +88,14 @@ def without_inline_denials(run: list) -> list:
     return run
 
 
+def failure(stderr: str, result: dict) -> str:
+    """What a failed run says went wrong: an error result without text has a subtype and errors."""
+    errors = "; ".join(str(error) for error in result.get("errors") or [])
+    detail = ": ".join(part for part in (result.get("subtype"), errors) if part)
+    text = str(result.get("result") or "").strip()
+    return stderr.strip() or text or detail or "(no error text)"
+
+
 def run_review(ctx, step) -> int:
     claude = shutil.which("claude")
     if claude is None:
@@ -98,30 +107,37 @@ def run_review(ctx, step) -> int:
     argv = ["--base", ctx.base, "--repo", ctx.pr.repo, "--pr", str(ctx.pr.number)]
     argv += ["--standards", step.inputs["standards"], "--spec", step.inputs["spec"]]
     tree = ctx.tree.resolve()  # one path in the prompt and --add-dir alike
-    prompt = io.StringIO()
-    with contextlib.redirect_stdout(prompt):
-        code = review_prompt.main([*argv, "--local", str(tree)], query=ctx.forge.query)
-    if code:
-        return code
-    empty = ctx.scratch / "review"  # where the session starts: nothing of this machine's in it
+    work = Path(tempfile.mkdtemp(dir=ctx.scratch))  # a run can hold more than one review
+    empty = work / "cwd"  # where the session starts: nothing of this machine's in it
     empty.mkdir()
-    env = {**os.environ, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "GH_REPO": ctx.pr.repo}
     effort = step.inputs["effort"]
-    done = subprocess.run(
-        command(claude, tree, step.inputs["model"], effort),
-        input=prompt.getvalue(),
-        cwd=empty,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
+    # The rules are the review's alone: the checks after it share the tree, and CI's don't see them.
+    try:
+        prompt = io.StringIO()
+        with contextlib.redirect_stdout(prompt):
+            code = review_prompt.main([*argv, "--local", str(tree)], query=ctx.forge.query)
+        if code:
+            return code
+        done = subprocess.run(
+            command(claude, tree, step.inputs["model"], effort),
+            input=prompt.getvalue(),
+            cwd=empty,
+            env={**os.environ, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "GH_REPO": ctx.pr.repo},
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        shutil.rmtree(tree / review_prompt.RULES_DIR, ignore_errors=True)
     run = without_inline_denials(messages(done.stdout))
     result = next((m for m in reversed(run) if m.get("type") == "result"), {})
     if done.returncode:
-        error = done.stderr.strip() or str(result.get("result") or "").strip()
-        print(f"Review: claude -p failed (exit {done.returncode}): {error or '(no error text)'}")
+        print(f"Review: claude -p failed (exit {done.returncode}): {failure(done.stderr, result)}")
+        print(
+            "  Sign in with `claude` if it says you aren't, or fix what it names, then run "
+            "local-ci again."
+        )
         return 1
-    execution, output = ctx.scratch / "execution.json", ctx.scratch / "output.json"
+    execution, output = work / "execution.json", work / "output.json"
     execution.write_text(json.dumps(run))
     output.write_text(json.dumps(result.get("structured_output")))
     files = ["--output", str(output), "--execution", str(execution)]
