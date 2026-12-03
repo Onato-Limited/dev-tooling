@@ -448,8 +448,17 @@ progress. Otherwise the loop moves the issue back to Todo, and a resumed session
 If the loop has stopped before you approve, its stop
 message lists the PR; move the issue back to Todo yourself.
 
+To ask a question, or answer the one a PR stopped on, comment on the PR. While an issue is In
+review, the loop watches each of its PRs for a comment from you made since the PR's
+[brief](#the-brief) was last edited. On one, it moves the issue back to Todo, and the resumed
+session answers in a PR comment, makes the change you asked for, or both, then updates the brief;
+you're told again if it still needs you. Only your comments on the PR itself count, not replies
+on review threads, and each resumes one session. The loop waits an hour for your answer, as it
+does for an approval. After that its stop message lists the PR, and you move the issue back to
+Todo once you've commented.
+
 The loop stops, and says why, when nothing is left to take, at the iteration cap, or when its
-PRs still haven't merged, or haven't been approved, after it has waited an hour.
+PRs still haven't merged, been approved, or had your answer, after it has waited an hour.
 It won't start while `main`'s latest `audit_check` run is red or a `policy-violation` issue is
 open (see [Main audit](#main-audit)); that stop reads `Ralph loop stopped: NEEDS_HUMAN: …`.
 

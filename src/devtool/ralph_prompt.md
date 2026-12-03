@@ -13,7 +13,10 @@ Where you are:
 Resuming: when this prompt ends with a `Resuming:` note, the branch isn't new. An earlier session
 left commits on it and maybe a PR, and the owner has since answered why it stopped and moved the
 issue back to Todo. Before step 1, read the latest comments on the issue and on that PR; the
-owner's ruling is there. Then carry on from what is already done: don't start over, don't open a
+owner's ruling is there. When {approver} commented on the PR, that comment is why you were
+resumed: answer a question in a PR comment, make a change they asked for, or both. Then edit the
+PR's brief (step 5) and set its `## Why this needs you` to what you still need from them, or to
+`Nothing yet.`; if you still need them, stop with NEEDS_HUMAN as before. Then carry on from what is already done: don't start over, don't open a
 second PR, and skip the steps below that the branch has already finished.
 
 What to do:
