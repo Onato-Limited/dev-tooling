@@ -326,8 +326,22 @@ class GitHubAdapter:
 
     def _is_brief(self, comment: dict) -> bool:
         """Anyone can comment on a public repo's PR, so only the bot's or the owner's counts."""
-        author = (comment["user"] or {}).get("login")
-        return author in (self.bot, self.approver) and brief.parse(comment["body"]) is not None
+        return by(comment, self.bot, self.approver) and brief.parse(comment["body"]) is not None
+
+    def owner_comment(self, pr: int) -> int | None:
+        """A comment under the agent marker was posted for the owner by a Claude session of
+        theirs, not written by them: Ralph's own sessions comment as the bot."""
+        comments = self._each(f"issues/{pr}/comments")
+        edited = max((c["updated_at"] for c in comments if self._is_brief(c)), default="")
+        said = [
+            c["id"]
+            for c in comments
+            if by(c, self.approver)
+            and not self._is_brief(c)
+            and AGENT_MARKER not in c["body"]
+            and c["updated_at"] > edited
+        ]
+        return said[-1] if said else None
 
     def plan_approved(self, parent: int) -> bool:
         """Only the login running the loop approves: a bot or a collaborator adding it doesn't."""
@@ -387,6 +401,13 @@ class GitHubAdapter:
 
 
 UNDECIDED = {None, "SKIPPED"}
+
+
+def by(comment: dict, *logins: str) -> bool:
+    """Whether one of these wrote the comment. GitHub matches logins in any case, and a
+    deleted account's comment has no author."""
+    author = (comment["user"] or {}).get("login", "")
+    return author.casefold() in {login.casefold() for login in logins}
 
 
 def check_runs(commit: dict) -> dict[str, str]:

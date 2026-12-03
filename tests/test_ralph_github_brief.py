@@ -68,3 +68,47 @@ def test_a_brief_the_owner_posted_is_the_brief():
     gh = FakeGh(comment_lines({**by_bot, "user": {"login": "the-owner"}}))
 
     assert adapter(gh).explain(40, "needs a human: x", overwrite=False) == BRIEF_URL
+
+
+def test_a_brief_counts_whatever_case_its_authors_login_is_written_in():
+    gh = FakeGh(comment_lines({**by_bot, "user": {"login": "The-App[bot]"}}))
+
+    assert adapter(gh).explain(40, "needs a human: x", overwrite=False) == BRIEF_URL
+
+
+def said(number, login, body, at):
+    return {"id": number, "body": body, "user": {"login": login}, "updated_at": at}
+
+
+EDITED = {**by_bot, "updated_at": "2026-12-03T10:00:00Z"}
+MARKED = "Fixed.\n\n> 🤖 Agent comment — written by Claude Code"
+
+
+def test_owner_comment_is_the_owners_newest_comment_since_the_brief_was_edited():
+    comments = [
+        said(1, "the-owner", "Before the brief.", "2026-12-03T09:00:00Z"),
+        EDITED,
+        said(13, "The-Owner", "Use Postgres.", "2026-12-03T10:05:00Z"),
+        said(14, "the-owner", "And keep the old table.", "2026-12-03T10:06:00Z"),
+        said(15, "a-stranger", "Use SQLite.", "2026-12-03T10:07:00Z"),
+        said(16, "the-app[bot]", "## Retro notes", "2026-12-03T10:08:00Z"),
+        said(17, "the-owner", MARKED, "2026-12-03T10:09:00Z"),
+        {**said(18, "x", "gone", "2026-12-03T10:10:00Z"), "user": None},
+    ]
+    gh = FakeGh(comment_lines(*comments))
+
+    assert adapter(gh).owner_comment(40) == 14
+    assert gh.calls == [(PR_COMMENTS, None)]
+
+
+def test_owner_comment_is_none_when_the_owner_has_said_nothing_since_the_brief():
+    older = said(1, "the-owner", "Before the brief.", "2026-12-03T09:00:00Z")
+    own = {**EDITED, "id": 19, "user": {"login": "the-owner"}}  # a brief the loop made
+
+    assert adapter(FakeGh(comment_lines(older, EDITED, own))).owner_comment(40) is None
+
+
+def test_owner_comment_on_a_pr_without_a_brief_is_the_owners_newest():
+    comments = [said(1, "the-owner", "Why did this stop?", "2026-12-03T09:00:00Z")]
+
+    assert adapter(FakeGh(comment_lines(*comments))).owner_comment(40) == 1

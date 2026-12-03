@@ -356,7 +356,9 @@ def test_the_stop_message_lists_stuck_issues_and_prs_without_retro_notes():
         "Moved to In review:\n"
         "- #7: PR #40: CI failed on 3 runs in a row\n"
         "- #8: needs a human: a secret: the API key\n"
-        "Missing retro notes: PR #42"
+        "Missing retro notes: PR #42\n"
+        "Still without your answer: PR #40. Once you've commented on it, move the issue back "
+        "to Todo."
     )
 
 
@@ -506,7 +508,7 @@ def test_a_pr_that_cannot_be_brought_up_to_date_puts_its_issue_in_review_and_is_
     url = "https://github.com/owner/repo/pull/40#issuecomment-9"
     assert f"Ralph loop: #7 needs you (moved to In review): {reason}.\n{url}" in notes
     assert f"- #7: {reason}" in stop.splitlines()
-    assert clock.sleeps == []
+    assert sum(clock.sleeps) == MERGE_TIMEOUT  # for the owner's answer, not the merge
     assert github.review_requested == [40]
 
 
@@ -561,7 +563,7 @@ def test_a_review_request_that_fails_is_in_the_stop_message():
 
     assert github.review_requested == [41]  # the rest are still requested
     assert (7, IN_REVIEW) in github.moves
-    assert stop.splitlines()[-2:] == [
+    assert stop.splitlines()[-3:-1] == [
         "Your review couldn't be requested:",
         "- PR #40: gh pr edit: could not request reviewer",
     ]
@@ -583,7 +585,7 @@ def test_a_green_pr_held_by_an_unresolved_thread_puts_its_issue_in_review_and_is
     assert (7, IN_REVIEW) in github.moves
     assert github.comments == [(7, f"Moved to In review by the Ralph loop: {reason}.")]
     assert f"- #7: {reason}" in stop.splitlines()
-    assert clock.sleeps == []
+    assert sum(clock.sleeps) == MERGE_TIMEOUT  # for the owner's answer, not the merge
     assert github.review_requested == [40]
 
 
@@ -1244,7 +1246,7 @@ def test_any_other_needs_human_stop_leaves_the_pr_with_the_owner(reason):
     stop = loop(github, session, clock=clock)
 
     assert github.review_asks == []
-    assert clock.sleeps == []
+    assert sum(clock.sleeps) == MERGE_TIMEOUT  # for the owner's answer
     assert stop.startswith("Ralph loop stopped: nothing left to take.")
 
 
