@@ -26,6 +26,7 @@ class FakeGitHub:
         self.violations = []  # open policy-violation issues
         self.reviewed = set()  # PRs the owner has approved by review
         self.review_asks = []
+        self.explained = []  # (PR, reason, whether the loop wrote it) for each brief given a why
         self.review_requested = []  # PRs the owner's review was requested on, in order
         self.review_request_fails = {}  # PR → why requesting the owner's review failed
 
@@ -82,6 +83,10 @@ class FakeGitHub:
     def comment(self, issue, body):
         self.comments.append((issue, body))
         return f"https://github.com/owner/repo/issues/{issue}#issuecomment-1"
+
+    def explain(self, pr, reason, *, overwrite):
+        self.explained.append((pr, reason, overwrite))
+        return f"https://github.com/owner/repo/pull/{pr}#issuecomment-9"
 
     def request_review(self, pr):
         if failed := self.review_request_fails.get(pr):

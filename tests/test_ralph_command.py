@@ -56,6 +56,7 @@ def test_the_adapter_and_session_are_built_from_the_config_and_what_github_says(
     ]  # fmt: skip
     assert github.branch_prefix == session.branch_prefix == "someone"
     assert github.approver == session.approver == "The-Owner"
+    assert github.bot == "some-app[bot]"
 
 
 def test_the_check_before_the_loop_mints_a_token(tmp_path):

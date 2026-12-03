@@ -503,7 +503,7 @@ def test_a_pr_that_cannot_be_brought_up_to_date_puts_its_issue_in_review_and_is_
     reason = "PR #40 can't be brought up to date with main: merging main conflicts in b.txt"
     assert (7, IN_REVIEW) in github.moves
     assert github.comments == [(7, f"Moved to In review by the Ralph loop: {reason}.")]
-    url = "https://github.com/owner/repo/issues/7#issuecomment-1"
+    url = "https://github.com/owner/repo/pull/40#issuecomment-9"
     assert f"Ralph loop: #7 needs you (moved to In review): {reason}.\n{url}" in notes
     assert f"- #7: {reason}" in stop.splitlines()
     assert clock.sleeps == []
