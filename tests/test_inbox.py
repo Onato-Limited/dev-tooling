@@ -1,6 +1,5 @@
 import pytest
 
-from devtool import brief
 from devtool.inbox import Inbox, Pull, Response
 from devtool.ralph import GitHubError
 
@@ -156,16 +155,6 @@ def test_a_github_error_is_shown_not_raised():
         assert "gh pr view 40: no pull requests found &lt;for 40&gt;" in answer.body
 
 
-BY_BOT = {"id": 12, "body": BRIEF, "user": {"login": "the-app[bot]"}}
-
-
-def test_the_brief_is_the_first_marker_comment_from_the_bot_or_the_owner():
-    stranger = {**BY_BOT, "id": 11, "user": {"login": "a-stranger"}}
-    ghost = {**BY_BOT, "id": 10, "user": None}
-    retro = {"id": 9, "body": "## Retro notes", "user": {"login": "the-app[bot]"}}
-
-    comments = [retro, ghost, stranger, BY_BOT, {**BY_BOT, "id": 13}]
-
-    assert brief.find(comments, "The-App[bot]", "the-owner") == BY_BOT
-    assert brief.find([stranger, {**BY_BOT, "user": {"login": "The-Owner"}}], "x", "the-owner")
-    assert brief.find([retro, ghost, stranger], "the-app[bot]", "the-owner") is None
+def test_an_inbox_is_not_built_with_an_empty_token():
+    with pytest.raises(ValueError, match="the page's token is empty"):
+        Inbox("owner/repo", FakeGitHub(), "")

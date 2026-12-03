@@ -34,6 +34,8 @@ class Response:
 
 
 class GitHub(Protocol):
+    """Each method raises `devtool.ralph.GitHubError` when GitHub refuses; the page shows it."""
+
     def pull(self, number: int) -> Pull: ...
     def approve(self, number: int) -> None: ...  # the owner's approving review
     def comment(self, number: int, text: str) -> None: ...  # the owner's PR comment
@@ -56,6 +58,8 @@ class Inbox:
     and must come back with a post, so another site can't post through the owner's browser."""
 
     def __init__(self, repo: str, github: GitHub, token: str):
+        if not token:
+            raise ValueError("the page's token is empty: a post with no token would then pass")
         self.github = github
         self.token = token
         self.path = re.compile(rf"/{re.escape(repo)}/pull/(\d+)")
