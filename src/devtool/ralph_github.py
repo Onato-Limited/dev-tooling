@@ -313,7 +313,7 @@ class GitHubAdapter:
 
     def explain(self, pr: int, reason: str, *, overwrite: bool) -> str:
         comments = self._each(f"issues/{pr}/comments")
-        found = next((c for c in comments if self._is_brief(c)), None)
+        found = brief.find(comments, self.bot, self.approver)
         if found is None:
             args = ["api", f"repos/{self._repo()}/issues/{pr}/comments"]
             body = brief.with_why(None, reason)
@@ -326,7 +326,7 @@ class GitHubAdapter:
 
     def _is_brief(self, comment: dict) -> bool:
         """Anyone can comment on a public repo's PR, so only the bot's or the owner's counts."""
-        return by(comment, self.bot, self.approver) and brief.parse(comment["body"]) is not None
+        return brief.is_brief(comment, self.bot, self.approver)
 
     def owner_comment(self, pr: int) -> int | None:
         """A comment under the agent marker was posted for the owner by a Claude session of
@@ -336,7 +336,7 @@ class GitHubAdapter:
         said = [
             c["id"]
             for c in comments
-            if by(c, self.approver)
+            if brief.by(c, self.approver)
             and not self._is_brief(c)
             and AGENT_MARKER not in c["body"]
             and c["updated_at"] > edited
@@ -401,13 +401,6 @@ class GitHubAdapter:
 
 
 UNDECIDED = {None, "SKIPPED"}
-
-
-def by(comment: dict, *logins: str) -> bool:
-    """Whether one of these wrote the comment. GitHub matches logins in any case, and a
-    deleted account's comment has no author."""
-    author = (comment["user"] or {}).get("login", "")
-    return author.casefold() in {login.casefold() for login in logins}
 
 
 def check_runs(commit: dict) -> dict[str, str]:

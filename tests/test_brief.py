@@ -130,3 +130,18 @@ def test_with_why_on_no_brief_gives_one_holding_only_the_why_section():
     assert brief.with_why(None, "no PR checks ran.") == (
         "<!-- devtool:brief -->\n## Why this needs you\nno PR checks ran.\n"
     )
+
+
+BY_BOT = {"id": 12, "body": BODY, "user": {"login": "the-app[bot]"}}
+
+
+def test_the_brief_is_the_first_marker_comment_from_the_bot_or_the_owner():
+    stranger = {**BY_BOT, "id": 11, "user": {"login": "a-stranger"}}
+    ghost = {**BY_BOT, "id": 10, "user": None}
+    retro = {"id": 9, "body": "## Retro notes", "user": {"login": "the-app[bot]"}}
+
+    comments = [retro, ghost, stranger, BY_BOT, {**BY_BOT, "id": 13}]
+
+    assert brief.find(comments, "The-App[bot]", "the-owner") == BY_BOT
+    assert brief.find([stranger, {**BY_BOT, "user": {"login": "The-Owner"}}], "x", "the-owner")
+    assert brief.find([retro, ghost, stranger], "the-app[bot]", "the-owner") is None
