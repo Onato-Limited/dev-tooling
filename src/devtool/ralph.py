@@ -351,6 +351,7 @@ class _Loop:
             if self.merge_approved(state, issue):
                 continue
             self.taken_back.add(pr)
+            self.no_longer_asked(issue)
             self.stuck.pop(issue, None)
             self.github.set_status(issue, TODO)
             self.github.comment(
@@ -364,14 +365,16 @@ class _Loop:
         Todo, so a resumed session reads the comment and answers or changes the PR."""
         taken = False
         for pr, issue in list(self.asked.items()):
+            if pr not in self.asked:  # another of the issue's PRs settled it this pass
+                continue
             if not self.github.is_open(issue):
-                del self.asked[pr]
+                self.no_longer_asked(issue)
                 continue
             comment = self.github.owner_comment(pr)
             if comment is None or comment in self.answered:
                 continue
             self.answered.add(comment)
-            del self.asked[pr]
+            self.no_longer_asked(issue)
             self.stuck.pop(issue, None)
             self.github.set_status(issue, TODO)
             self.github.comment(

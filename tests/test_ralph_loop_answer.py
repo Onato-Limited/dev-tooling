@@ -132,3 +132,31 @@ def test_an_issue_the_owner_moved_back_to_todo_by_hand_no_longer_waits_for_an_an
 
     assert session.worked == [7, 7]
     assert "Still without your answer" not in stop
+
+
+def test_at_the_cap_an_approved_pr_taken_back_to_todo_is_not_waited_on_for_an_answer():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})  # its checks stay red
+    clock = Clock()
+    clock.on_sleep = lambda: github.reviewed.add(12)
+
+    stop = loop(github, session, clock=clock, max_iterations=1)
+
+    assert stop.startswith("Ralph loop stopped: iteration cap (1) reached.")
+    assert "Still without your answer" not in stop
+    assert sum(clock.sleeps) < MERGE_TIMEOUT
+
+
+def test_at_the_cap_a_comment_on_one_of_an_issues_prs_ends_the_wait_on_them_all():
+    github = FakeGitHub([Issue(7, TODO)])
+    github.prs[41] = PullRequest(number=41)
+    github.owner_comments = {40: 501, 41: 502}
+    stuck = Outcome(pr=40, also=(41,), needs_human="choose a database")
+    session = FakeSession(github, {7: (stuck, PullRequest(number=40), True)})
+    clock = Clock()
+
+    stop = loop(github, session, clock=clock, max_iterations=1)
+
+    assert github.moves.count((7, TODO)) == 1
+    assert "Still without your answer" not in stop
+    assert clock.sleeps == []
