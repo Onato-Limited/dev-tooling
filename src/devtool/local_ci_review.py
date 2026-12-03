@@ -102,10 +102,21 @@ def failure(stderr: str, result: dict) -> str:
     return stderr.strip() or text or detail or "(no error text)"
 
 
-def post_inline(ctx, findings: list[dict]) -> int:
+FIELDS = {"path", "line", "body"}
+
+
+def post_inline(ctx, findings: object) -> int:
     """Posts each finding at its line, or on its file when GitHub can't place it there."""
+    # The JSON schema should rule these out; a review that slips past it fails rather than crashes.
+    if not isinstance(findings, list):
+        print("Review: the review's `inline` isn't a list of comments.")
+        return 1
     failed = 0
-    for found in findings:
+    for number, found in enumerate(findings, 1):
+        if not (isinstance(found, dict) and found.keys() >= FIELDS):
+            print(f"Review: can't post inline comment {number}: it has no path, line or body.")
+            failed = 1
+            continue
         path, line, body = found["path"], found["line"], found["body"]
         try:
             try:
@@ -118,6 +129,11 @@ def post_inline(ctx, findings: list[dict]) -> int:
                 f"Review: can't post the comment on {path}:{line} to PR #{ctx.pr.number}: {error}"
             )
             failed = 1
+    if failed:
+        print(
+            "  Give the app read and write access to pull requests, or fix what GitHub names, then "
+            "run local-ci again. Comments already posted are posted again."
+        )
     return failed
 
 
@@ -178,5 +194,6 @@ def run_review(ctx, step) -> int:
         except GitHubError as error:
             print(f"Review: can't post the review comment to PR #{ctx.pr.number}: {error}")
             commented = 1
-    posted = post_inline(ctx, (result.get("structured_output") or {}).get("inline") or [])
+    found = result.get("structured_output")
+    posted = post_inline(ctx, (found.get("inline") if isinstance(found, dict) else None) or [])
     return review_verdict.main(files) or commented or posted

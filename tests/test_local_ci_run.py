@@ -971,6 +971,10 @@ def test_an_inline_comment_that_cant_be_posted_fails_the_review(caller, tmp_path
     assert run_local_ci(forge, tmp_path) == 1
     assert "call / review: fail\n" in capsys.readouterr().out
     assert "Review: can't post the comment on pr.txt:1 to PR #7: HTTP 403\n" in review_log(tmp_path)
+    assert (
+        "  Give the app read and write access to pull requests, or fix what GitHub names, then "
+        "run local-ci again. Comments already posted are posted again." in review_log(tmp_path)
+    )
 
 
 def bot_thread(login, body):
@@ -994,3 +998,39 @@ def test_earlier_threads_by_the_ci_reviewer_and_the_ralph_app_both_count(caller,
     prompt = seen.joinpath("stdin").read_text()
     assert "claude: from CI" in prompt
     assert "loop-app: from a local run" in prompt
+
+
+@pytest.mark.parametrize(
+    ("output", "error"),
+    [
+        (
+            APPROVED | {"inline": [{"path": "pr.txt", "line": 1}]},
+            "Review: can't post inline comment 1: it has no path, line or body",
+        ),
+        (
+            APPROVED | {"inline": [7]},
+            "Review: can't post inline comment 1: it has no path, line or body",
+        ),
+        (
+            APPROVED | {"inline": "pr.txt:1"},
+            "Review: the review's `inline` isn't a list of comments",
+        ),
+        (["not", "an", "object"], "Review: no verdict in "),
+    ],
+    ids=[
+        "an entry missing its body",
+        "an entry that isn't an object",
+        "inline that isn't a list",
+        "output that isn't an object",
+    ],
+)
+def test_a_malformed_review_output_fails_the_review_without_a_crash(
+    caller, tmp_path, capsys, claude, output, error
+):
+    claude(output)
+    forge = caller(reviewed())
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert "call / review: fail\n" in capsys.readouterr().out
+    assert error in review_log(tmp_path)
+    assert forge.inline == []
