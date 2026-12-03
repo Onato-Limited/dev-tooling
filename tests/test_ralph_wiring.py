@@ -159,6 +159,17 @@ def test_the_approval_request_is_in_the_brief_not_the_pr_body():
     assert "say why in its body" not in prompt
 
 
+def test_a_resumed_session_answers_the_owners_pr_comment_by_comment_or_by_commit():
+    prompt = prompt_text()
+
+    assert "read the latest comments on the issue and on that PR" in prompt
+    assert (
+        "When {approver} commented on the PR, that comment is why you were resumed: answer a "
+        "question in a PR comment, make a change they asked for, or both" in prompt
+    )
+    assert "set its `## Why this needs you` to what you still need from them" in prompt
+
+
 def test_the_prompt_says_the_loop_merges_an_approved_green_pr_or_else_resumes_the_issue():
     assert (
         "Once {approver} approves the PR, the loop merges it itself if every check then passes "
