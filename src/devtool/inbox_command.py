@@ -46,10 +46,14 @@ class GhGitHub:
         return self.run(["pr", action, str(number), "-R", self.repo, *args], stdin)
 
 
+def host_name(host: str) -> str:
+    return re.sub(":[0-9]*$", "", host).casefold()
+
+
 def handler(inbox: Inbox, hosts: Iterable[str]) -> type[BaseHTTPRequestHandler]:
     """Requests are answered only under a name the page is known by. Without that, a site whose
     name is rebound to this machine could read the page's token and post as the owner."""
-    names = {"localhost", LOCALHOST, *(host.casefold() for host in hosts)}
+    names = {"localhost", LOCALHOST, *map(host_name, hosts)}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -67,7 +71,7 @@ def handler(inbox: Inbox, hosts: Iterable[str]) -> type[BaseHTTPRequestHandler]:
             self._answer(post)
 
         def _answer(self, act: Callable[[str], Response]) -> None:
-            name = re.sub(":[0-9]*$", "", self.headers.get("Host", "")).casefold()
+            name = host_name(self.headers.get("Host", ""))
             answer = act(self.path.partition("?")[0]) if name in names else message(403, WRONG_HOST)
             body = answer.body.encode()
             self.send_response(answer.status)

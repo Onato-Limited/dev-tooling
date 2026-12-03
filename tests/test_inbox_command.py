@@ -162,12 +162,13 @@ def test_a_request_with_no_host_is_refused():
     assert inbox.gets == []
 
 
-def test_a_host_named_with_host_is_served_whatever_its_case_or_port():
+@pytest.mark.parametrize("name", ["Mac.Tail1234.ts.net", "mac.tail1234.ts.net:8443"])
+def test_a_host_named_with_host_is_served_whatever_its_case_or_port(name):
     inbox = FakeInbox()
 
     head, _ = ask(
         inbox, "GET /owner/repo/pull/40 HTTP/1.1\r\nHost: mac.tail1234.TS.net:443\r\n\r\n",
-        hosts=("Mac.Tail1234.ts.net",),
+        hosts=(name,),
     )  # fmt: skip
 
     assert head[0].endswith(" 200 OK")
