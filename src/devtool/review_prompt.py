@@ -85,7 +85,11 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
         action="append",
         help="the app login (a Bot) whose threads are the review's; repeatable, `claude` if none",
     )
-    parser.add_argument("--local", type=Path, help="the PR's tree, for a review local-ci runs")
+    parser.add_argument(
+        "--local",
+        type=lambda tree: Path(tree).resolve(),
+        help="the PR's tree, for a review local-ci runs",
+    )
     args = parser.parse_args(argv)
 
     if from_base(args.base, args.standards) is None:

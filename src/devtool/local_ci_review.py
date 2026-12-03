@@ -1,0 +1,137 @@
+"""Run a PR's Claude review with the local `claude -p`, isolated from this machine's setup."""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from devtool import review_comment, review_prompt, review_verdict
+from devtool.merge_when_green import GitHubError
+
+# Not offered locally: the review returns its inline comments in `inline` instead.
+INLINE_TOOL = "mcp__github_inline_comment__create_inline_comment"
+ALLOWED = "Read,Glob,Grep,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*)"
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": list(review_verdict.VERDICTS)},
+        "summary": {"type": "string"},
+        "comment": {"type": "string", "minLength": 1},
+        "inline": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "line": {"type": "integer"},
+                    "body": {"type": "string"},
+                },
+                "required": ["path", "line", "body"],
+            },
+        },
+    },
+    "required": ["verdict", "summary", "comment"],
+}
+
+
+def command(claude: str, tree: Path, model: str, effort: str) -> list[str]:
+    return [
+        claude,
+        "-p",
+        "--add-dir",
+        str(tree),
+        "--tools",
+        "Read,Glob,Grep,Bash",
+        "--allowedTools",
+        ALLOWED,
+        "--disallowedTools",
+        "Read(~/**)",
+        "--setting-sources",
+        "local",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--permission-mode",
+        "default",
+        *(["--model", model] if model else []),
+        "--effort",
+        effort,
+        "--json-schema",
+        json.dumps(SCHEMA),
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
+
+
+def messages(stdout: str) -> list:
+    found = []
+    for line in stdout.splitlines():
+        with contextlib.suppress(ValueError):
+            found.append(json.loads(line))
+    return found
+
+
+def without_inline_denials(run: list) -> list:
+    """The run, with the inline-comment tool's denials dropped: it isn't offered locally, so a
+    call to it is a finding the review should have returned in `inline`, not a refused read."""
+    for message in run:
+        if message.get("type") == "result":
+            denials = message.get("permission_denials") or []
+            kept = [denial for denial in denials if denial.get("tool_name") != INLINE_TOOL]
+            message["permission_denials"] = kept
+            count = message.get("permission_denials_count") or 0
+            message["permission_denials_count"] = max(0, count - (len(denials) - len(kept)))
+    return run
+
+
+def run_review(ctx, step) -> int:
+    claude = shutil.which("claude")
+    if claude is None:
+        print(
+            "No claude on your PATH. Install Claude Code (https://claude.com/claude-code) and "
+            "sign in, then run local-ci again."
+        )
+        return 1
+    argv = ["--base", ctx.base, "--repo", ctx.pr.repo, "--pr", str(ctx.pr.number)]
+    argv += ["--standards", step.inputs["standards"], "--spec", step.inputs["spec"]]
+    tree = ctx.tree.resolve()  # one path in the prompt and --add-dir alike
+    prompt = io.StringIO()
+    with contextlib.redirect_stdout(prompt):
+        code = review_prompt.main([*argv, "--local", str(tree)], query=ctx.forge.query)
+    if code:
+        return code
+    empty = ctx.scratch / "review"  # where the session starts: nothing of this machine's in it
+    empty.mkdir()
+    env = {**os.environ, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "GH_REPO": ctx.pr.repo}
+    effort = step.inputs["effort"]
+    done = subprocess.run(
+        command(claude, tree, step.inputs["model"], effort),
+        input=prompt.getvalue(),
+        cwd=empty,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    run = without_inline_denials(messages(done.stdout))
+    result = next((m for m in reversed(run) if m.get("type") == "result"), {})
+    if done.returncode:
+        error = done.stderr.strip() or str(result.get("result") or "").strip()
+        print(f"Review: claude -p failed (exit {done.returncode}): {error or '(no error text)'}")
+        return 1
+    execution, output = ctx.scratch / "execution.json", ctx.scratch / "output.json"
+    execution.write_text(json.dumps(run))
+    output.write_text(json.dumps(result.get("structured_output")))
+    files = ["--output", str(output), "--execution", str(execution)]
+    comment = io.StringIO()
+    with contextlib.redirect_stdout(comment):
+        commented = review_comment.main([*files, "--effort", effort])
+    if commented == 0:
+        try:
+            ctx.forge.comment(ctx.pr.repo, ctx.pr.number, comment.getvalue())
+        except GitHubError as error:
+            print(f"Review: can't post the review comment to PR #{ctx.pr.number}: {error}")
+            commented = 1
+    return review_verdict.main(files) or commented
