@@ -33,11 +33,12 @@ from devtool.local_ci import (
     NoRequiredChecks,
     Shell,
     Unplannable,
+    app_slug,
     plan,
     read_at,
     wrong_version,
 )
-from devtool.local_ci_review import run_review
+from devtool.local_ci_review import OffTheDiff, run_review
 from devtool.merge_when_green import GitHubError
 from devtool.ralph_config import ConfigError
 from devtool.ralph_token import TokenError
@@ -74,6 +75,12 @@ class Forge(Protocol):
     def labels(self, repository: str, number: int) -> list[str]: ...
     def ready_to_comment(self) -> None: ...
     def comment(self, repository: str, number: int, body: str) -> None: ...
+    def inline_comment(
+        self, repository: str, number: int, commit: str, path: str, line: int, body: str
+    ) -> None: ...
+    def file_comment(
+        self, repository: str, number: int, commit: str, path: str, body: str
+    ) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -189,9 +196,8 @@ RUNNERS: dict[str, Runner] = {
 
 def authors(viewer: str, ref: str) -> set[str]:
     """Who local-ci runs PRs by: the person running it, and the Ralph app if there is one."""
-    config = read_at(ref, ".ralph/config") or ""
-    slug = re.search(r"^\s*app_slug\s*=\s*(\S+)", config, re.MULTILINE)
-    return {viewer} | ({f"app/{slug.group(1)}"} if slug else set())
+    slug = app_slug(ref)
+    return {viewer} | ({f"app/{slug}"} if slug else set())
 
 
 def is_threads(item: tuple) -> bool:
@@ -365,6 +371,28 @@ class GhForge:
     def ready_to_comment(self) -> None:
         """Mints a token, so a run that couldn't post its results stops before any check."""
         self.app_token()
+
+    def _review_comment(self, repository: str, number: int, fields: list[str]) -> None:
+        env = {**os.environ, "GH_TOKEN": self.app_token()}
+        self._gh("api", f"repos/{repository}/pulls/{number}/comments", *fields, env=env)
+
+    def inline_comment(
+        self, repository: str, number: int, commit: str, path: str, line: int, body: str
+    ) -> None:
+        fields = ["-f", f"commit_id={commit}", "-f", f"path={path}", "-F", f"line={line}"]
+        try:
+            self._review_comment(
+                repository, number, [*fields, "-f", "side=RIGHT", "-f", f"body={body}"]
+            )
+        except GitHubError as error:
+            # GitHub's answer for a line that isn't an added or context line of the diff.
+            if "(HTTP 422)" in str(error):
+                raise OffTheDiff(str(error)) from error
+            raise
+
+    def file_comment(self, repository: str, number: int, commit: str, path: str, body: str) -> None:
+        fields = ["-f", f"commit_id={commit}", "-f", f"path={path}", "-f", "subject_type=file"]
+        self._review_comment(repository, number, [*fields, "-f", f"body={body}"])
 
     def comment(self, repository: str, number: int, body: str) -> None:
         token = self.app_token()
