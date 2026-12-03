@@ -1,3 +1,4 @@
+import io
 import json
 import subprocess
 
@@ -14,9 +15,11 @@ class FakeGh:
     def __init__(self, outputs, fail=None):
         self.outputs, self.fail = outputs, fail
         self.calls = []
+        self.envs = []
 
     def __call__(self, args, **kwargs):
         self.calls.append(args)
+        self.envs.append(kwargs.get("env"))
         if self.fail:
             return subprocess.CompletedProcess(args, 1, "", self.fail)
         key = next(k for k in self.outputs if " ".join(args[1:]).startswith(k))
@@ -113,3 +116,79 @@ def test_a_pr_github_cant_read_fails_with_its_message(monkeypatch, capsys):
 
     assert local_ci.main(["7"]) == 1
     assert capsys.readouterr().out == "Can't run PR #7's checks: gh pr view: not found\n"
+
+
+KEY = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"
+
+
+class AppGh(FakeGh):
+    """`gh`, plus the `security` and `openssl` the app's token is minted with."""
+
+    def __init__(self, outputs, missing=None):
+        super().__init__(outputs)
+        self.missing = missing  # a program that isn't installed
+
+    def __call__(self, args, **kwargs):
+        if args[0] == self.missing:
+            raise FileNotFoundError(2, "No such file or directory", args[0])
+        if args[0] == "security":
+            return subprocess.CompletedProcess(args, 0, KEY.encode().hex() + "\n", "")
+        if args[0] == "openssl":
+            return subprocess.CompletedProcess(args, 0, b"signature", b"")
+        return super().__call__(args, **kwargs)
+
+
+def token_endpoint(request):
+    return io.BytesIO(json.dumps({"token": "ghs_app"}).encode())
+
+
+@pytest.fixture
+def caller_repo(tmp_path):
+    (tmp_path / ".ralph").mkdir()
+    (tmp_path / ".ralph" / "config").write_text("app_id=12\ninstallation_id=34\napp_slug=a\n")
+    return tmp_path
+
+
+def test_ghforge_posts_a_comment_with_the_token_github_gave_the_app(caller_repo):
+    gh = AppGh({"api repos/o/r/issues/7/comments": "{}"})
+    forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
+
+    forge.ready_to_comment()
+    forge.comment("o/r", 7, "## Checks run locally\n")
+
+    [call] = [args for args in gh.calls if args[0] == "gh"]
+    assert call == [
+        "gh",
+        "api",
+        "repos/o/r/issues/7/comments",
+        "-f",
+        "body=## Checks run locally\n",
+    ]
+    assert gh.envs[-1]["GH_TOKEN"] == "ghs_app"
+
+
+def test_ghforge_without_the_apps_config_says_local_ci_cant_start(tmp_path):
+    forge = GhForge(run=AppGh({}), urlopen=token_endpoint, root=tmp_path)
+
+    with pytest.raises(GitHubError) as raised:
+        forge.ready_to_comment()
+
+    assert str(raised.value).startswith(
+        f"devtool local-ci can't start: {tmp_path}/.ralph/config is missing."
+    )
+
+
+def test_ghforge_finds_the_callers_checkout_itself(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # not a git repo
+
+    with pytest.raises(GitHubError, match=r"^devtool local-ci can't start: .* isn't in a git repo"):
+        GhForge(run=AppGh({}), urlopen=token_endpoint).ready_to_comment()
+
+
+def test_ghforge_says_which_program_it_couldnt_run_for_the_token(caller_repo):
+    forge = GhForge(run=AppGh({}, missing="security"), urlopen=token_endpoint, root=caller_repo)
+
+    with pytest.raises(
+        GitHubError, match=r"^devtool local-ci can't get the app's token: .*security"
+    ):
+        forge.ready_to_comment()
