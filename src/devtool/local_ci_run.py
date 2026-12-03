@@ -162,7 +162,10 @@ def run_step(ctx: Context, step: object, log: io.StringIO) -> str:
     if runner is None:
         return f"not run: local-ci can't run {step.job.command} yet ({PENDING[step.job.command]})"
     with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-        return PASS if runner(ctx, step) == 0 else FAIL
+        try:
+            return PASS if runner(ctx, step) == 0 else FAIL
+        except SystemExit:  # argparse refusing an input the caller's `with:` passed
+            return FAIL
 
 
 def git(*args: str) -> None:
@@ -259,5 +262,5 @@ class GhForge:
 
     def reviews(self, repository: str, number: int) -> list[dict]:
         path = f"repos/{repository}/pulls/{number}/reviews"
-        lines = self._gh("api", "--paginate", path, "--jq", ".[]").splitlines()
+        lines = self._gh("api", "--paginate", path, "--jq", ".[]").split("\n")
         return [json.loads(line) for line in lines if line]

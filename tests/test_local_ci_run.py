@@ -371,6 +371,22 @@ def test_size_knows_the_prs_author_so_it_tells_an_approver_who_opened_it_to_ask_
     assert "GitHub doesn't let owner approve their own PR" in log
 
 
+def test_an_input_its_command_refuses_fails_that_check_alone_keeping_the_commands_error(
+    caller, tmp_path, capsys
+):
+    files = policy("size", "      limit: 400.0\n")
+    files[".github/required-checks"] += "build\n"
+    files[".github/local-ci.toml"] = '[checks]\nbuild = "true"\n'
+    forge = caller(files)
+
+    assert run_local_ci(forge, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "call / size: fail\n" in out
+    assert "build: pass\n" in out
+    log = (tmp_path / "logs" / "7" / "call-size.log").read_text()
+    assert "argument --limit: invalid int value: '400.0'" in log
+
+
 def test_size_leaves_out_the_prs_excluded_files(caller, tmp_path, capsys):
     files = policy("size", "      limit: 5\n") | {".github/pr-size-exclude": "big.txt\n"}
     forge = caller(files, pr_files=TEN_LINES)

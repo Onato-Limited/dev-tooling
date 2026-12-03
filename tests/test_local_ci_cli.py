@@ -59,11 +59,11 @@ def test_ghforge_fetches_files_and_queries_through_gh():
 
 def test_ghforge_reads_every_page_of_the_prs_reviews():
     # `--paginate --jq '.[]'` prints one review per line, across pages.
-    first = {"user": {"login": "a"}, "state": "COMMENTED"}
+    # gh's encoder leaves U+2028 raw inside a string, where only "\n" ends a review.
+    first = {"user": {"login": "a"}, "state": "COMMENTED", "body": "pasted text"}
     second = {"user": {"login": "b"}, "state": "APPROVED"}
-    gh = FakeGh(
-        {"api --paginate repos/o/r/pulls/7/reviews": f"{json.dumps(first)}\n{json.dumps(second)}\n"}
-    )
+    lines = [json.dumps(review, ensure_ascii=False) for review in (first, second)]
+    gh = FakeGh({"api --paginate repos/o/r/pulls/7/reviews": "\n".join(lines) + "\n"})
 
     assert GhForge(run=gh).reviews("o/r", 7) == [first, second]
     assert gh.calls[0][-2:] == ["--jq", ".[]"]
