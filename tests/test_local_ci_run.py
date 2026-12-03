@@ -1,4 +1,7 @@
+import json
+import os
 import shlex
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -6,7 +9,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from devtool.local_ci_run import OWNERS_DIFF, SHAPE_DIFF, SIZE_DIFF, PullRequest, run
+from devtool.local_ci_run import (
+    GITLEAKS_FLAGS,
+    OWNERS_DIFF,
+    SHAPE_DIFF,
+    SIZE_DIFF,
+    PullRequest,
+    run,
+)
 
 PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
 DECLARED = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
@@ -213,19 +223,19 @@ def test_the_worktree_is_removed_after_a_failure(caller, tmp_path):
 
 def test_a_dev_tooling_check_with_no_runner_yet_is_not_run_and_fails(caller, tmp_path, capsys):
     workflow = (
-        "on: [pull_request]\njobs:\n  policy:\n"
-        "    uses: Onato-Limited/dev-tooling/.github/workflows/pr-policy.yml@v2\n"
+        "on: [pull_request]\njobs:\n  claude:\n"
+        "    uses: Onato-Limited/dev-tooling/.github/workflows/claude-review.yml@v2\n"
     )
     forge = caller(
         {
             ".github/workflows/pr.yml": workflow,
-            ".github/required-checks": "policy / secrets\n",
+            ".github/required-checks": "claude / review\n",
         }
     )
 
     assert run_local_ci(forge, tmp_path) == 1
     assert (
-        "policy / secrets: not run: local-ci can't run gitleaks + secrets-report yet (#239)\n"
+        "claude / review: not run: local-ci can't run review-prompt + claude -p yet (#189)\n"
         in capsys.readouterr().out
     )
 
@@ -515,3 +525,97 @@ def test_pr_shape_fails_a_pr_its_approver_opened_unless_it_is_labelled(
     run_local_ci(forge, tmp_path)
 
     assert f"call / pr-shape: {result}\n" in capsys.readouterr().out
+
+
+FINDING = {
+    "File": "config.py",
+    "StartLine": 3,
+    "RuleID": "generic-api-key",
+    "Commit": "abcdef1234567",
+    "Fingerprint": "abcdef1:config.py:generic-api-key:3",
+}
+
+
+@pytest.fixture
+def gitleaks(tmp_path, monkeypatch):
+    """A gitleaks on the PATH that records its arguments, writes `report` where it's told and
+    exits with `status`."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    args = tmp_path / "gitleaks-args"
+
+    def install(report=(), status=0):
+        script = bin_dir / "gitleaks"
+        script.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$@" > {shlex.quote(str(args))}\n'
+            'while [ "$1" != "--report-path" ]; do shift; done\n'
+            f"printf '%s' {shlex.quote(json.dumps(list(report)))} > \"$2\"\n"
+            f"exit {status}\n"
+        )
+        script.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        return args
+
+    return install
+
+
+@pytest.mark.parametrize(
+    ("report", "status", "result"),
+    [([], 0, "pass"), ([FINDING], 2, "fail")],
+    ids=["no secrets", "a secret"],
+)
+def test_secrets_runs_gitleaks_and_reports_what_it_found(
+    caller, tmp_path, capsys, gitleaks, report, status, result
+):
+    gitleaks(report, status)
+
+    run_local_ci(caller(policy("secrets")), tmp_path)
+
+    assert f"call / secrets: {result}\n" in capsys.readouterr().out
+    if report:
+        log = (tmp_path / "logs" / "7" / "call-secrets.log").read_text()
+        assert "config.py:3  generic-api-key" in log
+
+
+def test_secrets_scans_the_prs_commits_with_the_jobs_flags(caller, tmp_path, gitleaks):
+    args = gitleaks()
+
+    run_local_ci(caller(policy("secrets")), tmp_path)
+
+    given = args.read_text().splitlines()
+    assert given[:2] == ["git", "--log-opts=origin/main..HEAD"]
+    assert given[2:-2] == GITLEAKS_FLAGS
+    assert given[-2] == "--report-path"
+
+
+def test_a_gitleaks_that_fails_to_run_fails_secrets_saying_so(caller, tmp_path, capsys, gitleaks):
+    gitleaks(status=1)
+
+    run_local_ci(caller(policy("secrets")), tmp_path)
+
+    assert "call / secrets: fail\n" in capsys.readouterr().out
+    log = (tmp_path / "logs" / "7" / "call-secrets.log").read_text()
+    assert "gitleaks failed to run (exit 1)" in log
+
+
+def test_no_gitleaks_fails_secrets_saying_how_to_install_it(caller, tmp_path, capsys, monkeypatch):
+    forge = caller(policy("secrets"))
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / secrets: fail\n" in capsys.readouterr().out
+    log = (tmp_path / "logs" / "7" / "call-secrets.log").read_text()
+    assert "No gitleaks on your PATH. Install it (`brew install gitleaks`" in log
+
+
+def test_the_gitleaks_flags_are_the_jobs():
+    workflow = yaml.safe_load((WORKFLOWS / "pr-policy.yml").read_text())
+    runs = " ".join(step.get("run", "") for step in workflow["jobs"]["secrets"]["steps"])
+    expected = (
+        f'gitleaks" git --log-opts="origin/$BASE_REF..HEAD" {shlex.join(GITLEAKS_FLAGS)} '
+        '--report-path "$report"'
+    )
+
+    assert expected in " ".join(runs.replace("\\\n", " ").split())

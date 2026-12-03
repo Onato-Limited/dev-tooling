@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from devtool import (
     protected_paths,
     required_checks,
     review_threads,
+    secrets_report,
 )
 from devtool.local_ci import (
     TOML,
@@ -40,11 +42,11 @@ PASS, FAIL = "pass", "fail"
 SIZE_DIFF = ["-c", "core.quotePath=false", "diff", "-z", "--numstat"]
 OWNERS_DIFF = ["-c", "core.quotePath=false", "diff", "-z", "--name-only", "--no-renames"]
 SHAPE_DIFF = ["-c", "core.quotePath=false", "diff", "-U0"]
+GITLEAKS_FLAGS = ["--redact", "--no-banner", "--exit-code", "2", "--report-format", "json"]
 # Where GitHub looks for CODEOWNERS, in its order.
 OWNERS_PLACES = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 # The sub-issue of #171 that adds each check local-ci can't run yet.
 PENDING = {
-    "gitleaks + secrets-report": "#239",
     "review-prompt + claude -p": "#189",
 }
 
@@ -137,6 +139,32 @@ def run_pr_shape(ctx: Context, step: Devtool) -> int:
     return pr_shape.main(argv, stdin=io.StringIO(diff(ctx, SHAPE_DIFF)))
 
 
+def run_secrets(ctx: Context, step: Devtool) -> int:
+    gitleaks = shutil.which("gitleaks")
+    if gitleaks is None:
+        print(
+            "No gitleaks on your PATH. Install it (`brew install gitleaks`, or a release from "
+            "https://github.com/gitleaks/gitleaks/releases), then run local-ci again."
+        )
+        return 1
+    report = ctx.scratch / "gitleaks.json"
+    # Two dots, as the job's --log-opts: the commits on the PR's branch, not the diff.
+    command = [gitleaks, "git", f"--log-opts={ctx.base}..HEAD", *GITLEAKS_FLAGS]
+    done = subprocess.run(
+        [*command, "--report-path", str(report)],
+        cwd=ctx.tree,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+    print(done.stdout, end="")
+    if done.returncode not in (0, 2):  # 2: it found leaks; anything else: it failed to run
+        print(f"gitleaks failed to run (exit {done.returncode})")
+        return done.returncode
+    return secrets_report.main(["--report", str(report)])
+
+
 Runner = Callable[[Context, Devtool], int]
 RUNNERS: dict[str, Runner] = {
     "required-checks": lambda ctx, step: required_checks.main(
@@ -149,6 +177,7 @@ RUNNERS: dict[str, Runner] = {
     "codeowners": run_codeowners,
     "protected-paths": run_protected_paths,
     "pr-shape": run_pr_shape,
+    "gitleaks + secrets-report": run_secrets,
 }
 
 
