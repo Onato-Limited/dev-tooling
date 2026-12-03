@@ -4,7 +4,7 @@ import json
 import subprocess
 from collections.abc import Callable
 
-from devtool import main_audit
+from devtool import brief, main_audit
 from devtool.gates import approved_by, approved_by_review
 from devtool.merge_decision import GREEN, RETRO_HEADING
 from devtool.merge_decision import LABEL as MERGE_WHEN_GREEN
@@ -308,6 +308,19 @@ class GitHubAdapter:
     def comment(self, issue: int, body: str) -> str:
         args = ["issue", "comment", str(issue), "-R", self._repo(), "--body-file", "-"]
         return self.run(args, f"{AGENT_MARKER}\n\n{body}").strip()
+
+    def explain(self, pr: int, reason: str, *, overwrite: bool) -> str:
+        comments = self._each(f"issues/{pr}/comments")
+        found = next((c for c in comments if brief.parse(c["body"]) is not None), None)
+        if found is None:
+            args = ["api", f"repos/{self._repo()}/issues/{pr}/comments"]
+            body = brief.with_why(None, reason)
+        elif overwrite:
+            args = ["api", "-X", "PATCH", f"repos/{self._repo()}/issues/comments/{found['id']}"]
+            body = brief.with_why(found["body"], reason)
+        else:
+            return found["html_url"]
+        return self.run([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
 
     def plan_approved(self, parent: int) -> bool:
         """Only the login running the loop approves: a bot or a collaborator adding it doesn't."""

@@ -87,6 +87,8 @@ class GitHub(ReadsBoard, Protocol):
     def undraft(self, issue: int) -> None: ...
     def arrange_merge(self, pr: int) -> None: ...  # per the project's merge mode
     def request_review(self, pr: int) -> None: ...  # the approver's
+    # Puts why the owner is needed in the PR's brief, making one if need be; the brief's URL.
+    def explain(self, pr: int, reason: str, *, overwrite: bool) -> str: ...
     def failed_audit(self) -> str | None: ...  # main's latest audit run's URL, if it is red
     def policy_violations(self) -> list[int]: ...  # the open policy-violation issues
 
@@ -401,12 +403,17 @@ class _Loop:
             return
         self.needs_owner(issue, reason, (pr,))
 
-    def needs_owner(self, issue: int, reason: str, prs: tuple[int, ...]) -> None:
-        """Puts the issue in In review, and its open PRs in the owner's review requests."""
+    def needs_owner(
+        self, issue: int, reason: str, prs: tuple[int, ...], *, by_session: bool = False
+    ) -> None:
+        """Puts the issue in In review, and its open PRs in the owner's review requests. Each
+        PR's brief says why; a session that stopped itself has already written that."""
         self.stuck[issue] = reason
         self.ask_for_review(prs)
         self.github.set_status(issue, IN_REVIEW)
         url = self.github.comment(issue, f"Moved to In review by the Ralph loop: {reason}.")
+        briefs = [self.github.explain(pr, reason, overwrite=not by_session) for pr in prs]
+        url = briefs[0] if briefs else url
         self.notify(f"Ralph loop: #{issue} needs you (moved to In review): {reason}.\n{url}")
 
     def ask_for_review(self, prs: tuple[int, ...]) -> None:
@@ -501,7 +508,8 @@ class _Loop:
             own = (pr.number,) if pr is not None and not pr.merged else ()
             others = tuple(n for n in outcome.also if not self.github.pull_request(n).merged)
             # its PRs, and any others, are the owner's
-            self.needs_owner(issue.number, reason, own + others)
+            by_session = outcome.needs_human is not None
+            self.needs_owner(issue.number, reason, own + others, by_session=by_session)
             self.await_approval(issue.number, outcome)
             return
         merged_others = []

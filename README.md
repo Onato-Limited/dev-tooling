@@ -517,7 +517,10 @@ first line is `<!-- devtool:brief -->`, and its sections are `## Why this needs 
 yet.` until something does), `## Summary`, `## Changes`, `## Risk` (the session's own view,
 with a link to the review's verdict) and `## Use cases`. The
 session edits that comment after each push and when it stops for you, so there is only ever
-one. A project with its own `.ralph/PROMPT.md` gets briefs once that prompt asks for them, with
+one. When the loop itself moves an issue to In review, with no session running to say why, it
+writes its reason into `## Why this needs you` on each of the issue's open PRs, and gives a PR
+that has no brief one holding that section alone. The loop's message to you links to the
+brief, or to its comment on the issue when there is no PR. A project with its own `.ralph/PROMPT.md` gets briefs once that prompt asks for them, with
 that marker and those headings.
 
 ### Prompts
