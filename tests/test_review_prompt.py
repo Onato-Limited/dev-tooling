@@ -316,3 +316,51 @@ def test_standards_missing_on_the_base_branch_fails_naming_the_file_and_the_inpu
         "coding standards; add docs/RULES.md to the base branch, or set the workflow's "
         "`standards` input to the file that holds them.\n"
     )
+
+
+def test_a_local_review_copies_and_lists_the_rules_in_the_prs_tree(repo, capsys, tmp_path_factory):
+    root = repo({"CODING_STANDARDS.md": "Rule 1.\n"})
+    tree = tmp_path_factory.mktemp("tree")
+
+    assert run("--local", str(tree)) == 0
+
+    out = capsys.readouterr().out
+    assert f"- `{tree}/.review-rules/CODING_STANDARDS.md`\n" in out
+    assert (tree / ".review-rules" / "CODING_STANDARDS.md").read_text() == "Rule 1.\n"
+    assert not (root / ".review-rules").exists()
+
+
+def test_a_local_review_says_where_the_pr_is_and_to_return_inline_findings(
+    repo, capsys, tmp_path_factory
+):
+    repo({"CODING_STANDARDS.md": "Rule 1.\n"})
+    tree = tmp_path_factory.mktemp("tree")
+
+    run("--local", str(tree))
+
+    out = " ".join(capsys.readouterr().out.split())
+    assert (
+        f"## Running locally This review runs on the owner's machine, not in CI. The PR branch is "
+        f"checked out at `{tree}`, not in the working directory: read the PR's files there. The "
+        f"rules are under `{tree}/.review-rules/`." in out
+    )
+    assert (
+        "There is no tool for inline comments. Return each in the structured output's `inline` "
+        "list as `{path, line, body}`: `path` from the repository's root, and `line` an added or "
+        "context line of the diff, on the new side. local-ci posts them." in out
+    )
+    assert (
+        "- Return each finding that concerns specific lines in the structured output's `inline` "
+        "list. Start the first line of every inline comment with `[Standards]`" in out
+    )
+    assert "mcp__github_inline_comment" not in out
+
+
+def test_without_local_the_prompt_posts_inline_comments_with_the_tool(repo, capsys):
+    repo({"CODING_STANDARDS.md": "Rule 1.\n"})
+
+    run()
+
+    out = capsys.readouterr().out
+    assert "`mcp__github_inline_comment__create_inline_comment` (`confirmed: true`)" in out
+    assert "## Running locally" not in out
