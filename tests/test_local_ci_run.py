@@ -1,5 +1,6 @@
 import json
 import os
+import platform
 import shlex
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ from devtool.local_ci_run import (
     PullRequest,
     run,
 )
+from devtool.merge_when_green import GitHubError
 
 PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
 DECLARED = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
@@ -42,6 +44,13 @@ class FakeForge:
         self.given_reviews = list(reviews)
         self.given_labels = list(labels)
         self.fetched = []
+        self.comments = []
+        self.refuse_comment = None
+
+    def comment(self, repository, number, body):
+        if self.refuse_comment:
+            raise GitHubError(self.refuse_comment)
+        self.comments.append((repository, number, body))
 
     def labels(self, repository, number):
         return self.given_labels
@@ -619,3 +628,47 @@ def test_the_gitleaks_flags_are_the_jobs():
     )
 
     assert expected in " ".join(runs.replace("\\\n", " ").split())
+
+
+def test_the_results_are_posted_as_one_comment_on_the_pr(caller, tmp_path):
+    forge = caller(checks('build = "true"\nlint = "true"\n', "build\nlint\n"))
+
+    assert run_local_ci(forge, tmp_path) == 0
+    [(repository, number, body)] = forge.comments
+    assert (repository, number) == ("o/r", 7)
+    machine = f"{platform.system()} {platform.machine()}"
+    assert body.startswith(
+        f"## Checks run locally\n\nOn {machine}, at {forge.pr.head}, with devtool {DECLARED}."
+        f"\n\n| Check | Result |\n|---|---|\n| build | pass |\n| lint | pass |\n"
+    )
+    assert (
+        "\nGitHub still shows the jobs that couldn't start as failed. These results are the "
+        "ones that count.\n" in body
+    )
+
+
+def test_the_comment_is_posted_when_a_check_fails_and_the_run_still_fails(caller, tmp_path):
+    forge = caller(checks('build = "true"\nlint = "false"\n', "build\nlint\nnightly\n"))
+
+    assert run_local_ci(forge, tmp_path) == 1
+    [(_, _, body)] = forge.comments
+    assert "| lint | fail |\n" in body
+    assert "| nightly | not run: no local command. " in body
+
+
+def test_github_refusing_the_comment_fails_the_run_saying_why(caller, tmp_path, capsys):
+    forge = caller(checks('build = "true"\n', "build\n"))
+    forge.refuse_comment = "gh api: HTTP 403: Resource not accessible by integration"
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert capsys.readouterr().out.endswith(
+        "Can't post the results to PR #7, and they count only once posted: gh api: HTTP 403: "
+        "Resource not accessible by integration\n"
+    )
+
+
+def test_no_comment_is_posted_when_the_run_is_refused_before_any_check(caller, tmp_path):
+    forge = caller(checks('build = "true"\n', "build\n"), author="someone")
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert forge.comments == []

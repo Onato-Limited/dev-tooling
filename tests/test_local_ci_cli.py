@@ -6,6 +6,7 @@ import pytest
 from devtool import local_ci, local_ci_run
 from devtool.local_ci_run import GhForge, PullRequest
 from devtool.merge_when_green import GitHubError
+from devtool.ralph_config import ConfigError
 
 
 class FakeGh:
@@ -14,9 +15,11 @@ class FakeGh:
     def __init__(self, outputs, fail=None):
         self.outputs, self.fail = outputs, fail
         self.calls = []
+        self.envs = []
 
     def __call__(self, args, **kwargs):
         self.calls.append(args)
+        self.envs.append(kwargs.get("env"))
         if self.fail:
             return subprocess.CompletedProcess(args, 1, "", self.fail)
         key = next(k for k in self.outputs if " ".join(args[1:]).startswith(k))
@@ -113,3 +116,23 @@ def test_a_pr_github_cant_read_fails_with_its_message(monkeypatch, capsys):
 
     assert local_ci.main(["7"]) == 1
     assert capsys.readouterr().out == "Can't run PR #7's checks: gh pr view: not found\n"
+
+
+def test_ghforge_posts_a_comment_as_the_app_with_its_token():
+    gh = FakeGh({"api repos/o/r/issues/7/comments": "{}"})
+    forge = GhForge(run=gh, app_token=lambda: "ghs_app")
+
+    forge.comment("o/r", 7, "## Checks run locally\n")
+
+    assert gh.calls == [
+        ["gh", "api", "repos/o/r/issues/7/comments", "-f", "body=## Checks run locally\n"]
+    ]
+    assert gh.envs[0]["GH_TOKEN"] == "ghs_app"
+
+
+def test_ghforge_says_why_it_cant_get_the_apps_token():
+    def no_token():
+        raise ConfigError("devtool local-ci can't start: .ralph/config is missing.")
+
+    with pytest.raises(GitHubError, match=r"\.ralph/config is missing"):
+        GhForge(run=FakeGh({}), app_token=no_token).comment("o/r", 7, "x")
