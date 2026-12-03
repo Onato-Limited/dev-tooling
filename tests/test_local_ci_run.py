@@ -235,25 +235,6 @@ def test_the_worktree_is_removed_after_a_failure(caller, tmp_path):
     assert git(".", "worktree", "list").count("\n") == 0
 
 
-def test_a_dev_tooling_check_with_no_runner_yet_is_not_run_and_fails(caller, tmp_path, capsys):
-    workflow = (
-        "on: [pull_request]\njobs:\n  claude:\n"
-        "    uses: Onato-Limited/dev-tooling/.github/workflows/claude-review.yml@v2\n"
-    )
-    forge = caller(
-        {
-            ".github/workflows/pr.yml": workflow,
-            ".github/required-checks": "claude / review\n",
-        }
-    )
-
-    assert run_local_ci(forge, tmp_path) == 1
-    assert (
-        "claude / review: not run: local-ci can't run review-prompt + claude -p yet (#189)\n"
-        in capsys.readouterr().out
-    )
-
-
 def test_a_name_with_no_command_is_not_run_and_fails(caller, tmp_path, capsys):
     forge = caller({".github/required-checks": "nightly\n"})
 
@@ -689,3 +670,247 @@ def test_a_run_that_cant_post_its_comment_fails_before_any_check_runs(caller, tm
         "Can't post the results to PR #7, and they count only once posted, so no check is run: "
         "devtool local-ci can't start: /r/.ralph/config is missing.\n"
     )
+
+
+APPROVED = {"verdict": "APPROVE", "summary": "s", "comment": "Looks good."}
+INLINE_TOOL = "mcp__github_inline_comment__create_inline_comment"
+
+
+def reviewed(inputs="    with:\n      model: claude-opus-5-5\n      effort: low\n"):
+    """A caller whose required check `call / review` is claude-review.yml, called with `inputs`."""
+    return {
+        ".github/workflows/pr.yml": calling(f"v{MAJOR}", "claude-review.yml", inputs=inputs),
+        ".github/required-checks": "call / review\n",
+        "CODING_STANDARDS.md": "Rule 1.\n",
+    }
+
+
+@pytest.fixture
+def claude(tmp_path, monkeypatch):
+    """A claude on the PATH that records how it was started and prints a run's messages."""
+    bin_dir, seen = tmp_path / "claude-bin", tmp_path / "claude-seen"
+    bin_dir.mkdir()
+    seen.mkdir()
+
+    def install(output=APPROVED, denials=(), status=0, stdout=None, stderr=""):
+        result = {"type": "result", "is_error": False, "structured_output": output}
+        result |= {"permission_denials": list(denials), "permission_denials_count": len(denials)}
+        messages = [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"}, result]
+        given = "".join(f"{json.dumps(m)}\n" for m in messages) if stdout is None else stdout
+        (seen / "stdout").write_text(given)
+        q = shlex.quote
+        script = bin_dir / "claude"
+        script.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$@" > {q(str(seen / "args"))}\n'
+            f"pwd > {q(str(seen / 'cwd'))}\n"
+            f"ls -A > {q(str(seen / 'listing'))}\n"
+            'printf "%s\\n" "$CLAUDE_CODE_DISABLE_AUTO_MEMORY" "$GH_REPO"'
+            f" > {q(str(seen / 'env'))}\n"
+            f"cat > {q(str(seen / 'stdin'))}\n"
+            f"cat {q(str(seen / 'stdout'))}\n"
+            f"printf '%s' {q(stderr)} >&2\n"
+            f"exit {status}\n"
+        )
+        script.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        return seen
+
+    return install
+
+
+def review_log(tmp_path):
+    return (tmp_path / "logs" / "7" / "call-review.log").read_text()
+
+
+def test_the_review_runs_the_local_claude_isolated_from_an_empty_directory(
+    caller, tmp_path, claude
+):
+    seen = claude()
+
+    run_local_ci(caller(reviewed()), tmp_path)
+
+    args = seen.joinpath("args").read_text().splitlines()
+    tree = args[2]
+    at = args.index("--json-schema")
+    schema = json.loads(args.pop(at + 1))
+    args.pop(at)
+    assert args == [
+        "-p",
+        "--add-dir",
+        tree,
+        "--tools",
+        "Read,Glob,Grep,Bash",
+        "--allowedTools",
+        "Read,Glob,Grep,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*)",
+        "--disallowedTools",
+        "Read(~/**)",
+        "--setting-sources",
+        "local",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--permission-mode",
+        "default",
+        "--model",
+        "claude-opus-5-5",
+        "--effort",
+        "low",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
+    assert schema["required"] == ["verdict", "summary", "comment"]
+    assert schema["properties"]["inline"]["items"]["required"] == ["path", "line", "body"]
+    assert seen.joinpath("listing").read_text() == ""
+    assert Path(seen.joinpath("cwd").read_text().strip()) != Path(tree)
+    assert seen.joinpath("env").read_text() == "1\no/r\n"
+    prompt = seen.joinpath("stdin").read_text()
+    assert f"The PR branch is checked out at `{tree}`." in prompt
+    assert f"- `{tree}/.review-rules/CODING_STANDARDS.md`" in prompt
+
+
+def test_with_no_inputs_the_review_runs_on_claudes_default_model_at_high_effort(
+    caller, tmp_path, claude
+):
+    seen = claude()
+
+    run_local_ci(caller(reviewed(inputs="")), tmp_path)
+
+    args = seen.joinpath("args").read_text().splitlines()
+    assert "--model" not in args
+    assert args[args.index("--effort") + 1] == "high"
+
+
+def test_an_approving_review_passes_and_its_comment_is_posted(caller, tmp_path, capsys, claude):
+    claude()
+    forge = caller(reviewed())
+
+    assert run_local_ci(forge, tmp_path) == 0
+    assert "call / review: pass\n" in capsys.readouterr().out
+    assert forge.comments[0] == (
+        "o/r",
+        7,
+        "Looks good.\n\n---\nReviewed by `claude-opus-5-5` at effort `low`.\n",
+    )
+
+
+def test_a_review_that_requests_changes_fails_with_its_summary(caller, tmp_path, capsys, claude):
+    claude({"verdict": "REQUEST_CHANGES", "summary": "A hard finding.", "comment": "Fix it."})
+    forge = caller(reviewed())
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert "call / review: fail\n" in capsys.readouterr().out
+    assert forge.comments[0][2].startswith("Fix it.\n")
+    assert "A hard finding." in review_log(tmp_path)
+
+
+def test_a_denial_of_the_inline_comment_tool_alone_doesnt_fail_the_review(
+    caller, tmp_path, capsys, claude
+):
+    claude(denials=[{"tool_name": INLINE_TOOL, "tool_input": {}}])
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 0
+    assert "call / review: pass\n" in capsys.readouterr().out
+
+
+def test_a_denial_of_a_tool_the_review_needs_still_fails_it(caller, tmp_path, capsys, claude):
+    claude(denials=[{"tool_name": "Bash", "tool_input": {"command": "gh pr diff 7"}}])
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 1
+    assert "call / review: fail\n" in capsys.readouterr().out
+
+
+ERROR_RESULT = json.dumps({"type": "result", "is_error": True, "result": "Prompt is too long"})
+TURNS = {"type": "result", "is_error": True, "subtype": "error_max_turns", "errors": ["Max turns"]}
+
+
+@pytest.mark.parametrize(
+    ("stdout", "stderr", "error"),
+    [
+        ("not json\n", "Invalid API key", "Invalid API key"),
+        (ERROR_RESULT, "", "Prompt is too long"),
+        (json.dumps(TURNS), "", "error_max_turns: Max turns"),
+    ],
+    ids=["an error on stderr", "an error result", "an error result with no text"],
+)
+def test_a_failed_claude_run_fails_the_review_with_its_error(
+    caller, tmp_path, capsys, claude, stdout, stderr, error
+):
+    claude(status=1, stdout=stdout, stderr=stderr)
+    forge = caller(reviewed())
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert "call / review: fail\n" in capsys.readouterr().out
+    assert f"Review: claude -p failed (exit 1): {error}\n" in review_log(tmp_path)
+    assert (
+        "  Sign in with `claude` if it says you aren't, or fix what it names, then run local-ci "
+        "again.\n" in review_log(tmp_path)
+    )
+    assert len(forge.comments) == 1  # only the results
+
+
+def test_a_review_with_no_comment_fails_even_when_it_approves(caller, tmp_path, capsys, claude):
+    claude({"verdict": "APPROVE", "summary": "s"})
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 1
+    assert "call / review: fail\n" in capsys.readouterr().out
+    assert "no comment to post" in review_log(tmp_path)
+
+
+def test_a_review_comment_github_refuses_fails_the_review(caller, tmp_path, capsys, claude):
+    claude()
+    forge = caller(reviewed())
+    forge.refuse_comment = "HTTP 403"
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / review: fail\n" in capsys.readouterr().out
+    assert "Review: can't post the review comment to PR #7: HTTP 403\n" in review_log(tmp_path)
+
+
+def test_no_claude_fails_the_review_saying_how_to_install_it(caller, tmp_path, capsys, monkeypatch):
+    forge = caller(reviewed())
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / review: fail\n" in capsys.readouterr().out
+    assert "No claude on your PATH. Install Claude Code" in review_log(tmp_path)
+
+
+def test_a_review_whose_standards_are_missing_fails_without_running_claude(
+    caller, tmp_path, capsys, claude
+):
+    seen = claude()
+    files = reviewed()
+    del files["CODING_STANDARDS.md"]
+
+    run_local_ci(caller(files), tmp_path)
+
+    assert "call / review: fail\n" in capsys.readouterr().out
+    assert "Review: no CODING_STANDARDS.md on origin/main." in review_log(tmp_path)
+    assert not seen.joinpath("args").exists()
+
+
+def test_two_reviews_in_one_run_each_run(caller, tmp_path, capsys, claude):
+    claude()
+    job = "    uses: Onato-Limited/dev-tooling/.github/workflows/claude-review.yml@v{}\n"
+    workflow = f"on: [pull_request]\njobs:\n  a:\n{job}  b:\n{job}".format(MAJOR, MAJOR)
+    files = {
+        ".github/workflows/pr.yml": workflow,
+        ".github/required-checks": "a / review\nb / review\n",
+        "CODING_STANDARDS.md": "Rule 1.\n",
+    }
+
+    assert run_local_ci(caller(files), tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "a / review: pass\n" in out
+    assert "b / review: pass\n" in out
+
+
+def test_the_checks_after_the_review_dont_see_its_rules(caller, tmp_path, capsys, claude):
+    claude()
+    files = reviewed() | checks('clean = "test ! -e .review-rules"\n', "call / review\nclean\n")
+
+    assert run_local_ci(caller(files), tmp_path) == 0
+    assert "clean: pass\n" in capsys.readouterr().out

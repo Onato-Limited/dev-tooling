@@ -37,6 +37,7 @@ from devtool.local_ci import (
     read_at,
     wrong_version,
 )
+from devtool.local_ci_review import run_review
 from devtool.merge_when_green import GitHubError
 from devtool.ralph_config import ConfigError
 from devtool.ralph_token import TokenError
@@ -51,10 +52,6 @@ SHAPE_DIFF = ["-c", "core.quotePath=false", "diff", "-U0"]
 GITLEAKS_FLAGS = ["--redact", "--no-banner", "--exit-code", "2", "--report-format", "json"]
 # Where GitHub looks for CODEOWNERS, in its order.
 OWNERS_PLACES = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
-# The sub-issue of #171 that adds each check local-ci can't run yet.
-PENDING = {
-    "review-prompt + claude -p": "#189",
-}
 
 
 @dataclass(frozen=True)
@@ -186,6 +183,7 @@ RUNNERS: dict[str, Runner] = {
     "protected-paths": run_protected_paths,
     "pr-shape": run_pr_shape,
     "gitleaks + secrets-report": run_secrets,
+    "review-prompt + claude -p": run_review,
 }
 
 
@@ -220,9 +218,7 @@ def run_step(ctx: Context, step: object, log: io.StringIO) -> str:
         log.write(done.stdout)
         return PASS if done.returncode == 0 else FAIL
     assert isinstance(step, Devtool)
-    runner = RUNNERS.get(step.job.command)
-    if runner is None:
-        return f"not run: local-ci can't run {step.job.command} yet ({PENDING[step.job.command]})"
+    runner = RUNNERS[step.job.command]
     with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         try:
             return PASS if runner(ctx, step) == 0 else FAIL

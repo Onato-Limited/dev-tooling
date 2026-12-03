@@ -1,4 +1,5 @@
 import io
+import os
 import subprocess
 
 import pytest
@@ -387,3 +388,14 @@ def test_without_local_the_prompt_posts_inline_comments_with_the_tool(repo, caps
     )
     assert out.endswith("is a few lines naming each hard finding, or why the PR is approved.\n")
     assert "## Running locally" not in out
+
+
+def test_a_relative_local_tree_is_named_by_its_absolute_path(repo, capsys, tmp_path_factory):
+    repo({"CODING_STANDARDS.md": "Rule 1.\n"})
+    tree = tmp_path_factory.mktemp("tree").resolve()
+
+    run("--local", os.path.relpath(tree))
+
+    out = capsys.readouterr().out
+    assert f"checked out at `{tree}`" in out
+    assert f"- `{tree}/.review-rules/CODING_STANDARDS.md`\n" in out
