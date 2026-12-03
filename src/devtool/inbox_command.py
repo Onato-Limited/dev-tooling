@@ -1,17 +1,28 @@
-"""The page the owner decides from: what it reads and posts through `gh`, as the owner, and the
-server it runs in, on this machine only."""
+"""Serve the page the owner decides from, on this machine only: a PR's brief, with Approve and
+a text field that post through `gh`, as the owner."""
 
+import argparse
 import json
 import re
+import secrets
+import subprocess
+import sys
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import TextIO
 from urllib.parse import parse_qs
 
 from devtool import brief
 from devtool.inbox import Inbox, Pull, Response, message
-from devtool.ralph_github import Run
+from devtool.pr_create import app_settings, repo_root
+from devtool.ralph import GitHubError
+from devtool.ralph_config import ConfigError
+from devtool.ralph_github import Run, gh_runner
+from devtool.ralph_wiring import approver
 
+WHO = "devtool inbox"
 LOCALHOST = "127.0.0.1"
 MAX_FORM = 65536  # bytes; a comment is far shorter
 WRONG_HOST = (
@@ -93,3 +104,54 @@ def server(inbox: Inbox, port: int, hosts: Iterable[str]) -> ThreadingHTTPServer
 def forever(serving: ThreadingHTTPServer) -> None:
     with suppress(KeyboardInterrupt):  # Ctrl-C is how it is stopped
         serving.serve_forever()
+
+
+def port_number(text: str) -> int:
+    number = int(text)
+    if not 0 <= number <= 65535:
+        raise argparse.ArgumentTypeError(f"{text} is not a port: give one from 0 to 65535")
+    return number
+
+
+def main(
+    argv: list[str],
+    stdin: TextIO = sys.stdin,
+    *,
+    gh: Run | None = None,
+    root: Path | None = None,
+    serve: Callable[[ThreadingHTTPServer], None] | None = None,
+) -> int:
+    parser = argparse.ArgumentParser(prog=WHO, description=__doc__)
+    parser.add_argument(
+        "--port", type=port_number, default=8377, help="the port on 127.0.0.1 (8377)"
+    )
+    parser.add_argument(
+        "--host",
+        action="append",
+        default=[],
+        help="another name the page is reached by, such as this machine's name on your private "
+        "network; repeat for more",
+    )
+    args = parser.parse_args(argv)
+    gh = gh or gh_runner(subprocess.run)
+    try:
+        settings = app_settings((root or repo_root(WHO)) / ".ralph" / "config", WHO)
+        repo = gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], None)
+        repo = repo.strip()
+        github = GhGitHub(repo, gh, bot=f"{settings['app_slug']}[bot]", owner=approver(gh))
+    except ConfigError as error:
+        print(error)
+        return 1
+    except (GitHubError, OSError) as error:
+        print(f"{WHO} can't start: {error}")
+        return 1
+    try:
+        serving = server(Inbox(repo, github, secrets.token_urlsafe(32)), args.port, args.host)
+    except OSError as error:
+        print(f"{WHO} can't start: port {args.port} can't be used ({error}). Pass --port <other>.")
+        return 1
+    with serving:
+        port = serving.server_address[1]
+        print(f"{WHO}: a PR's page is http://{LOCALHOST}:{port}/{repo}/pull/<number>", flush=True)
+        (serve or forever)(serving)
+    return 0

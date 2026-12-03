@@ -7,6 +7,7 @@ from test_ralph_github import FakeGh
 from devtool import inbox_command
 from devtool.inbox import Pull, Response
 from devtool.inbox_command import GhGitHub, handler, server
+from devtool.ralph import GitHubError
 
 BRIEF = "<!-- devtool:brief -->\n## Why this needs you\nNothing yet.\n"
 URL = "https://github.com/owner/repo/pull/40"
@@ -207,6 +208,117 @@ def test_the_server_binds_localhost_on_the_port_given():
     with server(FakeInbox(), port, ()) as second:
         assert second.server_address == ("127.0.0.1", port)
     assert host == "127.0.0.1"
+
+
+CONFIG = "app_id=1\ninstallation_id=2\napp_slug=the-app\n"
+
+
+@pytest.fixture
+def repo(tmp_path):
+    (tmp_path / ".ralph").mkdir()
+    (tmp_path / ".ralph" / "config").write_text(CONFIG)
+    return tmp_path
+
+
+def test_the_command_serves_the_repos_page_through_gh_and_says_where(repo, capsys):
+    gh = FakeGh("owner/repo\n", "The-Owner\n", VIEW, said("the-app[bot]"))
+    answers = []
+
+    def one_request(serving):
+        socket = FakeSocket(b"GET /owner/repo/pull/40 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        serving.RequestHandlerClass(socket, ("127.0.0.1", 50000), serving)
+        answers.append((serving.server_address[0], socket.sent.decode()))
+
+    assert inbox_command.main(["--port", "0"], gh=gh, root=repo, serve=one_request) == 0
+
+    bound, answer = answers[0]
+    assert bound == "127.0.0.1"
+    assert "<h1>Sessions per device</h1>" in answer and "<h2>Why this needs you</h2>" in answer
+    assert gh.calls[:2] == [
+        (["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], None),
+        (["api", "user", "--jq", ".login"], None),
+    ]
+    out = capsys.readouterr().out
+    assert "devtool inbox: a PR's page is http://127.0.0.1:" in out
+    assert out.rstrip().endswith("/owner/repo/pull/<number>")
+
+
+def test_each_start_makes_a_new_token(repo):
+    tokens = []
+
+    def read_token(serving):
+        socket = FakeSocket(b"GET /owner/repo/pull/40 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        serving.RequestHandlerClass(socket, ("127.0.0.1", 50000), serving)
+        tokens.append(socket.sent.decode().split('name="token" value="')[1].split('"')[0])
+
+    for _ in range(2):
+        gh = FakeGh("owner/repo\n", "the-owner\n", VIEW, said("the-app[bot]"))
+        inbox_command.main(["--port", "0"], gh=gh, root=repo, serve=read_token)
+
+    assert tokens[0] != tokens[1] and len(tokens[0]) >= 32
+
+
+def test_without_ralph_config_it_says_what_to_add(tmp_path, capsys):
+    assert inbox_command.main([], gh=FakeGh(), root=tmp_path, serve=None) == 1
+
+    out = capsys.readouterr().out
+    assert out.startswith("devtool inbox can't start:") and ".ralph/config is missing" in out
+
+
+def test_a_gh_that_cant_name_the_repo_stops_it_with_ghs_error(repo, capsys):
+    gh = FakeGh(GitHubError("gh repo view: not logged in"))
+
+    assert inbox_command.main([], gh=gh, root=repo, serve=None) == 1
+
+    assert capsys.readouterr().out == "devtool inbox can't start: gh repo view: not logged in\n"
+
+
+def test_a_missing_gh_is_named_and_not_blamed_on_the_port(repo, capsys):
+    gh = FakeGh(FileNotFoundError(2, "No such file or directory", "gh"))
+
+    assert inbox_command.main([], gh=gh, root=repo, serve=None) == 1
+
+    out = capsys.readouterr().out
+    assert out.startswith("devtool inbox can't start:") and "'gh'" in out
+    assert "port" not in out
+
+
+@pytest.mark.parametrize("port", ["70000", "-1"])
+def test_a_port_out_of_range_is_refused_before_anything_runs(repo, port, capsys):
+    gh = FakeGh()
+
+    with pytest.raises(SystemExit):
+        inbox_command.main(["--port", port], gh=gh, root=repo, serve=None)
+
+    assert "0 to 65535" in capsys.readouterr().err
+    assert gh.calls == []
+
+
+def test_outside_a_git_repo_it_says_where_to_run_it(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+
+    assert inbox_command.main([], gh=FakeGh(), serve=None) == 1
+
+    out = capsys.readouterr().out
+    assert out.startswith("devtool inbox can't start:") and "isn't in a git repo" in out
+
+
+def test_the_cli_knows_the_command():
+    from devtool.cli import COMMANDS
+
+    assert COMMANDS["inbox"] is inbox_command
+
+
+def test_a_port_already_in_use_says_to_pass_another(repo, capsys):
+    with server(FakeInbox(), 0, ()) as taken:
+        port = taken.server_address[1]
+        gh = FakeGh("owner/repo\n", "the-owner\n")
+
+        assert inbox_command.main(["--port", str(port)], gh=gh, root=repo, serve=None) == 1
+
+    out = capsys.readouterr().out
+    assert out.startswith(f"devtool inbox can't start: port {port} can't be used (")
+    assert out.endswith("Pass --port <other>.\n")
 
 
 def test_serving_ends_quietly_on_ctrl_c():

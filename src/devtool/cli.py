@@ -5,6 +5,7 @@ from importlib.metadata import version
 from devtool import (
     approval_rerun,
     codeowners,
+    inbox_command,
     local_ci,
     main_alarm,
     main_audit,
@@ -40,6 +41,7 @@ COMMANDS = {
     "local-ci": local_ci,
     "approval-rerun": approval_rerun,
     "pr": pr_create,
+    "inbox": inbox_command,
 }
 
 
