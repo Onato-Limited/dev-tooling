@@ -57,6 +57,18 @@ def test_ghforge_fetches_files_and_queries_through_gh():
     assert [call[:2] for call in gh.calls] == [["gh", "api"], ["gh", "api"]]
 
 
+def test_ghforge_reads_every_page_of_the_prs_reviews():
+    # `--paginate --jq '.[]'` prints one review per line, across pages.
+    # gh's encoder leaves U+2028 raw inside a string, where only "\n" ends a review.
+    first = {"user": {"login": "a"}, "state": "COMMENTED", "body": "pasted text"}
+    second = {"user": {"login": "b"}, "state": "APPROVED"}
+    lines = [json.dumps(review, ensure_ascii=False) for review in (first, second)]
+    gh = FakeGh({"api --paginate repos/o/r/pulls/7/reviews": "\n".join(lines) + "\n"})
+
+    assert GhForge(run=gh).reviews("o/r", 7) == [first, second]
+    assert gh.calls[0][-2:] == ["--jq", ".[]"]
+
+
 def test_local_ci_with_a_pr_number_runs_its_checks_through_github(monkeypatch):
     seen = []
     monkeypatch.setattr(
