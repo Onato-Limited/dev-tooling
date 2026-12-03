@@ -17,13 +17,13 @@ class Brief:
 def parse(body: str) -> Brief | None:
     """Reads a comment's sections, or gives None for a comment that isn't a brief."""
     lines = body.splitlines()
-    if lines[:1] != [MARKER]:
+    if [line.rstrip() for line in lines[:1]] != [MARKER]:
         return None
     found: dict[str, list[str]] = {}
     problems = []
     current: list[str] = []
     for line in lines[1:]:
-        heading = line[3:] if line.startswith("## ") else None
+        heading = line[3:].rstrip() if line.startswith("## ") else None
         if heading not in HEADINGS:
             current.append(line)
         elif heading in found:
@@ -44,3 +44,11 @@ def parse(body: str) -> Brief | None:
     ]
     sections = {heading: "\n".join(text).strip() for heading, text in found.items()}
     return Brief(sections, tuple(problems))
+
+
+def with_why(body: str | None, reason: str) -> str:
+    """A brief's text with `reason` as why the owner is needed; `body` is the brief so far."""
+    sections = {} if body is None else parse(body).sections
+    sections = {**sections, HEADINGS[0]: reason}
+    parts = [f"## {heading}\n{sections[heading]}\n" for heading in HEADINGS if heading in sections]
+    return f"{MARKER}\n" + "\n".join(parts)
