@@ -133,9 +133,12 @@ def test_a_post_without_the_pages_token_is_refused_and_posts_nothing(form):
     assert (github.approved, github.comments) == ([], [])
 
 
-@pytest.mark.parametrize(
-    "path", ["/", "/other/repo/pull/40", "/owner/repo/pull/x", PATH + "/files"]
-)
+OTHER_PATHS = ["/", "/other/repo/pull/40", "/owner/repo/pull/x", PATH + "/files"]
+# A number too long for int(), and digits that aren't ASCII.
+OTHER_PATHS += ["/owner/repo/pull/" + "4" * 5000, "/owner/repo/pull/４０"]
+
+
+@pytest.mark.parametrize("path", OTHER_PATHS)
 def test_any_other_path_is_not_found(path):
     github = FakeGitHub()
 
