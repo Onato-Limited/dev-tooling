@@ -1,9 +1,11 @@
 from dataclasses import replace
 
+import pytest
 from ralph_fakes import Clock, FakeGitHub, FakeSession
 from test_ralph_loop import approval_stop, loop, pending_run
 
 from devtool.ralph import (
+    ATTENDED,
     CHECKS_PASSED,
     IN_REVIEW,
     MERGE_TIMEOUT,
@@ -131,6 +133,27 @@ def test_an_issue_the_owner_moved_back_to_todo_by_hand_no_longer_waits_for_an_an
     stop = loop(github, session, clock=clock)
 
     assert session.worked == [7, 7]
+    assert "Still without your answer" not in stop
+
+
+@pytest.mark.parametrize("comments", [True, False])
+def test_an_issue_the_owner_took_to_attended_is_not_resumed_or_waited_on(comments):
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: stuck_on(40)})
+    clock = Clock()
+
+    def taken_over():
+        github.issues[7] = replace(github.issues[7], status=ATTENDED)
+        if comments:
+            github.owner_comments[40] = 501  # "Taking this one myself"
+
+    clock.on_sleep = taken_over
+
+    stop = loop(github, session, clock=clock)
+
+    assert session.worked == [7]
+    assert github.issues[7].status == ATTENDED
+    assert clock.sleeps == [POLL_SECONDS]
     assert "Still without your answer" not in stop
 
 

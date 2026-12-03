@@ -245,6 +245,10 @@ class _Loop:
             issues = self.github.milestone_issues(self.milestone)
             self.move_closed_to_done(issues)
             issues = self.release_in_review(issues)
+            # Whatever moved a card out of In review, the owner by hand included, its PRs
+            # no longer wait for an answer.
+            in_review = {i.number for i in issues if i.is_open and i.status == IN_REVIEW}
+            self.asked = {pr: n for pr, n in self.asked.items() if n in in_review}
             stop = self.step(next_issue(issues))
             self.prune_devices()
             if stop is not None:
@@ -366,9 +370,6 @@ class _Loop:
         taken = False
         for pr, issue in list(self.asked.items()):
             if pr not in self.asked:  # another of the issue's PRs settled it this pass
-                continue
-            if not self.github.is_open(issue):
-                self.no_longer_asked(issue)
                 continue
             comment = self.github.owner_comment(pr)
             if comment is None or comment in self.answered:
