@@ -134,8 +134,8 @@ def test_a_post_without_the_pages_token_is_refused_and_posts_nothing(form):
 
 
 OTHER_PATHS = ["/", "/other/repo/pull/40", "/owner/repo/pull/x", PATH + "/files"]
-# A number too long for int(), and digits that aren't ASCII.
-OTHER_PATHS += ["/owner/repo/pull/" + "4" * 5000, "/owner/repo/pull/４０"]
+# A number past the 10-digit bound, one too long for int(), and digits that aren't ASCII.
+OTHER_PATHS += ["/owner/repo/pull/" + "4" * n for n in (11, 5000)] + ["/owner/repo/pull/４０"]
 
 
 @pytest.mark.parametrize("path", OTHER_PATHS)

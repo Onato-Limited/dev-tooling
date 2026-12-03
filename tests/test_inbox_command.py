@@ -35,6 +35,12 @@ def test_a_pr_whose_only_marker_comment_is_a_strangers_has_no_brief():
     assert github(gh).pull(40).brief is None
 
 
+def test_the_owners_marker_comment_is_a_brief():
+    gh = FakeGh(VIEW, said("the-owner"))
+
+    assert github(gh).pull(40).brief == BRIEF
+
+
 def test_approve_and_comment_go_through_gh_as_the_owner():
     gh = FakeGh("", "")
 
