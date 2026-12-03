@@ -20,6 +20,7 @@ from devtool.review_threads import (
 )
 
 RULES_DIR = Path(".review-rules")
+CI_WHERE = "The PR branch is checked out in the working\ndirectory."
 CI_INLINE = (
     "Post each finding that concerns specific lines as an inline comment with\n"
     "  `mcp__github_inline_comment__create_inline_comment` (`confirmed: true`)."
@@ -126,6 +127,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
         pr=args.pr,
         rules=rules,
         earlier=earlier,
+        where=f"The PR branch is checked out at `{args.local}`." if args.local else CI_WHERE,
         inline=LOCAL_INLINE if args.local else CI_INLINE,
         local=LOCAL.format(tree=args.local, rules=rules_dir) if args.local else "",
     )

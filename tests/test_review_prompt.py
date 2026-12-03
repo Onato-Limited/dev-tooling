@@ -356,11 +356,34 @@ def test_a_local_review_says_where_the_pr_is_and_to_return_inline_findings(
     assert "mcp__github_inline_comment" not in out
 
 
+def test_a_local_review_says_where_the_pr_is_from_the_start(repo, capsys, tmp_path_factory):
+    repo({"CODING_STANDARDS.md": "Rule 1.\n"})
+    tree = tmp_path_factory.mktemp("tree")
+
+    run("--local", str(tree))
+
+    out = " ".join(capsys.readouterr().out.split())
+    assert (
+        "You are the required reviewer for this pull request. The PR branch is checked out at "
+        f"`{tree}`. Review only;" in out
+    )
+    assert "checked out in the working directory" not in out
+
+
 def test_without_local_the_prompt_posts_inline_comments_with_the_tool(repo, capsys):
     repo({"CODING_STANDARDS.md": "Rule 1.\n"})
 
     run()
 
     out = capsys.readouterr().out
-    assert "`mcp__github_inline_comment__create_inline_comment` (`confirmed: true`)" in out
+    assert (
+        "You are the required reviewer for this pull request. The PR branch is checked out in "
+        "the working\ndirectory. Review only; never edit files, commit or push.\n" in out
+    )
+    assert (
+        "- Post each finding that concerns specific lines as an inline comment with\n"
+        "  `mcp__github_inline_comment__create_inline_comment` (`confirmed: true`). Start the "
+        "first line\n  of every inline comment with" in out
+    )
+    assert out.endswith("is a few lines naming each hard finding, or why the PR is approved.\n")
     assert "## Running locally" not in out
