@@ -83,7 +83,7 @@ def caller(tmp_path, monkeypatch):
         git(origin, "checkout", "-q", "-b", "pr")
         for path, text in {"pr.txt": "the PR\n", **(pr_files or {})}.items():
             (origin / path).parent.mkdir(parents=True, exist_ok=True)
-            (origin / path).write_text(text)
+            (origin / path).write_bytes(text if isinstance(text, bytes) else text.encode())
         git(origin, "add", "-A")
         git(origin, "commit", "-q", "-m", "pr")
         head = git(origin, "rev-parse", "HEAD")
@@ -482,6 +482,14 @@ def test_pr_shape_checks_the_prs_title_and_body(caller, tmp_path, capsys, shape,
     run_local_ci(forge, tmp_path)
 
     assert f"call / pr-shape: {result}\n" in capsys.readouterr().out
+
+
+def test_pr_shape_runs_on_a_pr_adding_a_line_that_isnt_utf_8(caller, tmp_path, capsys):
+    forge = caller(policy("pr-shape"), pr_files={"latin.txt": b"caf\xe9\n"}, **WELL_SHAPED)
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / pr-shape: pass\n" in capsys.readouterr().out
 
 
 def test_pr_shape_reads_the_prs_diff_for_the_concurrency_pattern(caller, tmp_path, capsys):

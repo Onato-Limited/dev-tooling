@@ -79,13 +79,15 @@ class Context:
 
 
 def diff(ctx: Context, args: list[str]) -> str:
-    """The PR's diff from where it left its base, as its job's step reads it."""
+    """The PR's diff from where it left its base, as its job's step reads it. A line that isn't
+    UTF-8 comes through as surrogate escapes, which pr-shape expects."""
     return subprocess.run(
         ["git", *args, f"{ctx.base}...HEAD"],
         cwd=ctx.tree,
         check=True,
         capture_output=True,
         text=True,
+        errors="surrogateescape",
     ).stdout
 
 
@@ -121,13 +123,8 @@ def run_codeowners(ctx: Context, step: Devtool) -> int:
     return codeowners.main(argv, stdin=io.StringIO(diff(ctx, OWNERS_DIFF)))
 
 
-def every_flag(step: Devtool) -> list[str]:
-    """The step's inputs as a job passes them that quotes each, so an empty one is passed too."""
-    return [word for key, value in step.inputs.items() for word in (step.job.flags[key], value)]
-
-
 def run_protected_paths(ctx: Context, step: Devtool) -> int:
-    return protected_paths.main(every_flag(step), stdin=io.StringIO(diff(ctx, OWNERS_DIFF)))
+    return protected_paths.main(flags(step), stdin=io.StringIO(diff(ctx, OWNERS_DIFF)))
 
 
 def run_pr_shape(ctx: Context, step: Devtool) -> int:
@@ -135,7 +132,7 @@ def run_pr_shape(ctx: Context, step: Devtool) -> int:
     body.write_text(ctx.pr.body)
     labels = ctx.scratch / "labels.txt"
     labels.write_text("".join(f"{name}\n" for name in ctx.forge.labels(ctx.pr.repo, ctx.pr.number)))
-    argv = ["--title", ctx.pr.title, "--body-file", str(body), *every_flag(step)]
+    argv = ["--title", ctx.pr.title, "--body-file", str(body), *flags(step)]
     argv += ["--author", ctx.pr.author, "--labels-file", str(labels)]
     return pr_shape.main(argv, stdin=io.StringIO(diff(ctx, SHAPE_DIFF)))
 
