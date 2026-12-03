@@ -70,6 +70,7 @@ def assemble(
         gh,
         branch_prefix=prefix,
         approver=login,
+        bot=f"{config.app_slug}[bot]",
         merge_mode=config.merge_mode,
         audit_check=config.audit_check,
     )

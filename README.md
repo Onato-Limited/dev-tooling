@@ -520,8 +520,9 @@ session edits that comment after each push and when it stops for you, so there i
 one. When the loop itself moves an issue to In review, with no session running to say why, it
 writes its reason into `## Why this needs you` on each of the issue's open PRs, and gives a PR
 that has no brief one holding that section alone. The loop's message to you links to the
-brief, or to its comment on the issue when there is no PR. A project with its own `.ralph/PROMPT.md` gets briefs once that prompt asks for them, with
-that marker and those headings.
+brief, or to its comment on the issue when there is no PR. Only a comment from the app's bot or
+from you counts as the brief. A project with its own `.ralph/PROMPT.md` gets briefs once that
+prompt asks for them, with that marker and those headings.
 
 ### Prompts
 

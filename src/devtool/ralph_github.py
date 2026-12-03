@@ -173,6 +173,7 @@ class GitHubAdapter:
         *,
         branch_prefix: str,
         approver: str,
+        bot: str,
         merge_mode: str,
         audit_check: str,
     ):
@@ -183,6 +184,7 @@ class GitHubAdapter:
         self.run = run
         self.branch_prefix = branch_prefix
         self.approver = approver
+        self.bot = bot
         self.merge_mode = merge_mode
         self.audit_check = audit_check
 
@@ -311,7 +313,7 @@ class GitHubAdapter:
 
     def explain(self, pr: int, reason: str, *, overwrite: bool) -> str:
         comments = self._each(f"issues/{pr}/comments")
-        found = next((c for c in comments if brief.parse(c["body"]) is not None), None)
+        found = next((c for c in comments if self._is_brief(c)), None)
         if found is None:
             args = ["api", f"repos/{self._repo()}/issues/{pr}/comments"]
             body = brief.with_why(None, reason)
@@ -321,6 +323,11 @@ class GitHubAdapter:
         else:
             return found["html_url"]
         return self.run([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
+
+    def _is_brief(self, comment: dict) -> bool:
+        """Anyone can comment on a public repo's PR, so only the bot's or the owner's counts."""
+        author = (comment["user"] or {}).get("login")
+        return author in (self.bot, self.approver) and brief.parse(comment["body"]) is not None
 
     def plan_approved(self, parent: int) -> bool:
         """Only the login running the loop approves: a bot or a collaborator adding it doesn't."""
