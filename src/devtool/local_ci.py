@@ -128,6 +128,12 @@ def read_at(ref: str, path: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
+def app_slug(ref: str) -> str | None:
+    """The Ralph app's slug, from `.ralph/config` at `ref`, if the project has one."""
+    found = re.search(r"^\s*app_slug\s*=\s*(\S+)", read_at(ref, ".ralph/config") or "", re.M)
+    return found.group(1) if found else None
+
+
 def workflow_files(ref: str) -> list[str]:
     result = subprocess.run(
         ["git", "ls-tree", "--full-tree", "-z", "--name-only", ref, ".github/workflows/"],

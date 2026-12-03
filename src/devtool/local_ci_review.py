@@ -10,7 +10,13 @@ import tempfile
 from pathlib import Path
 
 from devtool import review_comment, review_prompt, review_verdict
+from devtool.local_ci import app_slug
 from devtool.merge_when_green import GitHubError
+
+
+class OffTheDiff(GitHubError):
+    """GitHub can't place a comment on that line of the PR's diff."""
+
 
 # Not offered locally: the review returns its inline comments in `inline` instead.
 INLINE_TOOL = "mcp__github_inline_comment__create_inline_comment"
@@ -96,6 +102,25 @@ def failure(stderr: str, result: dict) -> str:
     return stderr.strip() or text or detail or "(no error text)"
 
 
+def post_inline(ctx, findings: list[dict]) -> int:
+    """Posts each finding at its line, or on its file when GitHub can't place it there."""
+    failed = 0
+    for found in findings:
+        path, line, body = found["path"], found["line"], found["body"]
+        try:
+            try:
+                ctx.forge.inline_comment(ctx.pr.repo, ctx.pr.number, ctx.pr.head, path, line, body)
+            except OffTheDiff:
+                text = f"Line {line}: {body}"
+                ctx.forge.file_comment(ctx.pr.repo, ctx.pr.number, ctx.pr.head, path, text)
+        except GitHubError as error:
+            print(
+                f"Review: can't post the comment on {path}:{line} to PR #{ctx.pr.number}: {error}"
+            )
+            failed = 1
+    return failed
+
+
 def run_review(ctx, step) -> int:
     claude = shutil.which("claude")
     if claude is None:
@@ -106,6 +131,9 @@ def run_review(ctx, step) -> int:
         return 1
     argv = ["--base", ctx.base, "--repo", ctx.pr.repo, "--pr", str(ctx.pr.number)]
     argv += ["--standards", step.inputs["standards"], "--spec", step.inputs["spec"]]
+    # Earlier findings came from CI's reviewer, or from local runs posted as the Ralph app.
+    for reviewer in (review_prompt.REVIEWER, app_slug(ctx.base)):
+        argv += ["--reviewer", reviewer] if reviewer else []
     tree = ctx.tree.resolve()  # one path in the prompt and --add-dir alike
     work = Path(tempfile.mkdtemp(dir=ctx.scratch))  # a run can hold more than one review
     empty = work / "cwd"  # where the session starts: nothing of this machine's in it
@@ -150,4 +178,5 @@ def run_review(ctx, step) -> int:
         except GitHubError as error:
             print(f"Review: can't post the review comment to PR #{ctx.pr.number}: {error}")
             commented = 1
-    return review_verdict.main(files) or commented
+    posted = post_inline(ctx, (result.get("structured_output") or {}).get("inline") or [])
+    return review_verdict.main(files) or commented or posted

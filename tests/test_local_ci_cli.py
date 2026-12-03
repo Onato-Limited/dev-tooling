@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 from devtool import local_ci, local_ci_run
-from devtool.local_ci_run import GhForge, PullRequest
+from devtool.local_ci_run import GhForge, OffTheDiff, PullRequest
 from devtool.merge_when_green import GitHubError
 
 
@@ -192,3 +192,90 @@ def test_ghforge_says_which_program_it_couldnt_run_for_the_token(caller_repo):
         GitHubError, match=r"^devtool local-ci can't get the app's token: .*security"
     ):
         forge.ready_to_comment()
+
+
+def gh_calls(gh):
+    return [args for args in gh.calls if args[0] == "gh"]
+
+
+def test_ghforge_posts_an_inline_comment_on_the_new_side_of_its_line(caller_repo):
+    gh = AppGh({"api repos/o/r/pulls/7/comments": "{}"})
+    forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
+
+    forge.inline_comment("o/r", 7, "abc1234", "a.py", 3, "[Spec] hard: x")
+
+    assert gh_calls(gh) == [
+        [
+            "gh",
+            "api",
+            "repos/o/r/pulls/7/comments",
+            "-f",
+            "commit_id=abc1234",
+            "-f",
+            "path=a.py",
+            "-F",
+            "line=3",
+            "-f",
+            "side=RIGHT",
+            "-f",
+            "body=[Spec] hard: x",
+        ]
+    ]
+    assert gh.envs[-1]["GH_TOKEN"] == "ghs_app"
+
+
+def test_ghforge_posts_a_file_comment(caller_repo):
+    gh = AppGh({"api repos/o/r/pulls/7/comments": "{}"})
+    forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
+
+    forge.file_comment("o/r", 7, "abc1234", "a.py", "Line 9: x")
+
+    assert gh_calls(gh) == [
+        [
+            "gh",
+            "api",
+            "repos/o/r/pulls/7/comments",
+            "-f",
+            "commit_id=abc1234",
+            "-f",
+            "path=a.py",
+            "-f",
+            "subject_type=file",
+            "-f",
+            "body=Line 9: x",
+        ]
+    ]
+    assert gh.envs[-1]["GH_TOKEN"] == "ghs_app"
+
+
+class RefusingGh(AppGh):
+    """`gh` refusing every API call with `error`."""
+
+    def __init__(self, error):
+        super().__init__({})
+        self.error = error
+
+    def __call__(self, args, **kwargs):
+        if args[0] == "gh":
+            self.calls.append(args)
+            return subprocess.CompletedProcess(args, 1, "", self.error)
+        return super().__call__(args, **kwargs)
+
+
+def test_a_line_github_cant_place_a_comment_on_is_off_the_diff(caller_repo):
+    gh = RefusingGh("gh: Validation Failed (HTTP 422)")
+    forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
+
+    with pytest.raises(OffTheDiff):
+        forge.inline_comment("o/r", 7, "abc1234", "a.py", 99, "x")
+
+
+def test_any_other_refusal_of_an_inline_comment_is_a_github_error(caller_repo):
+    gh = RefusingGh("gh: Resource not accessible by integration (HTTP 403)")
+    forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
+
+    with pytest.raises(GitHubError) as raised:
+        forge.inline_comment("o/r", 7, "abc1234", "a.py", 1, "x")
+
+    assert not isinstance(raised.value, OffTheDiff)
+    assert "(HTTP 403)" in str(raised.value)

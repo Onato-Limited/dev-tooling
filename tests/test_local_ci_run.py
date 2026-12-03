@@ -15,6 +15,7 @@ from devtool.local_ci_run import (
     OWNERS_DIFF,
     SHAPE_DIFF,
     SIZE_DIFF,
+    OffTheDiff,
     PullRequest,
     run,
 )
@@ -47,10 +48,24 @@ class FakeForge:
         self.comments = []
         self.refuse_comment = None
         self.cant_comment = None  # why no comment could be posted at all
+        self.inline = []
+        self.files = []
+        self.off_the_diff = set()  # (path, line)s GitHub can't place a comment on
+        self.refuse_inline = None
 
     def ready_to_comment(self):
         if self.cant_comment:
             raise GitHubError(self.cant_comment)
+
+    def inline_comment(self, repository, number, commit, path, line, body):
+        if self.refuse_inline:
+            raise GitHubError(self.refuse_inline)
+        if (path, line) in self.off_the_diff:
+            raise OffTheDiff(f"{path}:{line} isn't in the diff")
+        self.inline.append((repository, number, commit, path, line, body))
+
+    def file_comment(self, repository, number, commit, path, body):
+        self.files.append((repository, number, commit, path, body))
 
     def comment(self, repository, number, body):
         if self.refuse_comment:
@@ -705,6 +720,8 @@ def claude(tmp_path, monkeypatch):
             f'printf "%s\\n" "$@" > {q(str(seen / "args"))}\n'
             f"pwd > {q(str(seen / 'cwd'))}\n"
             f"ls -A > {q(str(seen / 'listing'))}\n"
+            f'ls -A "$3" > {q(str(seen / "tree"))}\n'
+            f'cat "$3/.review-rules/CODING_STANDARDS.md" > {q(str(seen / "rules"))}\n'
             'printf "%s\\n" "$CLAUDE_CODE_DISABLE_AUTO_MEMORY" "$GH_REPO"'
             f" > {q(str(seen / 'env'))}\n"
             f"cat > {q(str(seen / 'stdin'))}\n"
@@ -767,6 +784,8 @@ def test_the_review_runs_the_local_claude_isolated_from_an_empty_directory(
     prompt = seen.joinpath("stdin").read_text()
     assert f"The PR branch is checked out at `{tree}`." in prompt
     assert f"- `{tree}/.review-rules/CODING_STANDARDS.md`" in prompt
+    assert "pr.txt" in seen.joinpath("tree").read_text().split()  # only PR #7 adds it
+    assert seen.joinpath("rules").read_text() == "Rule 1.\n"
 
 
 def test_with_no_inputs_the_review_runs_on_claudes_default_model_at_high_effort(
@@ -914,3 +933,64 @@ def test_the_checks_after_the_review_dont_see_its_rules(caller, tmp_path, capsys
 
     assert run_local_ci(caller(files), tmp_path) == 0
     assert "clean: pass\n" in capsys.readouterr().out
+
+
+def finding(path, line, body):
+    return {"path": path, "line": line, "body": body}
+
+
+def test_each_inline_comment_is_posted_at_its_line(caller, tmp_path, claude):
+    inline = [finding("pr.txt", 1, "[Standards] judgement: a"), finding("pr.txt", 2, "b")]
+    claude(APPROVED | {"inline": inline})
+    forge = caller(reviewed())
+
+    assert run_local_ci(forge, tmp_path) == 0
+    head = forge.pr.head
+    assert forge.inline == [
+        ("o/r", 7, head, "pr.txt", 1, "[Standards] judgement: a"),
+        ("o/r", 7, head, "pr.txt", 2, "b"),
+    ]
+    assert forge.files == []
+
+
+def test_a_comment_github_cant_place_on_its_line_goes_on_the_file(caller, tmp_path, claude):
+    claude(APPROVED | {"inline": [finding("pr.txt", 9, "[Spec] hard: c")]})
+    forge = caller(reviewed())
+    forge.off_the_diff = {("pr.txt", 9)}
+
+    assert run_local_ci(forge, tmp_path) == 0
+    assert forge.inline == []
+    assert forge.files == [("o/r", 7, forge.pr.head, "pr.txt", "Line 9: [Spec] hard: c")]
+
+
+def test_an_inline_comment_that_cant_be_posted_fails_the_review(caller, tmp_path, capsys, claude):
+    claude(APPROVED | {"inline": [finding("pr.txt", 1, "a")]})
+    forge = caller(reviewed())
+    forge.refuse_inline = "HTTP 403"
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert "call / review: fail\n" in capsys.readouterr().out
+    assert "Review: can't post the comment on pr.txt:1 to PR #7: HTTP 403\n" in review_log(tmp_path)
+
+
+def bot_thread(login, body):
+    author = {"__typename": "Bot", "login": login}
+    return {
+        "isResolved": True,
+        "isOutdated": False,
+        "path": "pr.txt",
+        "line": 1,
+        "comments": {"nodes": [{"author": author, "body": body, "url": "u"}]},
+    }
+
+
+def test_earlier_threads_by_the_ci_reviewer_and_the_ralph_app_both_count(caller, tmp_path, claude):
+    seen = claude()
+    files = reviewed() | {".ralph/config": "app_slug = loop-app\n"}
+    threads = [bot_thread("claude", "from CI"), bot_thread("loop-app", "from a local run")]
+
+    run_local_ci(caller(files, threads=threads), tmp_path)
+
+    prompt = seen.joinpath("stdin").read_text()
+    assert "claude: from CI" in prompt
+    assert "loop-app: from a local run" in prompt
