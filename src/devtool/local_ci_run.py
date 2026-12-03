@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import version
@@ -74,6 +75,7 @@ class Forge(Protocol):
     def query(self, text: str, variables: dict) -> dict: ...
     def reviews(self, repository: str, number: int) -> list[dict]: ...
     def labels(self, repository: str, number: int) -> list[str]: ...
+    def ready_to_comment(self) -> None: ...
     def comment(self, repository: str, number: int, body: str) -> None: ...
 
 
@@ -287,6 +289,14 @@ def run(number: int, forge: Forge, logs: Path = LOGS) -> int:
     except NoRequiredChecks:
         print(f"No .github/required-checks at {base}, PR #{number}'s base. Add it there.")
         return 1
+    try:
+        forge.ready_to_comment()
+    except GitHubError as error:
+        print(
+            f"Can't post the results to PR #{number}, and they count only once posted, so no "
+            f"check is run: {error}"
+        )
+        return 1
     print(f"PR #{number} at {pr.head[:7]}, with devtool {version('devtool')}")
     with tempfile.TemporaryDirectory() as scratch:
         tree = Path(scratch) / "tree"
@@ -309,9 +319,8 @@ class GhForge:
     with the project's app's."""
 
     run: Callable = subprocess.run
-    app_token: Callable[[], str] = lambda: pr_create.app_token(  # noqa: E731
-        pr_create.repo_root(LOCAL_CI), LOCAL_CI
-    )
+    urlopen: Callable = urllib.request.urlopen
+    root: Path | None = None  # the caller's checkout, holding .ralph/config; else git finds it
 
     def _gh(self, *args: str, env: dict[str, str] | None = None) -> str:
         result = self.run(["gh", *args], capture_output=True, text=True, env=env)
@@ -347,11 +356,22 @@ class GhForge:
         lines = self._gh("api", "--paginate", path, "--jq", ".[]").split("\n")
         return [json.loads(line) for line in lines if line]
 
-    def comment(self, repository: str, number: int, body: str) -> None:
+    def app_token(self) -> str:
+        """A fresh token for the project's app: each is minted, as Tokens does."""
         try:
-            token = self.app_token()
+            root = self.root or pr_create.repo_root(LOCAL_CI)
+            return pr_create.app_token(root, LOCAL_CI, self.run, self.urlopen)
         except (ConfigError, TokenError) as error:
             raise GitHubError(str(error)) from error
+        except OSError as error:  # no `security` or `openssl` to run
+            raise GitHubError(f"{LOCAL_CI} can't get the app's token: {error}") from error
+
+    def ready_to_comment(self) -> None:
+        """Mints a token, so a run that couldn't post its results stops before any check."""
+        self.app_token()
+
+    def comment(self, repository: str, number: int, body: str) -> None:
+        token = self.app_token()
         path = f"repos/{repository}/issues/{number}/comments"
         self._gh("api", path, "-f", f"body={body}", env={**os.environ, "GH_TOKEN": token})
 

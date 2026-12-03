@@ -46,6 +46,11 @@ class FakeForge:
         self.fetched = []
         self.comments = []
         self.refuse_comment = None
+        self.cant_comment = None  # why no comment could be posted at all
+
+    def ready_to_comment(self):
+        if self.cant_comment:
+            raise GitHubError(self.cant_comment)
 
     def comment(self, repository, number, body):
         if self.refuse_comment:
@@ -630,15 +635,16 @@ def test_the_gitleaks_flags_are_the_jobs():
     assert expected in " ".join(runs.replace("\\\n", " ").split())
 
 
-def test_the_results_are_posted_as_one_comment_on_the_pr(caller, tmp_path):
+def test_the_results_are_posted_as_one_comment_on_the_pr(caller, tmp_path, monkeypatch):
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(platform, "machine", lambda: "arm64")
     forge = caller(checks('build = "true"\nlint = "true"\n', "build\nlint\n"))
 
     assert run_local_ci(forge, tmp_path) == 0
     [(repository, number, body)] = forge.comments
     assert (repository, number) == ("o/r", 7)
-    machine = f"{platform.system()} {platform.machine()}"
     assert body.startswith(
-        f"## Checks run locally\n\nOn {machine}, at {forge.pr.head}, with devtool {DECLARED}."
+        f"## Checks run locally\n\nOn Darwin arm64, at {forge.pr.head}, with devtool {DECLARED}."
         f"\n\n| Check | Result |\n|---|---|\n| build | pass |\n| lint | pass |\n"
     )
     assert (
@@ -672,3 +678,14 @@ def test_no_comment_is_posted_when_the_run_is_refused_before_any_check(caller, t
 
     assert run_local_ci(forge, tmp_path) == 1
     assert forge.comments == []
+
+
+def test_a_run_that_cant_post_its_comment_fails_before_any_check_runs(caller, tmp_path, capsys):
+    forge = caller(checks('build = "true"\n', "build\n"))
+    forge.cant_comment = "devtool local-ci can't start: /r/.ralph/config is missing."
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert capsys.readouterr().out == (
+        "Can't post the results to PR #7, and they count only once posted, so no check is run: "
+        "devtool local-ci can't start: /r/.ralph/config is missing.\n"
+    )
