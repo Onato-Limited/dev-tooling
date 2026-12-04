@@ -1,0 +1,119 @@
+"""claude-review's fallback: a second model reviews when the first gives no verdict."""
+
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+from github_expr import evaluate
+
+WORKFLOW = Path(__file__).parent.parent / ".github/workflows/claude-review.yml"
+VERDICT = '{"verdict":"APPROVE","summary":"s","comment":"c"}'
+
+
+def workflow():
+    return yaml.safe_load(WORKFLOW.read_text())
+
+
+def step(step_id):
+    steps = workflow()["jobs"]["review"]["steps"]
+    return next(s for s in steps if s.get("id") == step_id or s.get("name") == step_id)
+
+
+def expr(value):
+    """The expression inside one `${{ }}`, as a step's `if:` or an env value holds it."""
+    found = re.fullmatch(r"\$\{\{(.*)\}\}", str(value).strip(), re.S)
+    return found[1] if found else str(value)
+
+
+def context(fallback="", review=None, fallback_run=None, cancelled=False, prompt="success"):
+    """`review` and `fallback_run` are each step's outputs; None means the step didn't run."""
+    return {
+        "inputs": {"fallback-model": fallback},
+        "steps": {
+            "prompt": {"outcome": prompt},
+            "review": {"outputs": review or {}},
+            "fallback": {"outputs": fallback_run or {}},
+        },
+        "cancelled": cancelled,
+    }
+
+
+def test_fallback_model_is_an_optional_string_input_empty_by_default():
+    declared = workflow()[True]["workflow_call"]["inputs"]["fallback-model"]
+
+    assert declared["type"] == "string"
+    assert declared["default"] == ""
+
+
+@pytest.mark.parametrize(("fallback", "may_fail"), [("claude-opus-5-5", True), ("", False)])
+def test_the_first_review_may_fail_only_when_there_is_a_fallback(fallback, may_fail):
+    may = evaluate(expr(step("review")["continue-on-error"]), context(fallback))
+
+    assert may is may_fail
+
+
+@pytest.mark.parametrize(
+    ("fallback", "review", "cancelled", "runs"),
+    [
+        ("claude-opus-5-5", {"execution_file": "/x"}, False, True),  # ran, but no verdict
+        ("claude-opus-5-5", None, False, True),  # failed before it ran
+        ("claude-opus-5-5", {"structured_output": VERDICT}, False, False),
+        ("", None, False, False),
+        ("claude-opus-5-5", None, True, False),
+    ],
+)
+def test_the_fallback_reviews_only_when_the_first_gave_no_verdict_and_one_is_set(
+    fallback, review, cancelled, runs
+):
+    runs_now = evaluate(expr(step("fallback")["if"]), context(fallback, review, None, cancelled))
+
+    assert bool(runs_now) is runs
+
+
+def test_the_fallback_doesnt_review_without_a_prompt():
+    given = context("claude-opus-5-5", prompt="failure")
+
+    assert not evaluate(expr(step("fallback")["if"]), given)
+
+
+def test_the_fallback_reviews_as_the_first_does_on_the_fallback_model():
+    first, second = step("review"), step("fallback")
+    model_line = "${{ inputs.model != '' && format('--model {0}', inputs.model) || '' }}"
+
+    assert second["uses"] == first["uses"]
+    assert model_line in first["with"]["claude_args"]
+    assert second["with"] == {
+        **first["with"],
+        "claude_args": first["with"]["claude_args"].replace(
+            model_line, "--model ${{ inputs.fallback-model }}"
+        ),
+    }
+
+
+@pytest.mark.parametrize("name", ["Post the review comment", "Fail unless the review approves"])
+@pytest.mark.parametrize(
+    ("review", "fallback_run", "read"),
+    [
+        ({"structured_output": VERDICT, "execution_file": "/a"}, None, (VERDICT, "/a")),
+        (
+            {"execution_file": "/a"},
+            {"structured_output": "{}", "execution_file": "/b"},
+            ("{}", "/b"),
+        ),
+    ],
+)
+def test_the_comment_and_verdict_read_the_review_that_answered(name, review, fallback_run, read):
+    env = step(name)["env"]
+    given = context("claude-opus-5-5", review, fallback_run)
+
+    output = evaluate(expr(env["OUTPUT"]), given)
+    assert (output, evaluate(expr(env["EXECUTION_FILE"]), given)) == read
+
+
+def test_the_comment_is_posted_when_either_review_ran():
+    condition = expr(step("Post the review comment")["if"])
+
+    assert evaluate(condition, context(review={"execution_file": "/a"}))
+    assert evaluate(condition, context(fallback_run={"execution_file": "/b"}))
+    assert not evaluate(condition, context())
