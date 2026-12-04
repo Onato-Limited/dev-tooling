@@ -88,9 +88,7 @@ def test_the_token_reaches_only_the_gh_call(repo):
     assert with_token == ["gh"]
 
 
-def test_with_no_environment_given_gh_inherits_the_real_one_and_the_apps_token(
-    repo, monkeypatch
-):
+def test_with_no_environment_given_gh_inherits_the_real_one_and_the_apps_token(repo, monkeypatch):
     monkeypatch.setenv("DEVTOOL_TEST_INHERITED", "yes")
     run = FakeRun()
 
