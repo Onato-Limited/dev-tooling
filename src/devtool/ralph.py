@@ -5,6 +5,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
+from devtool import brief
+
 TODO, IN_PROGRESS, IN_REVIEW, DONE = "Todo", "In progress", "In review", "Done"
 # The owner works these issues themselves; the loop never takes one.
 ATTENDED = "Attended"
@@ -79,6 +81,7 @@ class ReadsBoard(Protocol):
 class GitHub(ReadsBoard, Protocol):
     def pull_request(self, number: int) -> PullRequest: ...
     def has_open_pr(self, issue: int) -> bool: ...  # one closes it or is on its branch
+    def issue_prs(self, issue: int) -> tuple[int, ...]: ...  # those open PRs, by number
     def is_open(self, issue: int) -> bool: ...
     def set_status(self, issue: int, status: str) -> None: ...
     def comment(self, issue: int, body: str) -> str: ...  # the comment's URL
@@ -218,6 +221,9 @@ class _Loop:
     awaiting: dict[int, int] = field(default_factory=dict)  # PR → its issue, until approved
     unapproved: list[int] = field(default_factory=list)  # PRs whose approval wait ran out
     asked: dict[int, int] = field(default_factory=dict)  # PR → its issue, until answered
+    # PR → its issue, for each open PR of an issue In review, whatever run stopped it; checked
+    # for the owner's comment each pass, but not waited on.
+    watched: dict[int, int] = field(default_factory=dict)
     answered: set[int] = field(default_factory=set)  # the owner's comments, once each
     unanswered: list[int] = field(default_factory=list)  # PRs whose answer wait ran out
     unsettled: list[int] = field(default_factory=list)  # approved, but checks still settling
@@ -249,6 +255,8 @@ class _Loop:
             # no longer wait for an answer.
             in_review = {i.number for i in issues if i.is_open and i.status == IN_REVIEW}
             self.asked = {pr: n for pr, n in self.asked.items() if n in in_review}
+            # Those an earlier run left there too: the owner may have answered while it was stopped.
+            self.watched = {pr: n for n in sorted(in_review) for pr in self.github.issue_prs(n)}
             stop = self.step(next_issue(issues))
             self.prune_devices()
             if stop is not None:
@@ -366,15 +374,18 @@ class _Loop:
 
     def take_back_answered(self) -> bool:
         """A PR the owner has commented on since it stopped for them: its issue goes back to
-        Todo, so a resumed session reads the comment and answers or changes the PR."""
+        Todo, so a resumed session reads the comment and answers or changes the PR. Its briefs'
+        why becomes `Nothing yet.`, which leaves the comment older than the brief: a later run
+        doesn't resume for it again, while one made during the session still counts."""
         taken = False
-        for pr, issue in list(self.asked.items()):
-            if pr not in self.asked:  # another of the issue's PRs settled it this pass
-                continue
+        candidates = {**self.watched, **self.asked}
+        for pr, issue in candidates.items():
             comment = self.github.owner_comment(pr)
             if comment is None or comment in self.answered:
                 continue
             self.answered.add(comment)
+            for each in [p for p, i in candidates.items() if i == issue]:
+                self.github.explain(each, brief.NOTHING_YET, overwrite=True)
             self.no_longer_asked(issue)
             self.stuck.pop(issue, None)
             self.github.set_status(issue, TODO)
@@ -625,8 +636,8 @@ class _Loop:
         if self.unanswered:
             prs = ", ".join(f"PR #{n}" for n in self.unanswered)
             lines.append(
-                f"Still without your answer: {prs}. Once you've commented on it, move the issue "
-                "back to Todo."
+                f"Still without your answer: {prs}. Comment on it, and the loop's next start "
+                "resumes its session."
             )
         if self.unsettled:
             prs = ", ".join(f"PR #{n}" for n in self.unsettled)
