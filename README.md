@@ -436,6 +436,10 @@ unresolved review thread. Your review is then requested on each of the issue's o
 everything that needs you is in your review requests. After 5 merged PRs, and before it
 stops, an improver session reviews them if the project has `.ralph/IMPROVE.md`.
 
+A session Claude's usage limit cuts off doesn't need you. Its issue stays In progress, the loop
+prints when the limit resets and starts nothing before then, and the same issue runs again in its
+worktree, told to carry on from what the worktree holds.
+
 A session whose PR can only pass `size` or `codeowners` on your approval requests your review,
 says why in its [brief](#the-brief), and stops with `NEEDS_HUMAN: PR #<n>
 needs your approval: …`. It requests the review for `codeowners` too, since GitHub requests code

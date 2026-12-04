@@ -146,7 +146,9 @@ class FakeSession:
         self.while_running.get(issue.number, lambda: None)()
         while_running()
         self.updates_at_end[issue.number] = list(self.github.updates)
-        outcome, pr, pending = self.runs[issue.number]
+        run = self.runs[issue.number]
+        # A list is one run per session on the issue, in order.
+        outcome, pr, pending = run.pop(0) if isinstance(run, list) else run
         if pr is not None:
             self.github.prs[pr.number] = pr
             if not pending:

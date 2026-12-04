@@ -7,16 +7,24 @@ import shlex
 import subprocess
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from importlib.resources import files
 from pathlib import Path
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from devtool.ralph import POLL_SECONDS, Improvement, Issue, Outcome, PullRequest, branch_name
 from devtool.ralph_token import TokenError, TokenFile
 
 STREAM = ["--permission-mode", "auto", "--output-format", "stream-json", "--verbose"]
+# The result Claude Code gives when the usage limit stops a session, as of 2026-12:
+# "You've hit your 5-hour limit · resets 6:30pm (Pacific/Auckland)".
+LIMIT_MESSAGE = re.compile(r"hit your .*limit · resets (\d{1,2})(?::(\d{2}))?(am|pm) \(([^)]+)\)")
+CONTINUING = (
+    "\nContinuing: the last session was cut off by the usage limit; there is no owner ruling."
+    " Commit or carry forward what the worktree holds.\n"
+)
 
 
 # What a Claude Code parent sets in its children's environment, which would make `claude` one of
@@ -90,6 +98,7 @@ class ClaudeSession:
     start: Callable[..., subprocess.Popen]
     environ: dict[str, str]
     now: Callable[[], datetime]
+    cut_off: set[int] = field(default_factory=set)  # issues whose last session the limit ended
 
     def work(self, issue: Issue, while_running: Callable[[], None]) -> Outcome:
         branch, worktree = self._branch(issue.number), self._worktree(issue.number)
@@ -104,12 +113,18 @@ class ClaudeSession:
             ("approver", self.approver),
         ):
             prompt = prompt.replace("{" + name + "}", value)
-        if resuming:
+        if issue.number in self.cut_off:
+            self.cut_off.discard(issue.number)
+            prompt += CONTINUING
+        elif resuming:
             note, failed = self._resuming(branch)
             if failed:
                 return Outcome(pr=None, needs_human=failed)
             prompt += note
         text, log = self._claude(prompt, worktree, str(issue.number), while_running)
+        if (resets := limit_resets(log, self.now())) is not None:
+            self.cut_off.add(issue.number)
+            return Outcome(pr=None, limit_resets=resets)
         if text is None:
             return Outcome(pr=None, needs_human=f"the session ended without a result; see {log}")
         return outcome(text)
@@ -331,16 +346,40 @@ def script(path: Path, body: str) -> None:
     path.chmod(0o700)
 
 
+def events(log: Path) -> list[dict]:
+    """The log's stream events, newest last; stderr shares the log, and a killed session cuts its
+    last line."""
+    found = []
+    for line in log.read_text().splitlines():
+        with contextlib.suppress(json.JSONDecodeError):
+            event = json.loads(line) if line[:1] == "{" else None
+            found += [event] if isinstance(event, dict) else []
+    return found
+
+
 def final_result(log: Path) -> str | None:
-    """The last result's text; stderr shares the log, and a killed session cuts its last line."""
-    for line in reversed([line for line in log.read_text().splitlines() if line[:1] == "{"]):
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if event.get("type") == "result":
-            return event.get("result")
-    return None
+    """The last result's text."""
+    results = [event for event in events(log) if event.get("type") == "result"]
+    return results[-1].get("result") if results else None
+
+
+def limit_resets(log: Path, now: datetime) -> float | None:
+    """When the usage limit that cut the session off resets, as epoch seconds, or None when it
+    wasn't cut off: by an error result saying so, or by a rejected five-hour window."""
+    found = events(log)
+    windows = [e.get("rate_limit_info") or {} for e in found if e.get("type") == "rate_limit_event"]
+    rejected = windows[-1] if windows and windows[-1].get("status") == "rejected" else {}
+    if rejected.get("rateLimitType") == "five_hour" and rejected.get("resetsAt"):
+        return float(rejected["resetsAt"])
+    results = [e for e in found if e.get("type") == "result"]
+    said = LIMIT_MESSAGE.search(str(results[-1].get("result"))) if results else None
+    if not (said and results[-1].get("is_error")):
+        return None
+    hour, minute, half, zone = said.groups()
+    local = now.astimezone(ZoneInfo(zone))
+    hour = int(hour) % 12 + (12 if half == "pm" else 0)
+    reset = local.replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0)
+    return (reset + timedelta(days=1 if reset <= local else 0)).timestamp()
 
 
 def outcome(text: str) -> Outcome:
