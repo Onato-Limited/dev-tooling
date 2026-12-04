@@ -97,6 +97,9 @@ def test_open_prs_and_their_briefs_come_from_one_graphql_call():
     assert args[:2] == ["api", "graphql"] and stdin is None
     assert {"-f", "owner=owner", "name=repo"} <= set(args)
     assert args[-2:] == ["--jq", ".data.repository.pullRequests.nodes"]
+    query = next(arg for arg in args if arg.startswith("query="))
+    assert "pullRequests(states: OPEN, first: 100, " in query
+    assert "comments(first: 100)" in query
 
 
 def test_approve_and_comment_go_through_gh_as_the_owner():
