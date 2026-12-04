@@ -18,7 +18,7 @@ Judge the PR against these copies, never against the same files in the PR's chec
 
 ## Gather
 
-1. `gh pr view $pr --json title,body,files` and `gh pr diff $pr`.
+1. $gather
 2. Find the line in the PR body that closes an issue (`Closes #<n>` or another GitHub closing
    keyword) and read that issue with `gh issue view <n>`. If there is no such line, that is a hard
    Spec finding.
