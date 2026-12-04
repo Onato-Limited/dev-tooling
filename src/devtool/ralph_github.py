@@ -176,8 +176,10 @@ class GitHubAdapter:
         bot: str,
         merge_mode: str,
         audit_check: str,
+        inbox_url: str | None = None,
     ):
         self.owner, self.repo = repo.split("/")
+        self.inbox_url = inbox_url
         self.board_owner = board_owner
         self.board_number = board_number
         self.review_check = review_check
@@ -312,6 +314,8 @@ class GitHubAdapter:
         return self.run(args, f"{AGENT_MARKER}\n\n{body}").strip()
 
     def explain(self, pr: int, reason: str, *, overwrite: bool) -> str:
+        """Writes `reason` into the PR's brief, and gives what the owner opens to decide: the
+        PR's page in `devtool inbox` if `inbox_url` is set, else the brief."""
         comments = self._each(f"issues/{pr}/comments")
         found = brief.find(comments, self.bot, self.approver)
         if found is None:
@@ -321,8 +325,12 @@ class GitHubAdapter:
             args = ["api", "-X", "PATCH", f"repos/{self._repo()}/issues/comments/{found['id']}"]
             body = brief.with_why(found["body"], reason)
         else:
-            return found["html_url"]
-        return self.run([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
+            return self._page(pr) or found["html_url"]
+        url = self.run([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
+        return self._page(pr) or url
+
+    def _page(self, pr: int) -> str | None:
+        return self.inbox_url and f"{self.inbox_url.rstrip('/')}/{self._repo()}/pull/{pr}"
 
     def _is_brief(self, comment: dict) -> bool:
         """Anyone can comment on a public repo's PR, so only the bot's or the owner's counts."""

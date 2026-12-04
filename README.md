@@ -517,6 +517,7 @@ of the value.
 | `cleanup_list`, `cleanup_prune` | Set both or neither. The first prints the issue numbers that have a device of their own (a simulator, say), one per line; the second, given an issue, removes its device. The loop prunes each closed issue's device after every pass. |
 | `update_hook` | A shell command run as the bot after `main` is merged into a PR's branch. It runs in a fresh worktree, `<checkout>-update-<pr>`, with a detached `HEAD` at `origin/<branch>`, so it holds nothing a session built or installed and has no current branch. The worktree is removed afterwards, and `session_path` isn't on its `PATH`. The hook may resolve conflicts and commit; it must commit whatever it changes, or stage it during a conflicted merge. The update fails if the hook exits non-zero, or leaves a conflict or anything `git status` lists, untracked files included. |
 | `session_path` | Directories put first on the session's `PATH`, separated by `:`. A leading `~/` (or `~` alone) is your home directory, and other entries that aren't absolute are from the checkout, `~name/…` included. |
+| `inbox_url` | Where you reach [`devtool inbox`](#the-inbox), such as `https://<machine>.<tailnet>.ts.net`. When set, a message that needs you links to the PR's page there, `<inbox_url>/<owner>/<repo>/pull/<n>`, instead of its brief. The brief is still written. |
 
 `notify` and the cleanup commands run in the checkout.
 
@@ -574,9 +575,13 @@ A page to decide a PR from, served from your own machine:
 devtool inbox [--port 8377] [--host <name>]
 ```
 
-Run it from the project's checkout, then open `http://127.0.0.1:8377/<owner>/<repo>/pull/<n>`.
-The page shows the PR's [brief](#the-brief) as plain text, with an **Approve** button and a text
-field. Approve posts your approving review; the field posts a PR comment, which the
+Run it from the project's checkout, then open `http://127.0.0.1:8377/`: it lists the open PRs
+whose brief says they need you, each with why. A brief whose `## Why this needs you` is
+`Nothing yet.` isn't listed, and one without that section is, so it isn't missed. The list reads
+the 100 most recently updated open PRs, and each one's first 100 comments.
+
+A PR's page, `/<owner>/<repo>/pull/<n>`, shows the PR's [brief](#the-brief) as plain text, its
+checks' states, each linked to its run, an **Approve** button and a text field. Approve posts your approving review; the field posts a PR comment, which the
 [Ralph loop](#ralph-loop) hands to a resumed session. Both go through `gh`, so they are yours,
 exactly as if made on GitHub, and the page holds nothing itself: every view is read from GitHub.
 It reads the app's slug from `.ralph/config`, since only the app's bot's comment, or yours,
@@ -596,8 +601,9 @@ devtool inbox --host <machine>.<tailnet>.ts.net
 tailscale serve 8377
 ```
 
-Then open `https://<machine>.<tailnet>.ts.net/<owner>/<repo>/pull/<n>` on your phone. If the
-page says it isn't served under that name, start it again with that name as `--host`.
+Then open `https://<machine>.<tailnet>.ts.net/` on your phone. If the page says it isn't served
+under that name, start it again with that name as `--host`. Set `inbox_url` in `.ralph/config` to
+that address, and the loop's message links to the PR's page instead of its brief.
 
 ## Develop
 

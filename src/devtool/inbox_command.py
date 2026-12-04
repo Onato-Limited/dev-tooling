@@ -15,7 +15,7 @@ from typing import TextIO
 from urllib.parse import parse_qs
 
 from devtool import brief
-from devtool.inbox import Inbox, Pull, Response, message
+from devtool.inbox import Check, Inbox, Listed, Pull, Response, message
 from devtool.pr_create import app_settings, repo_root
 from devtool.ralph import GitHubError
 from devtool.ralph_config import ConfigError
@@ -32,6 +32,37 @@ WRONG_HOST = (
 TOO_LONG = "That form is too long, or didn't say how long it is. Shorten the text and retry."
 
 
+# The 100 most recently updated open PRs, each with its first 100 comments: the brief is
+# posted early in a PR's life.
+OPEN_PULLS = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes { number title comments(first: 100) { nodes { body author { __typename login } } } }
+    }
+  }
+}
+"""
+
+
+def rest_comment(comment: dict) -> dict:
+    """A GraphQL comment as the REST API gives it, which `brief.find` reads. GraphQL names an
+    app by its slug alone, where REST, and the brief rule, name it `<slug>[bot]`."""
+    author = comment["author"]
+    if author is None:  # a deleted account
+        return {"body": comment["body"], "user": None}
+    suffix = "[bot]" if author["__typename"] == "Bot" else ""
+    return {"body": comment["body"], "user": {"login": author["login"] + suffix}}
+
+
+def check(entry: dict) -> Check:
+    """A check run, or a commit status from an older integration, from `statusCheckRollup`."""
+    if entry["__typename"] == "StatusContext":
+        return Check(entry["context"], entry["state"].lower(), entry["targetUrl"] or "")
+    state = entry["conclusion"] or entry["status"]
+    return Check(entry["name"], state.lower(), entry["detailsUrl"] or "")
+
+
 class GhGitHub:
     """The page's GitHub, through `gh`: what it posts is the owner's, as if made on GitHub."""
 
@@ -41,11 +72,23 @@ class GhGitHub:
         self.authors = (bot, owner)
 
     def pull(self, number: int) -> Pull:
-        view = json.loads(self._pr("view", number, "--json", "title,url"))
+        view = json.loads(self._pr("view", number, "--json", "title,url,statusCheckRollup"))
         listing = ["api", "--paginate", f"repos/{self.repo}/issues/{number}/comments"]
         lines = self.run([*listing, "--jq", ".[]"], None).splitlines()
         found = brief.find([json.loads(line) for line in lines], *self.authors)
-        return Pull(view["title"], view["url"], found and found["body"])
+        checks = tuple(map(check, view["statusCheckRollup"]))
+        return Pull(view["title"], view["url"], found and found["body"], checks)
+
+    def open_pulls(self) -> list[Listed]:
+        owner, name = self.repo.split("/")
+        args = ["api", "graphql", "-f", f"query={OPEN_PULLS}", "-f", f"owner={owner}"]
+        args += ["-f", f"name={name}", "--jq", ".data.repository.pullRequests.nodes"]
+        listed = []
+        for pull in json.loads(self.run(args, None)):
+            comments = [rest_comment(c) for c in pull["comments"]["nodes"]]
+            found = brief.find(comments, *self.authors)
+            listed.append(Listed(pull["number"], pull["title"], found and found["body"]))
+        return listed
 
     def approve(self, number: int) -> None:
         self._pr("review", number, "--approve")

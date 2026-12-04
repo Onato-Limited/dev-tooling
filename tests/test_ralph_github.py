@@ -30,7 +30,9 @@ class FakeGh:
         return reply if isinstance(reply, str) else json.dumps({"data": reply})
 
 
-def adapter(gh, board_owner="owner", review_check="claude-review", merge_mode="auto"):
+def adapter(
+    gh, board_owner="owner", review_check="claude-review", merge_mode="auto", inbox_url=None
+):
     return GitHubAdapter(
         "owner/repo",
         board_owner,
@@ -42,6 +44,7 @@ def adapter(gh, board_owner="owner", review_check="claude-review", merge_mode="a
         bot="the-app[bot]",
         merge_mode=merge_mode,
         audit_check="main-audit / audit",
+        inbox_url=inbox_url,
     )
 
 

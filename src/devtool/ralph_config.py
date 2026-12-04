@@ -26,6 +26,7 @@ class Config:
     cleanup_prune: str | None = None
     update_hook: str | None = None
     session_path: str | None = None
+    inbox_url: str | None = None  # where `devtool inbox` is reached; the loop links to its pages
 
 
 def load(path: Path) -> Config:
