@@ -33,6 +33,7 @@ class FakeGitHub:
         self.prs_of = {}  # issue → the open PRs that close it or are on its branch
         self.review_requested = []  # PRs the owner's review was requested on, in order
         self.review_request_fails = {}  # PR → why requesting the owner's review failed
+        self.explain_fails = {}  # PR → why writing its brief's why failed
 
     def board_workflows(self):
         return self.workflows
@@ -89,6 +90,8 @@ class FakeGitHub:
         return f"https://github.com/owner/repo/issues/{issue}#issuecomment-1"
 
     def explain(self, pr, reason, *, overwrite):
+        if failed := self.explain_fails.get(pr):
+            raise GitHubError(failed)
         self.explained.append((pr, reason, overwrite))
         if overwrite or self.whys.get(pr) == NOTHING_YET:
             self.whys[pr] = reason

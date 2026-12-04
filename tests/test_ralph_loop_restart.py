@@ -1,11 +1,12 @@
 """The owner's comment on a PR whose issue a past run left in In review."""
 
+import pytest
 from ralph_fakes import Clock, FakeGitHub, FakeSession
 from test_ralph_loop import loop, pending_run
 from test_ralph_loop_answer import stuck_on
 
 from devtool.brief import NOTHING_YET
-from devtool.ralph import ATTENDED, IN_REVIEW, TODO, Issue
+from devtool.ralph import ATTENDED, IN_REVIEW, TODO, GitHubError, Issue
 
 
 def waiting_from_before(comment=None):
@@ -51,6 +52,18 @@ def test_an_issue_with_the_owners_comment_on_two_of_its_prs_is_taken_back_once()
     assert [c for c in github.comments if c[0] == 7 and "Moved back" in c[1]] == [
         (7, "Moved back to Todo by the Ralph loop: you commented on PR #40.")
     ]
+
+
+def test_an_issue_is_in_todo_before_its_briefs_are_reset_so_a_failed_reset_loses_no_comment():
+    github = waiting_from_before(comment=501)
+    github.prs_of[7] = (40, 41)
+    github.explain_fails[41] = "502 Bad Gateway"
+
+    with pytest.raises(GitHubError, match="502 Bad Gateway"):
+        loop(github, FakeSession(github, {}), clock=Clock())
+
+    assert github.issues[7].status == TODO
+    assert (7, "Moved back to Todo by the Ralph loop: you commented on PR #40.") in github.comments
 
 
 def test_one_whose_owners_comment_is_older_than_its_brief_is_left_in_review():

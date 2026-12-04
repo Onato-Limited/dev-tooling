@@ -376,7 +376,9 @@ class _Loop:
         """A PR the owner has commented on since it stopped for them: its issue goes back to
         Todo, so a resumed session reads the comment and answers or changes the PR. Its briefs'
         why becomes `Nothing yet.`, which leaves the comment older than the brief: a later run
-        doesn't resume for it again, while one made during the session still counts."""
+        doesn't resume for it again, while one made during the session still counts. The issue
+        is in Todo before any brief changes: a brief reset that then fails would otherwise leave
+        the comment older than the brief in an In review issue, and never resumed for."""
         taken = False
         candidates = {**self.watched, **self.asked}
         for pr, issue in candidates.items():
@@ -384,14 +386,14 @@ class _Loop:
             if comment is None or comment in self.answered:
                 continue
             self.answered.add(comment)
-            for each in [p for p, i in candidates.items() if i == issue]:
-                self.github.explain(each, brief.NOTHING_YET, overwrite=True)
             self.no_longer_asked(issue)
             self.stuck.pop(issue, None)
             self.github.set_status(issue, TODO)
             self.github.comment(
                 issue, f"Moved back to Todo by the Ralph loop: you commented on PR #{pr}."
             )
+            for each in [p for p, i in candidates.items() if i == issue]:
+                self.github.explain(each, brief.NOTHING_YET, overwrite=True)
             taken = True
         return taken
 
