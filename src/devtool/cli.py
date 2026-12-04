@@ -17,7 +17,6 @@ from devtool import (
     ralph_command,
     required_checks,
     review_comment,
-    review_local,
     review_prompt,
     review_threads,
     review_verdict,
@@ -43,7 +42,6 @@ COMMANDS = {
     "approval-rerun": approval_rerun,
     "pr": pr_create,
     "inbox": inbox_command,
-    "review": review_local,
 }
 
 

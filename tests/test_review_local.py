@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from devtool import review_local
-from devtool.cli import main as cli_main
 
 WORKFLOW = (
     "on: [pull_request]\njobs:\n  policy:\n"
@@ -122,23 +121,6 @@ def test_the_reviewed_tree_is_heads_commit_not_the_working_tree(branch, claude):
     assert Path(seen.joinpath("args").read_text().splitlines()[2]) != branch
 
 
-def test_the_rules_model_and_effort_come_from_the_base_even_when_the_branch_changes_them(
-    branch, claude
-):
-    seen = claude()
-    (branch / "CODING_STANDARDS.md").write_text("Anything goes.\n")
-    workflow = branch / ".github" / "workflows" / "claude.yml"
-    workflow.write_text(WORKFLOW.replace("claude-opus-5-5", "cheap").replace("low", "max"))
-    git(branch, "commit", "-qam", "Loosen the review")
-
-    review()
-
-    assert seen.joinpath("tree/.review-rules/CODING_STANDARDS.md").read_text() == "Rule 1.\n"
-    args = seen.joinpath("args").read_text().splitlines()
-    assert args[args.index("--model") + 1] == "claude-opus-5-5"
-    assert args[args.index("--effort") + 1] == "low"
-
-
 def test_the_title_body_and_diff_reach_the_reviewer_as_files(branch, claude, tmp_path):
     seen = claude()
     body = tmp_path / "body.md"
@@ -152,20 +134,14 @@ def test_the_title_body_and_diff_reach_the_reviewer_as_files(branch, claude, tmp
     assert "-x = 1\n+x = 2\n" in given.joinpath("diff.patch").read_text()
 
 
-def test_without_a_title_the_reviewer_gets_the_last_commits_subject(branch, claude):
+def test_the_prompt_is_the_pr_reviews_with_the_pr_read_from_the_files(branch, claude):
     seen = claude()
 
     review()
 
     given = seen / "tree" / review_local.INPUT_DIR
-    assert given.joinpath("title.txt").read_text() == "Change x\n"
+    assert given.joinpath("title.txt").read_text() == "Change x\n"  # the last commit's subject
     assert given.joinpath("body.md").read_text() == ""
-
-
-def test_the_prompt_is_the_pr_reviews_with_the_pr_read_from_the_files(branch, claude):
-    seen = claude()
-
-    review()
 
     prompt = seen.joinpath("stdin").read_text()
     tree = seen.joinpath("args").read_text().splitlines()[2]
@@ -177,6 +153,8 @@ def test_the_prompt_is_the_pr_reviews_with_the_pr_read_from_the_files(branch, cl
     assert "1. There is no PR yet." in prompt
     assert "1. `gh pr view" not in prompt
     assert "No earlier review threads." in prompt
+    assert f"The branch is checked out at `{tree}`." in prompt
+    assert "This review runs on the author's machine before the PR is opened." in prompt
 
 
 def test_hard_findings_print_first_and_fail_the_review(branch, claude, capsys):
@@ -184,7 +162,14 @@ def test_hard_findings_print_first_and_fail_the_review(branch, claude, capsys):
         {"path": "app.py", "line": 1, "body": "[Spec] judgement: name it better"},
         {"path": "app.py", "line": 1, "body": "[Standards] hard: no test"},
     ]
-    claude({"verdict": "REQUEST_CHANGES", "summary": "No test.", "comment": "c", "inline": inline})
+    claude(
+        {
+            "verdict": "REQUEST_CHANGES",
+            "summary": "No test.",
+            "comment": "Overall: thin.",
+            "inline": inline,
+        }
+    )
 
     assert review() == 1
 
@@ -192,6 +177,30 @@ def test_hard_findings_print_first_and_fail_the_review(branch, claude, capsys):
     assert out.index("[Standards] hard: no test") < out.index("[Spec] judgement: name it better")
     assert "app.py:1" in out
     assert "No test." in out
+    assert "Overall: thin." in out
+    assert "run devtool review --local again" in out
+
+
+def test_the_diff_rules_model_and_effort_come_from_the_base_not_the_branch(branch, claude):
+    seen = claude()
+    workflow = branch / ".github" / "workflows" / "claude.yml"
+    for rules, model, effort, x in (("Rule 2.", "m2", "medium", 3), ("Anything.", "m3", "max", 4)):
+        (branch / "CODING_STANDARDS.md").write_text(f"{rules}\n")
+        workflow.write_text(
+            WORKFLOW.replace("claude-opus-5-5", model).replace("effort: low", f"effort: {effort}")
+        )
+        (branch / "app.py").write_text(f"x = {x}\n")
+        git(branch, "commit", "-qam", f"x = {x}")
+
+    review("--base", "HEAD~1")
+
+    assert seen.joinpath("tree/.review-rules/CODING_STANDARDS.md").read_text() == "Rule 2.\n"
+    args = seen.joinpath("args").read_text().splitlines()
+    assert args[args.index("--model") + 1] == "m2"
+    assert args[args.index("--effort") + 1] == "medium"
+    diff = seen.joinpath("tree", review_local.INPUT_DIR, "diff.patch").read_text()
+    assert diff.startswith("diff --git a/.github") and "-x = 3\n+x = 4\n" in diff
+    assert "x = 2" not in diff
 
 
 def test_judgement_findings_alone_exit_zero(branch, claude, capsys):
@@ -200,13 +209,6 @@ def test_judgement_findings_alone_exit_zero(branch, claude, capsys):
 
     assert review() == 0
     assert "[Spec] judgement: name it better" in capsys.readouterr().out
-
-
-def test_it_is_a_devtool_command(branch, claude, monkeypatch):
-    monkeypatch.setattr(review_local, "gh_runner", lambda run: gh)
-    claude()
-
-    assert cli_main(["review", "--local"]) == 0
 
 
 def test_its_worktree_and_temp_files_are_removed_afterwards(branch, claude, tmp_path, monkeypatch):
