@@ -148,8 +148,14 @@ jobs:
         env:
           OUTPUT: ${{ steps.fallback.outputs.structured_output || steps.review.outputs.structured_output }}
           EXECUTION_FILE: ${{ steps.fallback.outputs.execution_file || steps.review.outputs.execution_file }}
-        # The action can skip itself and still succeed, leaving no run behind.
+          FALLBACK_OUTCOME: ${{ steps.fallback.outcome }}
+          FALLBACK_MODEL: ${{ inputs.fallback-model }}
+        # The action can skip itself and still succeed, leaving no run behind. What follows
+        # explains the first model's failure; the fallback's, when it failed too, is named here.
         run: |
+          if [ "$FALLBACK_OUTCOME" = failure ]; then
+            echo "The fallback review on $FALLBACK_MODEL failed too: the Review on the fallback model step's log says why."
+          fi
           if [ -z "$EXECUTION_FILE" ]; then
             echo "Review: Claude did not run, so there is no review. The Review step's log says"
             echo "why. Most often the Claude GitHub App is not installed on this repository, or"

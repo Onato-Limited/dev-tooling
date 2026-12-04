@@ -1,6 +1,7 @@
 """claude-review's fallback: a second model reviews when the first gives no verdict."""
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -109,6 +110,41 @@ def test_the_comment_and_verdict_read_the_review_that_answered(name, review, fal
 
     output = evaluate(expr(env["OUTPUT"]), given)
     assert (output, evaluate(expr(env["EXECUTION_FILE"]), given)) == read
+
+
+def verdict_says(tmp_path, outcome, execution_file="/a"):
+    """What the verdict step prints, run with `uv` stubbed, after a fallback with `outcome`."""
+    verdict = step("Fail unless the review approves")
+    given = context("claude-opus-5-5", fallback_run={}) | {
+        "steps": {**context()["steps"], "fallback": {"outcome": outcome, "outputs": {}}}
+    }
+    env = {key: str(evaluate(expr(value), given) or "") for key, value in verdict["env"].items()}
+    stub = tmp_path / "uv"
+    stub.write_text("#!/bin/sh\necho verdict read\n")
+    stub.chmod(0o755)
+    env |= {"EXECUTION_FILE": execution_file, "RUNNER_TEMP": str(tmp_path)}
+    env |= {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+    done = subprocess.run(["bash", "-c", verdict["run"]], env=env, capture_output=True, text=True)
+    return done.stdout
+
+
+@pytest.mark.parametrize("execution_file", ["/a", ""])
+def test_when_the_fallback_failed_too_the_verdict_names_its_model_and_its_log(
+    tmp_path, execution_file
+):
+    said = verdict_says(tmp_path, "failure", execution_file)
+
+    assert (
+        "The fallback review on claude-opus-5-5 failed too: the Review on the fallback model "
+        "step's log says why." in said
+    )
+
+
+@pytest.mark.parametrize("outcome", ["success", "skipped"])
+def test_a_fallback_that_didnt_fail_isnt_mentioned(tmp_path, outcome):
+    said = verdict_says(tmp_path, outcome)
+
+    assert said == "verdict read\n"
 
 
 def test_the_comment_is_posted_when_either_review_ran():
