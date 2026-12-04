@@ -45,7 +45,7 @@ class NoDevices:
 def from_home(entry: str) -> Path | None:
     """`~` or `~/…` from the home directory. `~name` isn't expanded: it stays from the checkout."""
     if entry == "~" or entry.startswith("~/"):
-        return Path.home() / entry[2:]
+        return Path.home() / entry[1:].lstrip("/")
     return None
 
 
