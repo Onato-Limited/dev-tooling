@@ -7,8 +7,9 @@ import pytest
 from devtool.review_threads import QueryError, gh_graphql, main
 
 FIX = (
-    "  Resolve every thread before the PR merges. Reply to a judgement finding saying whether it "
-    "was taken or left, then resolve it.\n"
+    "  Resolve every thread before the PR merges. Fix a hard finding with a commit, then reply "
+    "and resolve it. A judgement finding can be fixed, or declined with a reply saying why, then "
+    "resolved.\n"
 )
 
 
@@ -17,8 +18,12 @@ def person(login):
     return {"__typename": "Bot" if login == "claude" else "User", "login": login}
 
 
+FOUND = "2026-12-05T01:00:00Z"  # when a fake thread's finding was posted
+BEFORE, AFTER = "2026-12-05T00:00:00Z", "2026-12-05T02:00:00Z"
+
+
 def thread(path, line, author, body, resolved=False, outdated=False, url="https://x/1", replies=()):
-    first = {"author": person(author), "body": body, "url": url}
+    first = {"author": person(author), "body": body, "url": url, "createdAt": FOUND}
     others = [{"author": person(who), "body": text, "url": url} for who, text in replies]
     return {
         "isResolved": resolved,
@@ -29,11 +34,15 @@ def thread(path, line, author, body, resolved=False, outdated=False, url="https:
     }
 
 
-def pages(*pages):
-    """A fake GraphQL client serving `pages` of threads in order, recording each call."""
+def pages(*pages, head=AFTER):
+    """A fake GraphQL client serving `pages` of threads in order, recording each call, and a head
+    commit made at `head`."""
     calls = []
 
     def query(text, variables):
+        if "reviewThreads" not in text:
+            commit = {"commit": {"committedDate": head}}
+            return {"repository": {"pullRequest": {"commits": {"nodes": [commit]}}}}
         calls.append(variables)
         index = len(calls) - 1
         more = index + 1 < len(pages)
@@ -89,6 +98,44 @@ def test_an_answered_judgement_thread_blocks_until_it_is_resolved(capsys):
         "Review threads: 1 blocking on PR #12.\n"
         "  w.yml:3  claude: [Spec] judgement: maybe guard the branch  https://x/3\n" + FIX
     )
+
+
+def test_a_resolved_judgement_thread_whose_reply_declines_it_passes_with_no_commit(capsys):
+    declined = thread(
+        "a.py",
+        3,
+        "claude",
+        "[Spec] judgement: rename it",
+        resolved=True,
+        replies=[("onato", "Not applying it: the name matches the issue's wording.")],
+    )
+
+    assert run(pages([declined], head=BEFORE)) == 0
+    assert capsys.readouterr().out == "Review threads: none unresolved on PR #12.\n"
+
+
+def test_a_resolved_hard_thread_with_no_commit_after_it_fails(capsys):
+    hard = thread(
+        "a.py", 3, "claude", "[Standards] hard: no test", resolved=True, url="https://x/5"
+    )
+
+    assert run(pages([hard], head=BEFORE)) == 1
+    assert capsys.readouterr().out == (
+        "Review threads: 1 blocking on PR #12.\n"
+        "  a.py:3 (resolved, no commit since)  claude: [Standards] hard: no test  https://x/5\n"
+        + FIX
+    )
+    assert run(pages([hard], head=FOUND)) == 1
+    assert run(pages([hard], head=AFTER)) == 0
+
+
+def test_an_untagged_resolved_thread_counts_as_hard(capsys):
+    question = thread("a.py", 3, "onato", "Why not a set?", resolved=True)
+    quoting = thread("a.py", 4, "onato", "As it said, [Spec] judgement: rename", resolved=True)
+
+    assert run(pages([question], head=BEFORE)) == 1
+    assert run(pages([quoting], head=BEFORE)) == 1
+    assert run(pages([question, quoting], head=AFTER)) == 0
 
 
 def test_resolved_threads_or_none_at_all_pass(capsys):

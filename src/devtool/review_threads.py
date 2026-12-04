@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -18,10 +19,18 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
           isOutdated
           path
           line
-          comments(first: 100) { nodes { author { __typename login } body url } }
+          comments(first: 100) { nodes { author { __typename login } body url createdAt } }
         }
       }
     }
+  }
+}
+"""
+
+HEAD_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { commits(last: 1) { nodes { commit { committedDate } } } }
   }
 }
 """
@@ -31,9 +40,12 @@ Query = Callable[[str, dict], dict]
 # The Claude app. A user account can have the same login, so the author must also be a Bot.
 REVIEWER = "claude"
 FIX = (
-    "  Resolve every thread before the PR merges. Reply to a judgement finding saying whether it "
-    "was taken or left, then resolve it."
+    "  Resolve every thread before the PR merges. Fix a hard finding with a commit, then reply "
+    "and resolve it. A judgement finding can be fixed, or declined with a reply saying why, then "
+    "resolved."
 )
+# The review's label for a finding that may be declined, as review_prompt.md has it begin.
+JUDGEMENT = re.compile(r"\[[^\]\n]+\] judgement:")
 
 
 class QueryError(Exception):
@@ -76,15 +88,32 @@ def by_reviewer(comment: dict, reviewers: tuple[str, ...]) -> bool:
     return author.get("__typename") == "Bot" and author.get("login") in reviewers
 
 
-def blocking(thread: dict) -> bool:
-    """Whether the thread holds up the merge: every unresolved one does."""
-    return not thread["isResolved"]
+def head_committed(repo: str, pr: int, query: Query) -> str:
+    """When the PR's head commit was made, as GitHub's ISO 8601 UTC timestamp."""
+    owner, name = repo.split("/", 1)
+    data = query(HEAD_QUERY, {"owner": owner, "name": name, "number": pr})
+    return data["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"]["committedDate"]
+
+
+def unfixed(thread: dict, head: str) -> bool:
+    """A resolved hard finding with no commit after it: only a judgement finding can be resolved
+    by a reply alone. A comment without the judgement label counts as hard."""
+    first = thread["comments"]["nodes"][0]
+    return not JUDGEMENT.match(first["body"]) and head <= first["createdAt"]
+
+
+def blocking(thread: dict, head: str) -> bool:
+    """Whether the thread holds up the merge: an unresolved one, or a hard one resolved with no
+    commit since."""
+    return not thread["isResolved"] or unfixed(thread, head)
 
 
 def describe(thread: dict) -> str:
     where = f"{thread['path']}:{thread['line']}" if thread["line"] else f"{thread['path']}"
     if thread["isOutdated"]:
         where += " (outdated)"
+    if thread["isResolved"]:
+        where += " (resolved, no commit since)"
     first = thread["comments"]["nodes"][0]
     line = (first["body"].splitlines() or [""])[0]
     if len(line) > 80:
@@ -100,6 +129,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
 
     try:
         found = threads(args.repo, args.pr, query)
+        head = head_committed(args.repo, args.pr, query)
     except QueryError as error:
         print(f"Review threads: can't read PR #{args.pr}'s threads: {error}")
         print(
@@ -107,7 +137,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
             "this job."
         )
         return 1
-    blocked = [t for t in found if blocking(t)]
+    blocked = [t for t in found if blocking(t, head)]
     if not blocked:
         print(f"Review threads: none unresolved on PR #{args.pr}.")
         return 0

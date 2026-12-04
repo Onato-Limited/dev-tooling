@@ -90,6 +90,9 @@ class FakeForge:
         return (WORKFLOWS / Path(path).name).read_text()
 
     def query(self, text, variables):
+        if "reviewThreads" not in text:  # the head commit
+            commit = {"commit": {"committedDate": "2026-12-05T00:00:00Z"}}
+            return {"repository": {"pullRequest": {"commits": {"nodes": [commit]}}}}
         return {
             "repository": {
                 "pullRequest": {
