@@ -20,10 +20,27 @@ STALE = "This form is out of date, or wasn't sent from this page. Open the page 
 
 
 @dataclass(frozen=True)
+class Check:
+    name: str
+    state: str  # as GitHub words it, lowercased: success, failure, in_progress, …
+    url: str
+
+
+@dataclass(frozen=True)
 class Pull:
     title: str
     url: str
     brief: str | None  # the brief comment's text, if the PR has one
+    checks: tuple[Check, ...] = ()
+
+
+@dataclass(frozen=True)
+class Listed:
+    """An open PR, as the list at `/` sees it."""
+
+    number: int
+    title: str
+    brief: str | None
 
 
 @dataclass(frozen=True)
@@ -37,6 +54,7 @@ class GitHub(Protocol):
     """Each method raises `devtool.ralph.GitHubError` when GitHub refuses; the page shows it."""
 
     def pull(self, number: int) -> Pull: ...
+    def open_pulls(self) -> list[Listed]: ...
     def approve(self, number: int) -> None: ...  # the owner's approving review
     def comment(self, number: int, text: str) -> None: ...  # the owner's PR comment
 
@@ -62,9 +80,12 @@ class Inbox:
             raise ValueError("the page's token is empty: a post with no token would then pass")
         self.github = github
         self.token = token
+        self.repo = repo
         self.path = re.compile(rf"/{re.escape(repo)}/pull/([0-9]{{1,10}})")
 
     def get(self, path: str) -> Response:
+        if path == "/":
+            return self._shown(lambda: Response(200, self._list()))
         return self._answer(path, lambda number: Response(200, self._page(path, number)))
 
     def post(self, path: str, form: dict[str, str]) -> Response:
@@ -85,16 +106,31 @@ class Inbox:
         found = self.path.fullmatch(path)
         if not found:
             return message(404, "There is no page here. A PR's page is /<owner>/<repo>/pull/<n>.")
+        return self._shown(lambda: act(int(found[1])))
+
+    def _shown(self, act) -> Response:
         try:
-            return act(int(found[1]))
+            return act()
         except GitHubError as error:
             return message(502, f"GitHub said no: {error}")
+
+    def _list(self) -> str:
+        pulls = self.github.open_pulls()
+        waiting = [pull for pull in pulls if pull.brief and brief.needs_owner(pull.brief)]
+        items = "\n".join(
+            f'<li><a href="/{escape(self.repo)}/pull/{pull.number}">{escape(pull.title)}</a>: '
+            f"{escape(brief.parse(pull.brief).sections.get(brief.HEADINGS[0], ''))}</li>"
+            for pull in waiting
+        )
+        content = f"<ul>\n{items}\n</ul>" if waiting else "<p>Nothing needs you.</p>"
+        return document(f"{self.repo}: what needs you", f"<h1>What needs you</h1>\n{content}")
 
     def _page(self, path: str, number: int) -> str:
         pull = self.github.pull(number)
         parts = [
             f"<h1>{escape(pull.title)}</h1>",
             f'<p><a href="{escape(pull.url)}">PR #{number} on GitHub</a></p>',
+            self._checks(pull.checks),
         ]
         parsed = brief.parse(pull.brief) if pull.brief is not None else None
         if parsed is None:
@@ -114,3 +150,13 @@ class Inbox:
             "<button>Send</button>\n</form>",
         ]
         return document(pull.title, "\n".join(parts))
+
+    @staticmethod
+    def _checks(checks: tuple[Check, ...]) -> str:
+        if not checks:
+            return "<p>No checks have run.</p>"
+        items = "".join(
+            f'<li><a href="{escape(c.url)}">{escape(c.name)}</a>: {escape(c.state)}</li>'
+            for c in checks
+        )
+        return f'<ul class="checks">{items}</ul>'

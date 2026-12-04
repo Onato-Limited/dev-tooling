@@ -73,6 +73,7 @@ def assemble(
         bot=f"{config.app_slug}[bot]",
         merge_mode=config.merge_mode,
         audit_check=config.audit_check,
+        inbox_url=config.inbox_url,
     )
     session_path = config.session_path and ":".join(
         str(from_home(entry) or repo / entry) for entry in config.session_path.split(":")

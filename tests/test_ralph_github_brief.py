@@ -55,6 +55,32 @@ def test_explain_gives_a_pr_without_a_brief_one_holding_the_reason(overwrite):
     )
 
 
+PAGE = "https://mac.tail1234.ts.net/owner/repo/pull/40"
+
+
+@pytest.mark.parametrize(
+    "inbox_url", ["https://mac.tail1234.ts.net", "https://mac.tail1234.ts.net/"]
+)
+@pytest.mark.parametrize("comments", [comment_lines(by_bot), ""])
+def test_with_an_inbox_url_explain_still_writes_the_brief_and_gives_the_prs_page(
+    inbox_url, comments
+):
+    gh = FakeGh(comments, "u\n")
+
+    url = adapter(gh, inbox_url=inbox_url).explain(40, "needs a human: x", overwrite=True)
+
+    assert url == PAGE
+    assert gh.calls[1][1].startswith("<!-- devtool:brief -->\n## Why this needs you\nneeds a")
+
+
+def test_with_an_inbox_url_a_brief_its_session_wrote_is_linked_by_its_page():
+    gh = FakeGh(comment_lines(by_bot))
+
+    url = adapter(gh, inbox_url="https://mac.tail1234.ts.net").explain(40, "x", overwrite=False)
+
+    assert url == PAGE
+
+
 def test_a_marker_comment_from_someone_else_is_not_the_brief():
     ghost = {**by_bot, "user": None}  # a deleted account's comment
     gh = FakeGh(comment_lines(ghost, {**by_bot, "user": {"login": "a-stranger"}}), "u\n")

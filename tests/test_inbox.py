@@ -1,6 +1,6 @@
 import pytest
 
-from devtool.inbox import Inbox, Pull, Response
+from devtool.inbox import Check, Inbox, Listed, Pull, Response
 from devtool.ralph import GitHubError
 
 BRIEF = """<!-- devtool:brief -->
@@ -25,16 +25,23 @@ TOKEN = "page-token"
 
 
 class FakeGitHub:
-    def __init__(self, body=BRIEF, fails=None):
+    def __init__(self, body=BRIEF, fails=None, listed=(), checks=()):
         self.body = body
         self.fails = fails
+        self.listed = list(listed)
+        self.checks = tuple(checks)
         self.approved = []
         self.comments = []
 
     def pull(self, number):
         if self.fails:
             raise GitHubError(self.fails)
-        return Pull("Sessions <per device>", URL, self.body)
+        return Pull("Sessions <per device>", URL, self.body, self.checks)
+
+    def open_pulls(self):
+        if self.fails:
+            raise GitHubError(self.fails)
+        return self.listed
 
     def approve(self, number):
         self.pull(number)
@@ -133,7 +140,65 @@ def test_a_post_without_the_pages_token_is_refused_and_posts_nothing(form):
     assert (github.approved, github.comments) == ([], [])
 
 
-OTHER_PATHS = ["/", "/other/repo/pull/40", "/owner/repo/pull/x", PATH + "/files"]
+def test_a_prs_page_shows_each_checks_state_linked_to_its_run():
+    checks = [
+        Check("lint", "success", "https://ci.example/1"),
+        Check("claude / review", "in_progress", "https://ci.example/2?a=1&b=<2>"),
+    ]
+
+    body = inbox(FakeGitHub(checks=checks)).get(PATH).body
+
+    assert (
+        '<ul class="checks"><li><a href="https://ci.example/1">lint</a>: success</li>'
+        '<li><a href="https://ci.example/2?a=1&amp;b=&lt;2&gt;">claude / review</a>: in_progress'
+        "</li></ul>"
+    ) in body
+
+
+def test_a_pr_with_no_checks_says_so():
+    assert "<p>No checks have run.</p>" in inbox().get(PATH).body
+
+
+def why(text):
+    return BRIEF.replace("`size` fails: 520 lines.", text)
+
+
+def test_the_list_shows_each_pr_that_needs_the_owner_with_why_linked_to_its_page():
+    listed = [
+        Listed(40, "Sessions <per device>", BRIEF),
+        Listed(41, "Done already", why("Nothing yet.")),
+        Listed(42, "No brief", None),
+        Listed(43, "Tokens", why("Which <store>?")),
+    ]
+
+    page = inbox(FakeGitHub(listed=listed)).get("/")
+
+    assert page.status == 200
+    assert (
+        '<li><a href="/owner/repo/pull/40">Sessions &lt;per device&gt;</a>: '
+        "`size` fails: 520 lines.</li>\n"
+        '<li><a href="/owner/repo/pull/43">Tokens</a>: Which &lt;store&gt;?</li>'
+    ) in page.body
+    assert "pull/41" not in page.body and "pull/42" not in page.body
+
+
+@pytest.mark.parametrize("nothing", ["Nothing yet.", "Nothing yet", "nothing YET.\n"])
+def test_a_brief_whose_why_is_nothing_yet_is_not_listed(nothing):
+    page = inbox(FakeGitHub(listed=[Listed(41, "Done", why(nothing))])).get("/")
+
+    assert "pull/41" not in page.body
+    assert "<p>Nothing needs you.</p>" in page.body
+
+
+def test_a_brief_without_a_why_section_is_listed_so_it_isnt_missed():
+    listed = [Listed(44, "Odd", "<!-- devtool:brief -->\n## Summary\nNo why.\n")]
+
+    body = inbox(FakeGitHub(listed=listed)).get("/").body
+
+    assert '<li><a href="/owner/repo/pull/44">Odd</a>: </li>' in body
+
+
+OTHER_PATHS = ["/other/repo/pull/40", "/owner/repo/pull/x", PATH + "/files"]
 # A number past the 10-digit bound, one too long for int(), and digits that aren't ASCII.
 OTHER_PATHS += ["/owner/repo/pull/" + "4" * n for n in (11, 5000)] + ["/owner/repo/pull/４０"]
 
@@ -147,11 +212,19 @@ def test_any_other_path_is_not_found(path):
     assert github.approved == []
 
 
+def test_a_post_to_the_list_is_not_found():
+    github = FakeGitHub()
+
+    assert inbox(github).post("/", {"token": TOKEN, "action": "approve"}).status == 404
+    assert github.approved == []
+
+
 def test_a_github_error_is_shown_not_raised():
     github = FakeGitHub(fails="gh pr view 40: no pull requests found <for 40>")
 
     for answer in (
         inbox(github).get(PATH),
+        inbox(github).get("/"),
         inbox(github).post(PATH, {"token": TOKEN, "action": "approve"}),
     ):
         assert answer.status == 502

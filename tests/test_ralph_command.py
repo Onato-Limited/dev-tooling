@@ -15,7 +15,7 @@ from devtool.ralph_wiring import CommandDevices, DevicesError
 CONFIG = Config(
     app_id="1", installation_id="2", app_slug="some-app", board_owner="someone", board_number=3,
     merge_mode="label", review_check="review / claude", audit_check="audit / main",
-    update_hook="scripts/after-merge",
+    update_hook="scripts/after-merge", inbox_url="https://mac.tail1234.ts.net",
 )  # fmt: skip
 REQUIRED = (
     "app_id=1\ninstallation_id=2\napp_slug=some-app\nboard_owner=someone\nboard_number=3\n"
@@ -57,6 +57,7 @@ def test_the_adapter_and_session_are_built_from_the_config_and_what_github_says(
     assert github.branch_prefix == session.branch_prefix == "someone"
     assert github.approver == session.approver == "The-Owner"
     assert github.bot == "some-app[bot]"
+    assert github.inbox_url == "https://mac.tail1234.ts.net"
 
 
 def test_the_check_before_the_loop_mints_a_token(tmp_path):

@@ -5,13 +5,13 @@ import pytest
 from test_ralph_github import FakeGh
 
 from devtool import inbox_command
-from devtool.inbox import Pull, Response
+from devtool.inbox import Check, Listed, Pull, Response
 from devtool.inbox_command import GhGitHub, handler, server
 from devtool.ralph import GitHubError
 
 BRIEF = "<!-- devtool:brief -->\n## Why this needs you\nNothing yet.\n"
 URL = "https://github.com/owner/repo/pull/40"
-VIEW = json.dumps({"title": "Sessions per device", "url": URL})
+VIEW = json.dumps({"title": "Sessions per device", "url": URL, "statusCheckRollup": []})
 COMMENTS = ["api", "--paginate", "repos/owner/repo/issues/40/comments", "--jq", ".[]"]
 
 
@@ -28,7 +28,7 @@ def test_a_prs_title_url_and_brief_are_read_through_gh():
 
     assert github(gh).pull(40) == Pull("Sessions per device", URL, BRIEF)
     assert gh.calls == [
-        (["pr", "view", "40", "-R", "owner/repo", "--json", "title,url"], None),
+        (["pr", "view", "40", "-R", "owner/repo", "--json", "title,url,statusCheckRollup"], None),
         (COMMENTS, None),
     ]
 
@@ -43,6 +43,60 @@ def test_the_owners_marker_comment_is_a_brief():
     gh = FakeGh(VIEW, said("the-owner"))
 
     assert github(gh).pull(40).brief == BRIEF
+
+
+def test_a_prs_checks_are_read_from_its_status_rollup():
+    rollup = [
+        {"__typename": "CheckRun", "name": "lint", "status": "COMPLETED",
+         "conclusion": "SUCCESS", "detailsUrl": "https://ci.example/1"},
+        {"__typename": "CheckRun", "name": "claude / review", "status": "IN_PROGRESS",
+         "conclusion": "", "detailsUrl": "https://ci.example/2"},
+        {"__typename": "StatusContext", "context": "deploy", "state": "PENDING",
+         "targetUrl": None},
+    ]  # fmt: skip
+    view = json.dumps({"title": "T", "url": URL, "statusCheckRollup": rollup})
+    gh = FakeGh(view, said("the-app[bot]"))
+
+    assert github(gh).pull(40).checks == (
+        Check("lint", "success", "https://ci.example/1"),
+        Check("claude / review", "in_progress", "https://ci.example/2"),
+        Check("deploy", "pending", ""),
+    )
+    assert gh.calls[0][0][-1] == "title,url,statusCheckRollup"
+
+
+def node(number, *comments):
+    return {
+        "number": number,
+        "title": f"PR {number}",
+        "comments": {"nodes": [{"body": body, "author": author} for author, body in comments]},
+    }
+
+
+BOT = {"__typename": "Bot", "login": "the-app"}
+OWNER = {"__typename": "User", "login": "the-owner"}
+STRANGER = {"__typename": "User", "login": "a-stranger"}
+
+
+def test_open_prs_and_their_briefs_come_from_one_graphql_call():
+    nodes = [
+        node(40, (STRANGER, "Hi"), (BOT, BRIEF)),
+        node(41, (OWNER, BRIEF + "Mine.")),
+        node(42, (STRANGER, BRIEF), (None, BRIEF)),
+        node(43),
+    ]
+    gh = FakeGh(json.dumps(nodes))
+
+    assert github(gh).open_pulls() == [
+        Listed(40, "PR 40", BRIEF),
+        Listed(41, "PR 41", BRIEF + "Mine."),
+        Listed(42, "PR 42", None),
+        Listed(43, "PR 43", None),
+    ]
+    (args, stdin), = gh.calls  # fmt: skip
+    assert args[:2] == ["api", "graphql"] and stdin is None
+    assert {"-f", "owner=owner", "name=repo"} <= set(args)
+    assert args[-2:] == ["--jq", ".data.repository.pullRequests.nodes"]
 
 
 def test_approve_and_comment_go_through_gh_as_the_owner():
