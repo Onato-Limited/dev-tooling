@@ -155,8 +155,13 @@ class Inbox:
     def _checks(checks: tuple[Check, ...]) -> str:
         if not checks:
             return "<p>No checks have run.</p>"
-        items = "".join(
-            f'<li><a href="{escape(c.url)}">{escape(c.name)}</a>: {escape(c.state)}</li>'
-            for c in checks
-        )
+        items = "".join(f"<li>{Inbox._linked(c)}: {escape(c.state)}</li>" for c in checks)
         return f'<ul class="checks">{items}</ul>'
+
+    @staticmethod
+    def _linked(check: Check) -> str:
+        # Whoever posted the check chose its URL, and a `javascript:` link would run in a page
+        # that approves as the owner.
+        if not check.url.startswith(("https://", "http://")):
+            return escape(check.name)
+        return f'<a href="{escape(check.url)}">{escape(check.name)}</a>'

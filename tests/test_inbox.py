@@ -155,6 +155,20 @@ def test_a_prs_page_shows_each_checks_state_linked_to_its_run():
     ) in body
 
 
+@pytest.mark.parametrize(
+    "url", ["javascript:alert(1)", " javascript:alert(1)", "data:text/html,x", "/relative", ""]
+)
+def test_a_check_whose_url_isnt_http_is_shown_unlinked(url):
+    checks = [Check("lint", "failure", url), Check("plain", "success", "http://ci.example/3")]
+
+    body = inbox(FakeGitHub(checks=checks)).get(PATH).body
+
+    assert (
+        '<ul class="checks"><li>lint: failure</li>'
+        '<li><a href="http://ci.example/3">plain</a>: success</li></ul>'
+    ) in body
+
+
 def test_a_pr_with_no_checks_says_so():
     assert "<p>No checks have run.</p>" in inbox().get(PATH).body
 
