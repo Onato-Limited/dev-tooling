@@ -77,6 +77,14 @@ def test_a_session_path_entry_starting_with_a_tilde_is_from_home(tmp_path, monke
     assert built.session.session_path == f"/home/someone/bin:/home/someone:{tmp_path}/tools/bin"
 
 
+def test_a_doubled_slash_after_the_tilde_is_still_from_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", "/home/someone")
+
+    built = parts(tmp_path, replace(CONFIG, session_path="~//bin"))
+
+    assert built.session.session_path == "/home/someone/bin"
+
+
 def test_a_session_path_entry_naming_another_user_is_from_the_checkout(tmp_path):
     built = parts(tmp_path, replace(CONFIG, session_path="~nobody-here/bin"))
 
