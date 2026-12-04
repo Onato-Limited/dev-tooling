@@ -249,7 +249,7 @@ class _Loop:
             # no longer wait for an answer.
             in_review = {i.number for i in issues if i.is_open and i.status == IN_REVIEW}
             self.asked = {pr: n for pr, n in self.asked.items() if n in in_review}
-            stop = self.step(next_issue(issues))
+            stop = self.step(self.next_open(issues))
             self.prune_devices()
             if stop is not None:
                 return self.stop_message(stop.headline)
@@ -485,14 +485,29 @@ class _Loop:
 
     def move_closed_to_done(self, issues: list[Issue]) -> None:
         for closed in [i for i in issues if not i.is_open and i.status != DONE]:
-            self.github.set_status(closed.number, DONE)
-            self.fixed.append(closed.number)
+            self.done(closed)
+
+    def done(self, closed: Issue) -> Issue:
+        self.github.set_status(closed.number, DONE)
+        self.fixed.append(closed.number)
+        return replace(closed, is_open=False, status=DONE)
+
+    def next_open(self, issues: list[Issue]) -> Issue | None:
+        """The next issue to take, asked live: the milestone read can show an issue just closed
+        as still open, and a session on a closed issue is wasted."""
+        while (issue := next_issue(issues)) and not self.github.is_open(issue.number):
+            issues = [self.done(i) if i == issue else i for i in issues]
+        return issue
 
     def release_in_review(self, issues: list[Issue]) -> list[Issue]:
         """Moves back to Todo each In-review issue nothing holds; the ones stuck this run stay."""
         released = []
         for issue in issues:
-            if self.nothing_holds(issue) and self.remove_worktree(issue.number):
+            if not self.nothing_holds(issue):
+                pass
+            elif not self.github.is_open(issue.number):  # closed since the milestone was read
+                issue = self.done(issue)
+            elif self.remove_worktree(issue.number):
                 self.github.set_status(issue.number, TODO)
                 self.github.comment(
                     issue.number, "Moved back to Todo by the Ralph loop: nothing holds it any more."

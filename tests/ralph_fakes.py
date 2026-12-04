@@ -30,6 +30,8 @@ class FakeGitHub:
         self.explained = []  # (PR, reason, whether the loop wrote it) for each brief given a why
         self.review_requested = []  # PRs the owner's review was requested on, in order
         self.review_request_fails = {}  # PR → why requesting the owner's review failed
+        self.closed_since_read = set()  # issues closed after the milestone was read: stale there
+        self.live_checks = []  # issues whose live state was asked, in order
 
     def board_workflows(self):
         return self.workflows
@@ -56,7 +58,8 @@ class FakeGitHub:
         return issue in self.open_prs
 
     def is_open(self, issue):
-        return self.issues[issue].is_open
+        self.live_checks.append(issue)
+        return self.issues[issue].is_open and issue not in self.closed_since_read
 
     def failed_audit(self):
         return self.audit_failed
