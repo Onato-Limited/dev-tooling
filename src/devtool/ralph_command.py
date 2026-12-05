@@ -59,6 +59,7 @@ def assemble(
     environ: dict[str, str],
     *,
     tokens: SessionTokens,
+    local_ci: bool = False,
 ) -> Parts:
     """The loop's parts for the project checked out at `repo`; `gh` is the owner's login."""
     prefix, login = branch_prefix(run, repo), approver(gh)
@@ -75,6 +76,7 @@ def assemble(
         merge_mode=config.merge_mode,
         audit_check=config.audit_check,
         inbox_url=config.inbox_url,
+        local_ci=local_ci,
     )
     say = progress(datetime.now, sys.stdout)
     session_path = config.session_path and ":".join(
@@ -126,7 +128,7 @@ def branch_prefix(run: Runner, repo: Path) -> str:
     )
 
 
-def live(config: Config, repo: Path) -> Parts:
+def live(config: Config, repo: Path, local_ci: bool) -> Parts:
     def sign(data: bytes) -> bytes:
         # The key is read from the keychain only when a token is minted, so a dry run needs none.
         return openssl_signer(keychain_key(config.app_slug, subprocess.run), subprocess.run)(data)
@@ -135,7 +137,14 @@ def live(config: Config, repo: Path) -> Parts:
     tokens = Tokens(config.app_id, config.installation_id, sign, post, time.time)
     gh = gh_runner(subprocess.run, time.sleep, progress(datetime.now, sys.stdout))
     return assemble(
-        config, repo, gh, subprocess.run, subprocess.Popen, dict(os.environ), tokens=tokens
+        config,
+        repo,
+        gh,
+        subprocess.run,
+        subprocess.Popen,
+        dict(os.environ),
+        tokens=tokens,
+        local_ci=local_ci,
     )
 
 
@@ -144,7 +153,7 @@ def main(
     stdin: TextIO = sys.stdin,
     *,
     repo: Path | None = None,
-    connect: Callable[[Config, Path], Parts] = live,
+    connect: Callable[[Config, Path, bool], Parts] = live,
 ) -> int:
     parser = argparse.ArgumentParser(prog="devtool ralph", description=__doc__)
     parser.add_argument("--milestone", type=int, required=True, help="the parent issue")
@@ -152,12 +161,17 @@ def main(
     parser.add_argument(
         "--max-iterations", type=int, default=3, help="sessions to start at most; 0 for no cap"
     )
+    parser.add_argument(
+        "--local-ci",
+        action="store_true",
+        help="for when Actions can't run: count the PRs' local-ci runs, not their check runs",
+    )
     args = parser.parse_args(argv)
     repo = repo or Path.cwd()
     parts = None
     try:
         config = load(repo / ".ralph" / "config")
-        parts = connect(config, repo)
+        parts = connect(config, repo, args.local_ci)
         if args.dry_run:
             print(dry_run(args.milestone, parts.github))
             return 0

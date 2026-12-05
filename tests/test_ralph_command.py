@@ -154,8 +154,9 @@ class Connect:
     def __init__(self, built=None, fails=None):
         self.built, self.fails, self.calls = built, fails, 0
 
-    def __call__(self, config, repo):
+    def __call__(self, config, repo, local_ci):
         self.calls += 1
+        self.local_ci = local_ci
         if self.fails:
             raise self.fails
         return self.built
@@ -297,7 +298,7 @@ def test_a_live_run_mints_as_the_configured_app_reading_its_key_only_to_sign(tmp
     signer = lambda key, run: lambda data: f"{key} signed {data.decode()}".encode()  # noqa: E731
     monkeypatch.setattr(ralph_command, "openssl_signer", signer)
 
-    ralph_command.live(CONFIG, tmp_path)
+    ralph_command.live(CONFIG, tmp_path, False)
 
     tokens = built["tokens"]
     assert (tokens.app_id, tokens.installation_id, read) == ("1", "2", [])
@@ -358,9 +359,27 @@ def test_a_live_run_retries_githubs_5xx_answers_with_a_real_sleep_and_says_each(
         ralph_command, "gh_runner", lambda run, sleep=None, say=None: given.append((sleep, say))
     )
 
-    ralph_command.live(CONFIG, tmp_path)
+    ralph_command.live(CONFIG, tmp_path, False)
     [(sleep, say)] = given
     say("gh api graphql failed with HTTP 504")
 
     assert sleep == ralph_command.time.sleep
     assert re.fullmatch(r"\d\d:\d\d gh api graphql failed with HTTP 504\n", capsys.readouterr().out)
+
+
+def test_the_adapter_counts_local_runs_only_in_local_mode(tmp_path):
+    assert parts(tmp_path).github.local_ci is False
+    local = assemble(
+        CONFIG, tmp_path, gh, git_identity(), subprocess.Popen, {}, tokens=None, local_ci=True
+    )
+    assert local.github.local_ci is True
+
+
+@pytest.mark.parametrize(("argv", "local_ci"), [([], False), (["--local-ci"], True)])
+def test_local_ci_puts_the_loop_in_local_mode(tmp_path, argv, local_ci):
+    config_file(tmp_path)
+    connect = Connect(Parts(FakeGitHub([Issue(7, TODO)]), None, NoDevices(), None, improves=False))
+
+    main(["--milestone", "2", "--dry-run", *argv], repo=tmp_path, connect=connect)
+
+    assert connect.local_ci is local_ci

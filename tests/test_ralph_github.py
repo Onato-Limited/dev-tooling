@@ -31,7 +31,12 @@ class FakeGh:
 
 
 def adapter(
-    gh, board_owner="owner", review_check="claude-review", merge_mode="auto", inbox_url=None
+    gh,
+    board_owner="owner",
+    review_check="claude-review",
+    merge_mode="auto",
+    inbox_url=None,
+    local_ci=False,
 ):
     return GitHubAdapter(
         "owner/repo",
@@ -45,6 +50,7 @@ def adapter(
         merge_mode=merge_mode,
         audit_check="main-audit / audit",
         inbox_url=inbox_url,
+        local_ci=local_ci,
     )
 
 
@@ -288,7 +294,9 @@ def pr_reply(merged=False, comments=(), commits=(), merge_state="CLEAN", head=""
                 "mergeStateStatus": merge_state,
                 "headRefName": head,
                 "reviewThreads": {"nodes": [{"isResolved": resolved} for resolved in threads]},
-                "comments": {"nodes": [{"body": body} for body in comments]},
+                "comments": {
+                    "nodes": [c if isinstance(c, dict) else {"body": c} for c in comments]
+                },
                 "commits": {"nodes": list(commits)},
             }
         }
@@ -855,3 +863,66 @@ RUN_9 = "https://github.com/owner/repo/actions/runs/9"
 )
 def test_the_apps_local_audit_comment_counts_as_green_when_it_is_the_newest_result(history, failed):
     assert adapter(FakeGh(history)).failed_audit() == failed
+
+
+def results(head, *rows, login="the-app", kind="Bot"):
+    """A `## Checks run locally` comment, as local-ci posts it."""
+    table = "".join(f"| {name} | {result} |\n" for name, result in rows)
+    body = (
+        f"## Checks run locally\n\nOn Darwin arm64, at {head}, with devtool 2.33.0.\n\n"
+        f"| Check | Result |\n|---|---|\n{table}\nGitHub still shows the jobs that couldn't start "
+        "as failed. These results are the ones that count.\n"
+    )
+    return {"author": {"__typename": kind, "login": login}, "body": body}
+
+
+HEAD_A, HEAD_B, HEAD_C = ("a" * 40, "b" * 40, "c" * 40)
+RED = [commit(ci="FAILURE")] * 4
+
+
+@pytest.mark.parametrize(
+    ("comments", "streak"),
+    [
+        (
+            [
+                results(HEAD_A, ("build", "fail")),
+                results(HEAD_B, ("build", "fail")),
+                results(HEAD_C, ("build", "pass")),
+            ],
+            0,
+        ),
+        (
+            [
+                results(HEAD_A, ("build", "fail")),
+                results(HEAD_B, ("build", "not run: no command")),
+                results(HEAD_C, ("lint", "pass"), ("build", "fail")),
+            ],
+            3,
+        ),
+        ([results(HEAD_A, ("build", "fail")), results(HEAD_A, ("build", "fail"))], 1),
+        ([results(HEAD_A, ("build", "fail"), login="someone")], 0),
+        ([results(HEAD_A, ("build", "fail"), kind="User")], 0),
+        ([results(HEAD_A, ("build", "pass"), ("claude-review", "fail"))], 0),
+        (["## Retro notes\n\n- fine"], 0),
+    ],
+    ids=[
+        "two red then green",
+        "three red",
+        "one per head",
+        "another login",
+        "a user with the app's login",
+        "the review alone",
+        "no results",
+    ],
+)
+def test_with_local_ci_the_streak_is_the_trailing_failed_local_runs(comments, streak):
+    gh = FakeGh(pr_reply(commits=RED, comments=comments))
+
+    assert adapter(gh, local_ci=True).pull_request(40).ci_failure_streak == streak
+
+
+def test_without_local_ci_the_streak_still_comes_from_githubs_check_runs():
+    comments = [results(HEAD_A, ("build", "pass"))]
+    gh = FakeGh(pr_reply(commits=RED, comments=comments))
+
+    assert adapter(gh).pull_request(40).ci_failure_streak == 4
