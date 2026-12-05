@@ -1448,11 +1448,33 @@ def test_a_run_says_its_start_each_pr_opened_and_merged_and_its_stop_in_order():
     assert said == [
         "Ralph loop on #2: 2 issues to go, next #7",
         "#7 opened PR #40",
-        "PR #40 merged (#7 done)",
+        "PR #40 merged (#7 done, 0 min)",
         "#8 opened PR #41",
-        "PR #41 merged (#8 done)",
+        "PR #41 merged (#8 done, 1 min)",  # the loop's one 60 s poll merged it
         stop,
     ]
+
+
+def test_a_session_that_needs_the_owner_says_so_after_its_start():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: (Outcome(pr=None), None, False)})
+    clock = Clock()
+    said = []
+
+    run(
+        2,
+        github,
+        session,
+        [].append,
+        clock,
+        clock.sleep,
+        10,
+        improves=False,
+        devices=FakeDevices(),
+        say=said.append,
+    )
+
+    assert said[1] == "#7 needs you (moved to In review): no PR opened"
 
 
 def test_a_cap_of_0_starts_sessions_until_the_milestone_is_complete():

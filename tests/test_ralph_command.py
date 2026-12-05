@@ -251,10 +251,13 @@ def test_an_error_stops_the_loop_through_notify_only_and_exits_1(
     notes = []
     github = FakeGitHub([] if where == "devices" else [Issue(7, TODO)])
     fail = Failing(error)
-    built = Parts(github, fail, fail, notes.append, False, fail if where == "start" else nothing)
+    said = []
+    preflight = fail if where == "start" else nothing
+    built = Parts(github, fail, fail, notes.append, False, preflight, said.append)
 
     assert main(["--milestone", "2"], repo=tmp_path, connect=Connect(built)) == 1
     assert notes == [stop]  # a TokenError already says "Ralph loop can't …"
+    assert said[-1:] == [stop]
     assert capsys.readouterr().out == ""
     if where == "start":  # nothing was taken, so no issue is left in In progress
         assert github.moves == []

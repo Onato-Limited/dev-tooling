@@ -180,6 +180,10 @@ def main(
     except (GitHubError, TokenError, DevicesError) as error:
         said = str(error)  # a TokenError already says "Ralph loop can't …"
         stop = said if said.startswith("Ralph loop") else f"Ralph loop stopped: {said}"
-        (parts.notify if parts and not args.dry_run else print)(stop)
+        if parts and not args.dry_run:
+            parts.notify(stop)
+            parts.say(stop)
+        else:
+            print(stop)
         return 1
     return 0

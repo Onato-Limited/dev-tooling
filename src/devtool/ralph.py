@@ -243,6 +243,7 @@ class _Loop:
     held_by_threads: list[str] = field(default_factory=list)  # PRs no issue holds, too
     review_requests_failed: list[str] = field(default_factory=list)
     waiting_since: float | None = None
+    started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
 
     def run(self) -> str:
         if off := workflows_off(self.github):
@@ -272,6 +273,10 @@ class _Loop:
             self.prune_devices()
             if stop is not None:
                 return self.stop_message(stop.headline)
+
+    def done_in(self, issue: int) -> str:
+        minutes = int(self.clock() - self.started_at[issue]) // 60
+        return f"#{issue} done, {minutes} min"
 
     def say_start(self, issues: list[Issue], issue: Issue | None) -> None:
         left = sum(i.is_open for i in issues)
@@ -357,7 +362,7 @@ class _Loop:
             if pr.number in self.opened:  # the improver's own PRs aren't reviewed again
                 self.merged.append(pr.number)
             if (issue := self.pending.pop(pr.number)) is not None:
-                self.say(f"PR #{pr.number} merged (#{issue} done)")
+                self.say(f"PR #{pr.number} merged ({self.done_in(issue)})")
                 self.remove_worktree(issue)
         self.update_behind(prs)
         self.drop_held(prs)
@@ -486,6 +491,7 @@ class _Loop:
             return
         briefs = [self.github.explain(pr, reason, overwrite=not by_session) for pr in prs]
         url = briefs[0] if briefs else url
+        self.say(f"#{issue} needs you (moved to In review): {reason}")
         self.notify(f"Ralph loop: #{issue} needs you (moved to In review): {reason}.\n{url}")
 
     def ask_for_review(self, prs: tuple[int, ...]) -> None:
@@ -589,6 +595,7 @@ class _Loop:
         self.awaiting = {pr: i for pr, i in self.awaiting.items() if i != issue.number}
         self.no_longer_asked(issue.number)
         self.iterations += 1
+        self.started_at[issue.number] = self.clock()
         self.github.set_status(issue.number, IN_PROGRESS)
         outcome = self.session.work(issue, self.update_behind_pending)
         while outcome.limit_resets is not None:  # it stays In progress; no session starts before
@@ -620,7 +627,7 @@ class _Loop:
             else:
                 self.wait_on(other, None)
         if pr.merged:  # without a PR, stuck_reason gave a reason
-            self.say(f"PR #{pr.number} merged (#{issue.number} done)")
+            self.say(f"PR #{pr.number} merged ({self.done_in(issue.number)})")
             self.merged.append(pr.number)
             self.remove_worktree(issue.number)
         else:

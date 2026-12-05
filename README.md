@@ -486,8 +486,8 @@ open (see [Main audit](#main-audit)); that stop reads `Ralph loop stopped: NEEDS
 
 While it runs, the loop prints a line to its terminal for each step, starting with the time:
 its start (how many issues are left, and the next), each session's start (the issue's title,
-its log and its worktree), each PR opened and merged, and the stop, with the same text you're
-sent. They're plain lines, so they read the same piped or through `tee`. `--dry-run` prints only
+its log and its worktree), each PR opened and merged (with the minutes since its session
+started), each issue that needs you, and every stop, with the same text you're sent. They're plain lines, so they read the same piped or through `tee`. `--dry-run` prints only
 the next issue.
 
 Every message to you starts `Ralph loop`. A `notify` command that should only page for what
