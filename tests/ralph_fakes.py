@@ -33,6 +33,8 @@ class FakeGitHub:
         self.prs_of = {}  # issue → the open PRs that close it or are on its branch
         self.review_requested = []  # PRs the owner's review was requested on, in order
         self.review_request_fails = {}  # PR → why requesting the owner's review failed
+        self.closed_since_read = set()  # issues closed after the milestone was read: stale there
+        self.live_checks = []  # issues whose live state was asked, in order
         self.explain_fails = {}  # PR → why writing its brief's why failed
 
     def board_workflows(self):
@@ -60,7 +62,8 @@ class FakeGitHub:
         return issue in self.open_prs
 
     def is_open(self, issue):
-        return self.issues[issue].is_open
+        self.live_checks.append(issue)
+        return self.issues[issue].is_open and issue not in self.closed_since_read
 
     def failed_audit(self):
         return self.audit_failed
@@ -158,7 +161,9 @@ class FakeSession:
         self.while_running.get(issue.number, lambda: None)()
         while_running()
         self.updates_at_end[issue.number] = list(self.github.updates)
-        outcome, pr, pending = self.runs[issue.number]
+        run = self.runs[issue.number]
+        # A list is one run per session on the issue, in order.
+        outcome, pr, pending = run.pop(0) if isinstance(run, list) else run
         if pr is not None:
             self.github.prs[pr.number] = pr
             if not pending:

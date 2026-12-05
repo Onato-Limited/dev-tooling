@@ -3,6 +3,7 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Protocol
 
 from devtool import brief
@@ -57,6 +58,7 @@ class Outcome:
     pr: int | None
     needs_human: str | None = None
     also: tuple[int, ...] = ()  # other PRs the session opened, such as a checkpoint's fixes
+    limit_resets: float | None = None  # when the usage limit that cut the session off resets
 
 
 @dataclass(frozen=True)
@@ -257,7 +259,7 @@ class _Loop:
             self.asked = {pr: n for pr, n in self.asked.items() if n in in_review}
             # Those an earlier run left there too: the owner may have answered while it was stopped.
             self.watched = {pr: n for n in sorted(in_review) for pr in self.github.issue_prs(n)}
-            stop = self.step(next_issue(issues))
+            stop = self.step(self.next_open(issues))
             self.prune_devices()
             if stop is not None:
                 return self.stop_message(stop.headline)
@@ -498,14 +500,29 @@ class _Loop:
 
     def move_closed_to_done(self, issues: list[Issue]) -> None:
         for closed in [i for i in issues if not i.is_open and i.status != DONE]:
-            self.github.set_status(closed.number, DONE)
-            self.fixed.append(closed.number)
+            self.done(closed)
+
+    def done(self, closed: Issue) -> Issue:
+        self.github.set_status(closed.number, DONE)
+        self.fixed.append(closed.number)
+        return replace(closed, is_open=False, status=DONE)
+
+    def next_open(self, issues: list[Issue]) -> Issue | None:
+        """The next issue to take, asked live: the milestone read can show an issue just closed
+        as still open, and a session on a closed issue is wasted."""
+        while (issue := next_issue(issues)) and not self.github.is_open(issue.number):
+            issues = [self.done(i) if i == issue else i for i in issues]
+        return issue
 
     def release_in_review(self, issues: list[Issue]) -> list[Issue]:
         """Moves back to Todo each In-review issue nothing holds; the ones stuck this run stay."""
         released = []
         for issue in issues:
-            if self.nothing_holds(issue) and self.remove_worktree(issue.number):
+            if not self.nothing_holds(issue):
+                pass
+            elif not self.github.is_open(issue.number):  # closed since the milestone was read
+                issue = self.done(issue)
+            elif self.remove_worktree(issue.number):
                 self.github.set_status(issue.number, TODO)
                 self.github.comment(
                     issue.number, "Moved back to Todo by the Ralph loop: nothing holds it any more."
@@ -553,6 +570,15 @@ class _Loop:
         self.iterations += 1
         self.github.set_status(issue.number, IN_PROGRESS)
         outcome = self.session.work(issue, self.update_behind_pending)
+        while outcome.limit_resets is not None:  # it stays In progress; no session starts before
+            at = datetime.fromtimestamp(outcome.limit_resets)
+            cut = f"Ralph loop: #{issue.number} was cut off by the usage limit"
+            print(f"{cut}; it carries on at {at:%H:%M}.")
+            self.sleep(max(0.0, outcome.limit_resets - self.clock()))
+            if not self.github.is_open(issue.number):  # the owner closed it during the wait
+                self.done(issue)
+                return
+            outcome = self.session.work(issue, self.update_behind_pending)
         pr = self.github.pull_request(outcome.pr) if outcome.pr is not None else None
         if pr is not None:
             self.opened.append(pr.number)

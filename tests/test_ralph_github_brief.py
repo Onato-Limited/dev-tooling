@@ -151,7 +151,7 @@ def test_owner_comment_is_none_when_the_owner_has_said_nothing_since_the_brief()
     assert adapter(FakeGh(comment_lines(older, EDITED, own))).owner_comment(40) is None
 
 
-def test_owner_comment_on_a_pr_without_a_brief_is_the_owners_newest():
+def test_owner_comment_on_a_pr_without_a_brief_is_none_so_a_pr_worked_by_hand_isnt_taken():
     comments = [said(1, "the-owner", "Why did this stop?", "2026-12-03T09:00:00Z")]
 
-    assert adapter(FakeGh(comment_lines(*comments))).owner_comment(40) == 1
+    assert adapter(FakeGh(comment_lines(*comments))).owner_comment(40) is None

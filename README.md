@@ -217,9 +217,11 @@ The rules come from the PR's **base branch**, so a PR can't loosen the rules it 
 against: `standards` (required), `CLAUDE.md`, `spec` and `REVIEW.md` when present, and any file
 `REVIEW.md` includes with a line that is only `@<path>`. The review makes a Standards pass over
 the diff and PR body, and a Spec pass against the issue the PR closes and the spec. Every inline
-finding starts with a label, `[Standards]` or `[Spec]` then `hard:` or `judgement:`. A hard
-finding must be fixed. A judgement finding can be taken or left, with a reply saying which and
-why. Either way the thread is then resolved. If your rules define a format for findings, the
+finding starts with a label, `[Standards]` or `[Spec]` then `hard:` or `judgement:`. Hard is for
+what is wrong: a bug, a broken rule, a claim in the PR body the diff contradicts. A hard finding
+must be fixed, and the review requests changes only when it leaves one. A judgement finding, such
+as wording or clarity, can be fixed, or declined with a reply saying why, which needs no push.
+Either way the thread is then resolved. If your rules define a format for findings, the
 review uses it after the label.
 Each review is given its earlier findings on the PR and the replies to them. It doesn't raise
 again a finding that was answered, taken or left with a reason, unless the diff as it stands still
@@ -250,7 +252,10 @@ so give them a person's review instead.
 ## Review threads
 
 Fails while the PR has an unresolved review thread, outdated ones included, and lists each one.
-Every thread blocks until it's resolved, a judgement finding that has been answered included. It
+Every thread blocks until it's resolved, a judgement finding that has been answered included. A
+hard finding also blocks once resolved until a commit follows it: only a thread whose first line
+is labelled `[…] judgement:` can be resolved by a reply alone. A comment without that label, a
+person's included, counts as hard. It
 needs no secret and runs no Claude. Shown on the PR as `<your job> / threads`.
 
 Call it from its own workflow, not the Claude review's: review events there would create skipped
@@ -437,6 +442,10 @@ unresolved review thread. Your review is then requested on each of the issue's o
 everything that needs you is in your review requests. After 5 merged PRs, and before it
 stops, an improver session reviews them if the project has `.ralph/IMPROVE.md`.
 
+A session Claude's usage limit cuts off doesn't need you. Its issue stays In progress, the loop
+prints when the limit resets and starts nothing before then, and the same issue runs again in its
+worktree, told to carry on from what the worktree holds.
+
 A session whose PR can only pass `size` or `codeowners` on your approval requests your review,
 says why in its [brief](#the-brief), and stops with `NEEDS_HUMAN: PR #<n>
 needs your approval: …`. It requests the review for `codeowners` too, since GitHub requests code
@@ -461,7 +470,8 @@ the brief, and a session that then stops without a why gets its stop's reason wr
 loop waits an hour for your answer, as it does for an approval, and its stop message lists the
 PR. A comment you make while the loop is stopped is picked up when it next starts: each pass, it
 checks every In review issue's open PRs, whichever run stopped them, but waits only on this
-run's.
+run's. A PR with no brief was never stopped for you, so your comments there never move its issue:
+an In review issue you're working on by hand stays yours.
 
 The loop stops, and says why, when nothing is left to take, at the iteration cap, or when its
 PRs still haven't merged, been approved, or had your answer, after it has waited an hour.
