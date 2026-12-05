@@ -87,8 +87,20 @@ jobs:
             cat "$RUNNER_TEMP/prompt.md"
             echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
+      # Keeping an approved PR up to date with main re-runs this on the same diff: skip the model
+      # when the last review approved exactly what would be reviewed now.
+      - name: Skip the review if nothing changed since it approved
+        id: unchanged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          uv run --quiet --frozen --no-dev --project .devtool devtool review-skip \
+            --base "origin/$BASE_REF" --pr "$PR" >> "$GITHUB_OUTPUT"
       - name: Review
         id: review
+        if: steps.unchanged.outputs.skip != 'true'
         uses: anthropics/claude-code-action@v1
         # Its failure must not fail the job, or a fallback's verdict can't pass it; "Fail unless
         # the review approves" is the gate. Not an expression on `fallback-model`: GitHub didn't
@@ -112,7 +124,7 @@ jobs:
       # the two equal but for the model.
       - name: Review on the fallback model
         id: fallback
-        if: ${{ !cancelled() && steps.prompt.outcome == 'success' && inputs.fallback-model != '' && !steps.review.outputs.structured_output }}
+        if: ${{ !cancelled() && steps.prompt.outcome == 'success' && steps.unchanged.outputs.skip != 'true' && inputs.fallback-model != '' && !steps.review.outputs.structured_output }}
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -136,13 +148,16 @@ jobs:
           OUTPUT: ${{ steps.fallback.outputs.structured_output || steps.review.outputs.structured_output }}
           EXECUTION_FILE: ${{ steps.fallback.outputs.execution_file || steps.review.outputs.execution_file }}
           EFFORT: ${{ inputs.effort }}
+          FINGERPRINT: ${{ steps.unchanged.outputs.fingerprint }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           printf '%s' "$OUTPUT" > "$RUNNER_TEMP/output.json"
           uv run --quiet --frozen --no-dev --project .devtool devtool review-comment \
             --output "$RUNNER_TEMP/output.json" --execution "$EXECUTION_FILE" \
-            --effort "$EFFORT" > "$RUNNER_TEMP/comment.md"
+            --effort "$EFFORT" --fingerprint "$FINGERPRINT" --head "$HEAD_SHA" \
+            > "$RUNNER_TEMP/comment.md"
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
       # Runs even when the review or the comment failed, so a refused tool or a missing verdict
       # is explained rather than left as a bare step failure.
@@ -153,9 +168,15 @@ jobs:
           EXECUTION_FILE: ${{ steps.fallback.outputs.execution_file || steps.review.outputs.execution_file }}
           FALLBACK_OUTCOME: ${{ steps.fallback.outcome }}
           FALLBACK_MODEL: ${{ inputs.fallback-model }}
+          SKIP: ${{ steps.unchanged.outputs.skip }}
+          APPROVED: ${{ steps.unchanged.outputs.approved }}
         # The action can skip itself and still succeed, leaving no run behind. What follows
         # explains the first model's failure; the fallback's, when it failed too, is named here.
         run: |
+          if [ "$SKIP" = true ]; then
+            echo "Review: skipped. Nothing it judges changed since the review that approved $APPROVED."
+            exit 0
+          fi
           if [ "$FALLBACK_OUTCOME" = failure ]; then
             echo "The fallback review on $FALLBACK_MODEL failed too: the Review on the fallback model step's log says why."
           fi
