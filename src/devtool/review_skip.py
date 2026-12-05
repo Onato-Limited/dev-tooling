@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+from typing import TextIO
 
 from devtool.review_prompt import RULES_DIR
 
@@ -75,7 +76,7 @@ def decide(base: str, pr: int, run) -> tuple[str | None, str | None, str | None]
     return fp, None, head
 
 
-def main(argv: list[str], run=subprocess.run) -> int:
+def main(argv: list[str], stdin: TextIO = sys.stdin, run=subprocess.run) -> int:
     parser = argparse.ArgumentParser(prog="devtool review-skip", description=__doc__)
     parser.add_argument("--base", required=True, help="the PR's base ref, e.g. origin/main")
     parser.add_argument("--pr", type=int, required=True, help="the PR number")
