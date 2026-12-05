@@ -1575,6 +1575,27 @@ def test_an_approved_improver_pr_still_red_is_waited_on_not_handed_over_again():
     assert stop.startswith("Ralph loop stopped: auto-merge still pending after 60 minutes: PR #50")
 
 
+def test_an_approved_improver_pr_whose_checks_never_settle_is_told_apart_from_a_sessions():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = improver_needing_approval(github)
+    clock = Clock()
+
+    def on_sleep():
+        if 50 in github.review_requested:
+            github.reviewed.add(50)
+            github.prs[50] = replace(github.prs[50], checks=CHECKS_PENDING)
+
+    clock.on_sleep = on_sleep
+
+    stop = loop(github, session, clock=clock, improves=True)
+
+    assert (
+        "Approved, but its checks hadn't settled when the wait ran out: PR #50, the improver's. "
+        "Once they pass, it merges."
+    ) in stop
+    assert "move the issue back to Todo" not in stop
+
+
 def test_an_improver_pr_that_merged_with_a_failed_size_run_is_not_handed_over():
     github = FakeGitHub([Issue(7, TODO)])
     session = improver_needing_approval(github, failed_checks=("policy / size",))

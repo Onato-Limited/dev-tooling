@@ -752,11 +752,17 @@ class _Loop:
                 f"Still without your answer: {prs}. Comment on it, and the loop's next start "
                 "resumes its session."
             )
-        if self.unsettled:
-            prs = ", ".join(f"PR #{n}" for n in self.unsettled)
+        if sessions := [n for n in self.unsettled if n not in self.handed_over]:
+            prs = ", ".join(f"PR #{n}" for n in sessions)
             lines.append(
                 f"Approved, but its checks hadn't settled when the wait ran out: {prs}. Once they "
                 "pass, move the issue back to Todo."
+            )
+        if improver := [n for n in self.unsettled if n in self.handed_over]:
+            prs = ", ".join(f"PR #{n}" for n in improver)
+            lines.append(
+                f"Approved, but its checks hadn't settled when the wait ran out: {prs}, the "
+                "improver's. Once they pass, it merges."
             )
         return "\n".join(lines + self.improver_lines())
 
