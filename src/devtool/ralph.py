@@ -485,8 +485,8 @@ class _Loop:
     def rerun_never_started(self, pr: PullRequest) -> bool:
         """Re-runs, once each, a run whose job was cancelled before any step: no runner took it.
         Whether one was started; a second such cancellation is a failure."""
-        runs = [run for run in pr.never_started if run not in self.rerun]
-        for run in runs:
+        started = []
+        for run in [run for run in pr.never_started if run not in self.rerun]:
             self.say(f"PR #{pr.number}: run {run} was cancelled before any step ran; re-running it")
             try:
                 self.github.rerun_failed(run)
@@ -494,7 +494,8 @@ class _Loop:
                 self.say(f"PR #{pr.number}: run {run} can't be re-run yet: {error}")
                 continue
             self.rerun.add(run)
-        return bool(runs)
+            started.append(run)
+        return bool(started)
 
     def reruns_running(self, pr: PullRequest) -> bool:
         """Whether the approval's re-runs may still turn the PR's checks green."""

@@ -1857,3 +1857,16 @@ def test_a_re_run_github_refuses_while_the_run_goes_on_is_tried_again_next_pass(
         "PR #127: run 900 can't be re-run yet: run 900 cannot be rerun; "
         "This workflow is already running" in said
     )
+
+
+def test_an_approved_pr_whose_re_run_github_always_refuses_goes_back_to_todo():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: [approval_stop(12), merged_run(12)]})
+    github.rerun_refusals = ["the run is past its re-run window"] * 100
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, *[NEVER_STARTED] * 8)
+
+    stop = loop(github, session, clock=clock)
+
+    assert session.worked == [7, 7]
+    assert "hadn't settled" not in stop
