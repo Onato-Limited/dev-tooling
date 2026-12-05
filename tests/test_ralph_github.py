@@ -654,6 +654,8 @@ def main_history(*commits):
         {"statusCheckRollup": None} if runs is None else runs_commit(*runs)["commit"]
         for runs in commits
     ]
+    for node in nodes:
+        node["comments"] = {"nodes": []}
     return {"repository": {"defaultBranchRef": {"target": {"history": {"nodes": nodes}}}}}
 
 
@@ -805,3 +807,47 @@ def test_rerun_failed_reruns_the_runs_failed_and_cancelled_jobs():
     adapter(gh).rerun_failed(900)
 
     assert gh.calls == [(["run", "rerun", "900", "--failed", "--repo", "owner/repo"], None)]
+
+
+def local_audit(login="the-app", at="2026-11-27T09:00:00Z", body="## Audit run locally\n\nok"):
+    return {"author": {"login": login}, "body": body, "createdAt": at}
+
+
+def commented(history, *comments):
+    """`history` with `comments` on its newest commit."""
+    history["repository"]["defaultBranchRef"]["target"]["history"]["nodes"][0]["comments"] = {
+        "nodes": list(comments)
+    }
+    return history
+
+
+RUN_9 = "https://github.com/owner/repo/actions/runs/9"
+
+
+@pytest.mark.parametrize(
+    ("history", "failed"),
+    [
+        (commented(main_history([audit_run("FAILURE")]), local_audit()), None),
+        (commented(main_history(None, [audit_run("FAILURE")]), local_audit()), None),
+        (commented(main_history([audit_run("FAILURE")]), local_audit(login="the-app[bot]")), None),
+        (commented(main_history([audit_run("FAILURE")]), local_audit(login="someone")), RUN_9),
+        (
+            commented(main_history([audit_run("FAILURE")]), local_audit(body="## Retro notes")),
+            RUN_9,
+        ),
+        (
+            commented(main_history([audit_run("FAILURE")]), local_audit(at="2026-11-27T07:00:00Z")),
+            RUN_9,
+        ),
+    ],
+    ids=[
+        "local audit after a failed run",
+        "local audit, no runs, red before",
+        "bot login as REST gives it",
+        "another login",
+        "another comment",
+        "failed run after the local audit",
+    ],
+)
+def test_the_apps_local_audit_comment_counts_as_green_when_it_is_the_newest_result(history, failed):
+    assert adapter(FakeGh(history)).failed_audit() == failed

@@ -176,6 +176,7 @@ query($owner: String!, $repo: String!) {
       statusCheckRollup { contexts(first: 100) { nodes {
         ... on CheckRun { name conclusion startedAt detailsUrl }
       } } }
+      comments(last: 20) { nodes { author { login } body createdAt } }
     } } } } }
   }
 }
@@ -429,17 +430,28 @@ class GitHubAdapter:
     def failed_audit(self) -> str | None:
         """The newest completed audit run on main's latest commits, by its URL if it failed. A
         repo without one (its main is protected instead) has nothing to fail. A skipped run
-        audited nothing: a tag pushed at main's head can add one after a red run."""
+        audited nothing: a tag pushed at main's head can add one after a red run. The app's
+        `## Audit run locally` commit comment, from `local-ci --merge`, is a green result: only
+        the app's counts, since PR code never gets its token."""
         data = self._graphql(MAIN_AUDIT_QUERY, owner=self.owner, repo=self.repo)
         for commit in data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]:
             rollup = commit["statusCheckRollup"]
             nodes = rollup["contexts"]["nodes"] if rollup else []
             runs = [n for n in nodes if n.get("name") == self.audit_check]
             done = [run for run in runs if run["conclusion"] not in UNDECIDED]
-            if done:
-                newest = max(done, key=lambda run: run["startedAt"])
+            local = [c["createdAt"] for c in commit["comments"]["nodes"] if self.audited_here(c)]
+            newest = max(done, key=lambda run: run["startedAt"], default=None)
+            if local and (newest is None or max(local) > newest["startedAt"]):
+                return None
+            if newest:
                 return None if newest["conclusion"] in GREEN else newest["detailsUrl"]
         return None
+
+    def audited_here(self, comment: dict) -> bool:
+        """The app's local audit. GraphQL names a bot without REST's `[bot]`."""
+        login = (comment["author"] or {}).get("login")
+        mine = login in (self.bot, self.bot.removesuffix("[bot]"))
+        return mine and comment["body"].startswith(LOCAL_AUDIT)
 
     def policy_violations(self) -> list[int]:
         args = ["issue", "list", "-R", self._repo(), "--label", main_audit.LABEL]
@@ -458,6 +470,7 @@ class GitHubAdapter:
 
 
 UNDECIDED = {None, "SKIPPED"}
+LOCAL_AUDIT = "## Audit run locally"
 
 
 def newest_runs(commit: dict) -> dict[str, dict]:
