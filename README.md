@@ -464,6 +464,11 @@ uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool ralph --m
 - `--milestone N` is the parent issue; its sub-issues are the milestone.
 - `--dry-run` prints the issue it would take next, and changes nothing.
 - `--max-iterations N` caps the sessions it starts (3 by default); `0` means no cap.
+- `--local-ci` is for when Actions can't run, e.g. a private repo's minutes are used up. A
+  PR's failure streak then counts its failed `local-ci` runs (the app's `## Checks run locally`
+  comments, one per head), not its check runs, which all fail. Whatever the flag, the start
+  gate counts a merge commit with the app's `## Audit run locally` comment, from
+  `local-ci --merge`, as audited.
 
 Each pass takes the lowest-numbered open Todo issue with no open blocker, moves it to In
 progress, and starts `claude` in a worktree of its own on `<prefix>/<issue>-ralph`. The session

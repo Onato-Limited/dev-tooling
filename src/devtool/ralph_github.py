@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 from devtool import brief, main_audit
 from devtool.gates import approved_by, approved_by_review
+from devtool.local_ci import RESULTS_HEADING
 from devtool.merge_decision import GREEN, RETRO_HEADING
 from devtool.merge_decision import LABEL as MERGE_WHEN_GREEN
 from devtool.ralph import (
@@ -469,7 +470,7 @@ class GitHubAdapter:
         those can't be counted. The review's row counts as a change request, not CI."""
         failed_at: dict[str, bool] = {}
         for comment in comments:
-            if not self.by_app(comment, LOCAL_RESULTS):
+            if not self.by_app(comment, RESULTS_HEADING):
                 continue
             head = re.search(r" at ([0-9a-f]{40}),", comment["body"])
             rows = re.findall(r"^\| (.+?) \| (.+?) \|$", comment["body"], re.M)
@@ -499,7 +500,6 @@ class GitHubAdapter:
 
 UNDECIDED = {None, "SKIPPED"}
 LOCAL_AUDIT = "## Audit run locally"
-LOCAL_RESULTS = "## Checks run locally"
 
 
 def newest_runs(commit: dict) -> dict[str, dict]:

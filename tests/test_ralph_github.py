@@ -4,6 +4,8 @@ import subprocess
 
 import pytest
 
+from devtool.local_ci_run import PullRequest as LocalPullRequest
+from devtool.local_ci_run import results_comment
 from devtool.ralph import (
     CHECKS_FAILED,
     CHECKS_PASSED,
@@ -926,3 +928,15 @@ def test_without_local_ci_the_streak_still_comes_from_githubs_check_runs():
     gh = FakeGh(pr_reply(commits=RED, comments=comments))
 
     assert adapter(gh).pull_request(40).ci_failure_streak == 4
+
+
+def test_the_streak_reads_the_results_comment_local_ci_writes():
+    def posted(head, result):
+        pr = LocalPullRequest(7, "owner/repo", head, "main", "app/the-app", "t", "b")
+        body = results_comment(pr, [("build", result), ("claude-review", "pass")])
+        return {"author": {"__typename": "Bot", "login": "the-app"}, "body": body}
+
+    comments = [posted(HEAD_A, "pass"), posted(HEAD_B, "fail"), posted(HEAD_C, "fail")]
+    gh = FakeGh(pr_reply(commits=RED, comments=comments))
+
+    assert adapter(gh, local_ci=True).pull_request(40).ci_failure_streak == 2
