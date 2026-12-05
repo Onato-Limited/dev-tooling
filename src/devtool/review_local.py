@@ -56,7 +56,7 @@ def review_inputs(base: str) -> dict[str, str] | None:
     )
 
 
-def checked(base: str, gh: Run) -> tuple[dict[str, str], str]:
+def checked(base: str, gh: Run | None) -> tuple[dict[str, str], str]:
     """The review's inputs and the repository's name, once nothing stands in the review's way."""
     if git("rev-parse", "--is-inside-work-tree").returncode != 0:
         raise Stop(
@@ -81,6 +81,13 @@ def checked(base: str, gh: Run) -> tuple[dict[str, str], str]:
         raise Stop(missing)
     if not shutil.which("claude"):
         raise Stop("Review: no `claude` on the PATH. Install Claude Code, or put it on the PATH.")
+    if gh is None:
+        if not shutil.which("gh"):
+            raise Stop(
+                "Review: no `gh` on the PATH. Install the GitHub CLI, and sign in with "
+                "`gh auth login`."
+            )
+        gh = gh_runner(subprocess.run)
     try:
         repo = gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], None)
     except GitHubError as error:
@@ -134,7 +141,11 @@ def review(args, inputs: dict[str, str], repo: str, work: Path) -> int:
     finally:
         git("worktree", "remove", "--force", str(tree))
     if done.returncode != 0:
-        raise Stop(f"Review: claude exited {done.returncode}. {done.stderr.strip()}".strip())
+        raise Stop(
+            f"Review: claude exited {done.returncode}. {done.stderr.strip()}\n"
+            "Check that `claude` is signed in (`claude -p hi`), then run devtool review --local "
+            "again."
+        )
     found = without_inline_denials(messages(done.stdout))
     result = next((m for m in reversed(found) if m.get("type") == "result"), {})
     if not isinstance(result.get("structured_output"), dict):
@@ -156,7 +167,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, gh: Run | None = None) -> i
 
     work = Path(tempfile.mkdtemp())
     try:
-        inputs, repo = checked(args.base, gh or gh_runner(subprocess.run))
+        inputs, repo = checked(args.base, gh)
         return review(args, inputs, repo, work)
     except Stop as stop:
         print(stop, file=sys.stderr)

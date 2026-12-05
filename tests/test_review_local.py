@@ -306,11 +306,25 @@ def test_gh_that_cannot_name_the_repository_says_why(branch, claude, capsys):
     assert "Review: gh can't name this repository: gh repo view: no git remotes found" in err
 
 
-def test_a_failed_claude_run_says_so_and_fails(branch, claude, capsys):
+def test_no_gh_on_the_path_says_to_install_it(branch, claude, capsys, monkeypatch, tmp_path):
+    seen = claude()
+    only_git = tmp_path / "only-git"
+    only_git.mkdir()
+    (only_git / "git").symlink_to(shutil.which("git"))
+    monkeypatch.setenv("PATH", f"{only_git}{os.pathsep}{seen.parent / 'claude-bin'}")
+
+    assert review_local.main(["--local"]) == 1
+    assert not (seen / "args").exists()
+    assert "Review: no `gh` on the PATH." in capsys.readouterr().err
+
+
+def test_a_failed_claude_run_says_so_and_what_to_try(branch, claude, capsys):
     claude(status=3)
 
     assert review() == 1
-    assert "Review: claude exited 3." in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Review: claude exited 3." in err
+    assert "Check that `claude` is signed in (`claude -p hi`)" in err
 
 
 def test_a_run_with_no_review_in_it_says_so_and_fails(branch, claude, capsys):
