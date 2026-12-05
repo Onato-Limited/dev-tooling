@@ -276,14 +276,15 @@ jobs:
 ```
 
 A push, a review or a reply re-runs it, and a newer run on the same PR cancels an older one.
-Resolving a thread starts no run. So don't make it a
-required check, in branch protection or in `.github/required-checks`. A run that failed while a
-thread was open would keep blocking the merge after the thread is resolved, until someone re-runs
-it. The check still runs, and its log lists what is left. Gate the merge on the threads
-themselves instead:
-- Where `main` can be protected, turn on "Require conversation resolution before merging".
-  GitHub reads the threads as the PR merges, the same rule as this check's.
-- Where it can't, merge-when-green reads the threads itself each time it runs.
+Resolving a thread starts no run, so a run that failed while a thread was open stays red until
+it's re-run (`gh run rerun <run-id>`) or the next push runs it again. The Ralph loop's sessions
+re-run it after resolving threads.
+
+Make it a required check, in branch protection and in `.github/required-checks`, alongside
+"Require conversation resolution before merging". Conversation resolution only asks that every
+thread is resolved. This check also blocks a hard finding resolved with no commit after it,
+whether a reply or a person resolved it. Where `main` can't be protected, merge-when-green reads
+the threads itself each time it runs, by the same rule.
 
 ## Merge when green
 
