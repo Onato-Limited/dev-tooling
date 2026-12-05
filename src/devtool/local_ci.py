@@ -193,6 +193,18 @@ def wrong_version(ref: str, running: str) -> str | None:
     )
 
 
+def retro_required(ref: str) -> bool:
+    """Whether a workflow at `ref` calls merge-when-green with `require-retro-notes`."""
+    here_is_dev_tooling = is_dev_tooling(ref)
+    for path in workflow_files(ref):
+        workflow = yaml.safe_load(read_at(ref, path) or "") or {}
+        for job in (workflow.get("jobs") or {}).values():
+            call = called_workflow(str(job.get("uses", "")), ref, here_is_dev_tooling)
+            if call and call[0] == "merge-when-green.yml":
+                return str((job.get("with") or {}).get("require-retro-notes")).lower() == "true"
+    return False
+
+
 def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:
     """Each check a dev-tooling job reports on a PR, by name, with what it would run."""
     planned: dict[str, Devtool | Unplannable] = {}
@@ -272,7 +284,12 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     parser.add_argument("pr", type=int, nargs="?", help="the PR whose checks to run")
     parser.add_argument("--plan", action="store_true", help="print each check's command, and stop")
     parser.add_argument("--base", help="--plan's ref to read the checks from (origin/HEAD)")
+    parser.add_argument(
+        "--merge", action="store_true", help="merge the PR, as merge-when-green would, if green"
+    )
     args = parser.parse_args(argv)
+    if args.plan and args.merge:
+        parser.error("--merge merges a PR: give its number instead of --plan")
     if args.plan and args.pr is not None:
         parser.error(f"--plan prints the plan for --base, not a PR's: drop the {args.pr}")
     if not args.plan:
@@ -284,7 +301,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
         from devtool import local_ci_run
 
         try:
-            return local_ci_run.run(args.pr, local_ci_run.GhForge())
+            return local_ci_run.run(args.pr, local_ci_run.GhForge(), merge=args.merge)
         except GitHubError as error:
             print(f"Can't run PR #{args.pr}'s checks: {error}")
             return 1
