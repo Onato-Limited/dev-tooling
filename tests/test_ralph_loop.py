@@ -1985,3 +1985,12 @@ def test_a_pr_its_local_run_merged_isnt_brought_up_to_date_after():
     loop(github, session, local_ci=runs)
 
     assert github.updates == []
+
+
+def test_a_full_run_that_posts_no_results_isnt_run_again_at_that_head():
+    github, session = waiting_on(PullRequest(127, head="a" * 40))
+    runs = LocalRuns(github, Clock())
+
+    loop(github, session, local_ci=runs)
+
+    assert [(pr, merge_only) for pr, merge_only, _ in runs.calls] == [(127, False)]

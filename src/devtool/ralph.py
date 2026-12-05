@@ -275,7 +275,7 @@ class _Loop:
     waiting_since: float | None = None
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
-    merge_tried: dict[int, tuple[str, float]] = field(default_factory=dict)  # PR → head, when
+    last_local_run: dict[int, tuple[str, float]] = field(default_factory=dict)  # PR → head, when
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
 
     def run(self) -> str:
@@ -419,14 +419,14 @@ class _Loop:
         head waits for a fix. Each runs to the end before the next, so builds never overlap."""
         if pr.merged or pr.local_passed is False:
             return
-        head, at = self.merge_tried.get(pr.number, ("", 0.0))
-        if pr.local_passed and head == pr.head and self.clock() - at < LOCAL_MERGE_EVERY:
-            return
+        head, at = self.last_local_run.get(pr.number, ("", 0.0))
+        if head == pr.head and (pr.local_passed is None or self.clock() - at < LOCAL_MERGE_EVERY):
+            return  # a full run that posted no results said why; a build isn't repeated for it
         if pr.local_passed is None:
             self.say(f"PR #{pr.number}: running local-ci at {pr.head[:7]}")
         local_ci(pr.number, bool(pr.local_passed))
         # A full run tries the merge too.
-        self.merge_tried[pr.number] = (pr.head, self.clock())
+        self.last_local_run[pr.number] = (pr.head, self.clock())
 
     def needs_approval(self, pr: PullRequest) -> bool:
         """An improver PR only the owner's approval can pass, not yet handed over: once approved
