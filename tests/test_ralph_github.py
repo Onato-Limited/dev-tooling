@@ -30,7 +30,9 @@ class FakeGh:
         return reply if isinstance(reply, str) else json.dumps({"data": reply})
 
 
-def adapter(gh, board_owner="owner", review_check="claude-review", merge_mode="auto"):
+def adapter(
+    gh, board_owner="owner", review_check="claude-review", merge_mode="auto", inbox_url=None
+):
     return GitHubAdapter(
         "owner/repo",
         board_owner,
@@ -42,6 +44,7 @@ def adapter(gh, board_owner="owner", review_check="claude-review", merge_mode="a
         bot="the-app[bot]",
         merge_mode=merge_mode,
         audit_check="main-audit / audit",
+        inbox_url=inbox_url,
     )
 
 
@@ -489,11 +492,14 @@ def test_set_status_to_a_status_the_board_lacks_fails_before_touching_the_board(
     assert len(gh.calls) == 1
 
 
-def open_pr_reply(closing=(), on_branch=0):
+def open_pr_reply(closing=(), on_branch=()):
+    """`closing`: (number, state) of each PR that closes the issue; `on_branch`: the numbers of
+    the open PRs on its branch."""
+    nodes = [{"number": n, "state": s} for n, s in closing]
     return {
         "repository": {
-            "issue": {"closedByPullRequestsReferences": {"nodes": [{"state": s} for s in closing]}},
-            "pullRequests": {"totalCount": on_branch},
+            "issue": {"closedByPullRequestsReferences": {"nodes": nodes}},
+            "pullRequests": {"nodes": [{"number": n} for n in on_branch]},
         }
     }
 
@@ -502,9 +508,9 @@ def open_pr_reply(closing=(), on_branch=0):
     ("reply", "held"),
     [
         (open_pr_reply(), False),
-        (open_pr_reply(closing=["MERGED", "CLOSED"]), False),
-        (open_pr_reply(closing=["MERGED", "OPEN"]), True),
-        (open_pr_reply(on_branch=1), True),
+        (open_pr_reply(closing=[(40, "MERGED"), (41, "CLOSED")]), False),
+        (open_pr_reply(closing=[(40, "MERGED"), (41, "OPEN")]), True),
+        (open_pr_reply(on_branch=[42]), True),
     ],
     ids=["none", "only merged or closed", "an open one closes it", "one is on its branch"],
 )
@@ -512,6 +518,15 @@ def test_an_issue_has_an_open_pr_when_one_closes_it_or_is_on_its_branch(reply, h
     gh = FakeGh(reply)
 
     assert adapter(gh).has_open_pr(119) is held
+    assert {"number=119", "branch=someone/119-ralph"} <= set(sent_variables(gh.calls[0]))
+
+
+def test_an_issues_open_prs_are_those_that_close_it_and_those_on_its_branch_once_each():
+    gh = FakeGh(
+        open_pr_reply(closing=[(40, "MERGED"), (41, "OPEN"), (43, "OPEN")], on_branch=[43, 42])
+    )
+
+    assert adapter(gh).issue_prs(119) == (41, 42, 43)
     assert {"number=119", "branch=someone/119-ralph"} <= set(sent_variables(gh.calls[0]))
 
 

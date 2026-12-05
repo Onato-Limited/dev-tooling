@@ -151,9 +151,11 @@ OPEN_PRS_QUERY = """
 query($owner: String!, $repo: String!, $number: Int!, $branch: String!) {
   repository(owner: $owner, name: $repo) {
     issue(number: $number) {
-      closedByPullRequestsReferences(first: 20, includeClosedPrs: false) { nodes { state } }
+      closedByPullRequestsReferences(first: 20, includeClosedPrs: false) {
+        nodes { number state }
+      }
     }
-    pullRequests(headRefName: $branch, states: OPEN) { totalCount }
+    pullRequests(headRefName: $branch, states: OPEN, first: 20) { nodes { number } }
   }
 }
 """
@@ -176,8 +178,10 @@ class GitHubAdapter:
         bot: str,
         merge_mode: str,
         audit_check: str,
+        inbox_url: str | None = None,
     ):
         self.owner, self.repo = repo.split("/")
+        self.inbox_url = inbox_url
         self.board_owner = board_owner
         self.board_number = board_number
         self.review_check = review_check
@@ -253,6 +257,9 @@ class GitHubAdapter:
         )
 
     def has_open_pr(self, issue: int) -> bool:
+        return bool(self.issue_prs(issue))
+
+    def issue_prs(self, issue: int) -> tuple[int, ...]:
         """`includeClosedPrs: false` still lists merged PRs, so their state is checked here."""
         data = self._graphql(
             OPEN_PRS_QUERY,
@@ -262,9 +269,9 @@ class GitHubAdapter:
             branch=branch_name(self.branch_prefix, issue),
         )["repository"]
         closing = data["issue"]["closedByPullRequestsReferences"]["nodes"]
-        return data["pullRequests"]["totalCount"] > 0 or any(
-            pr["state"] == "OPEN" for pr in closing
-        )
+        numbers = {pr["number"] for pr in closing if pr["state"] == "OPEN"}
+        numbers |= {pr["number"] for pr in data["pullRequests"]["nodes"]}
+        return tuple(sorted(numbers))
 
     def is_open(self, issue: int) -> bool:
         args = [
@@ -312,17 +319,24 @@ class GitHubAdapter:
         return self.run(args, f"{AGENT_MARKER}\n\n{body}").strip()
 
     def explain(self, pr: int, reason: str, *, overwrite: bool) -> str:
+        """Writes `reason` into the PR's brief, and gives what the owner opens to decide: the
+        PR's page in `devtool inbox` if `inbox_url` is set, else the brief. Without `overwrite`,
+        a why the session wrote is kept, but not `Nothing yet.`: the owner is needed now."""
         comments = self._each(f"issues/{pr}/comments")
         found = brief.find(comments, self.bot, self.approver)
         if found is None:
             args = ["api", f"repos/{self._repo()}/issues/{pr}/comments"]
             body = brief.with_why(None, reason)
-        elif overwrite:
+        elif overwrite or not brief.needs_owner(found["body"]):
             args = ["api", "-X", "PATCH", f"repos/{self._repo()}/issues/comments/{found['id']}"]
             body = brief.with_why(found["body"], reason)
         else:
-            return found["html_url"]
-        return self.run([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
+            return self._page(pr) or found["html_url"]
+        url = self.run([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
+        return self._page(pr) or url
+
+    def _page(self, pr: int) -> str | None:
+        return self.inbox_url and f"{self.inbox_url.rstrip('/')}/{self._repo()}/pull/{pr}"
 
     def _is_brief(self, comment: dict) -> bool:
         """Anyone can comment on a public repo's PR, so only the bot's or the owner's counts."""
