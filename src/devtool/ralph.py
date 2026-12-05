@@ -279,10 +279,8 @@ class _Loop:
     waiting_since: float | None = None
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
-    last_local_run: dict[int, tuple[str, float]] = field(default_factory=dict)
-    sent_back: dict[int, str] = field(
-        default_factory=dict
-    )  # PR → the failed head sent back  # PR → head, when
+    last_local_run: dict[int, tuple[str, float]] = field(default_factory=dict)  # PR → head, when
+    sent_back: dict[int, str] = field(default_factory=dict)  # PR → the failed head sent back
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
 
     def run(self) -> str:
