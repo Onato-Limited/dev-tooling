@@ -110,6 +110,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
       merged
       mergeStateStatus
       headRefName
+      headRefOid
       reviewThreads(first: 100) { nodes { isResolved } }
       comments(last: 100) { nodes { author { __typename login } body } }
       commits(last: 100) {
@@ -273,6 +274,7 @@ class GitHubAdapter:
         data = self._graphql(PULL_REQUEST_QUERY, owner=self.owner, repo=self.repo, number=number)
         pr = data["repository"]["pullRequest"]
         commits = [check_runs(node["commit"]) for node in pr["commits"]["nodes"]]
+        local = self.local_runs(pr["comments"]["nodes"])
         review = self.review_check
         ci = [ci_conclusion(runs, review) for runs in commits if set(runs) - {review}]
         return PullRequest(
@@ -280,9 +282,13 @@ class GitHubAdapter:
             merged=pr["merged"],
             changes_requested=sum(runs.get(review) == FAILURE for runs in commits),
             ci_failure_streak=(
-                self.local_streak(pr["comments"]["nodes"])
-                if self.local_ci
-                else trailing_failures(ci)
+                self.local_streak(local) if self.local_ci else trailing_failures(ci)
+            ),
+            head=pr["headRefOid"],
+            local_passed=(
+                all(result == "pass" for _, result in local[pr["headRefOid"]])
+                if self.local_ci and pr["headRefOid"] in local
+                else None
             ),
             has_retro_notes=any(
                 line.strip() == RETRO_HEADING
@@ -464,23 +470,28 @@ class GitHubAdapter:
     def audited_here(self, comment: dict) -> bool:
         return self.by_app(comment, main_audit.LOCAL_AUDIT)
 
-    def local_streak(self, comments: list[dict]) -> int:
-        """The trailing failed local runs: the app's `## Checks run locally` comments, the
-        newest for each head, in order. While Actions can't run, every check run fails, so
-        those can't be counted. The review's row counts as a change request, not CI."""
-        failed_at: dict[str, bool] = {}
+    def local_runs(self, comments: list[dict]) -> dict[str, list[tuple[str, str]]]:
+        """Each head's checks as local-ci last ran them there: the app's `## Checks run
+        locally` comments, the newest for each head, heads in the order last run."""
+        runs: dict[str, list[tuple[str, str]]] = {}
         for comment in comments:
             if not self.by_app(comment, RESULTS_HEADING):
                 continue
             head = re.search(r" at ([0-9a-f]{40}),", comment["body"])
             rows = re.findall(r"^\| (.+?) \| (.+?) \|$", comment["body"], re.M)
-            ran = [
-                (name, result) for name, result in rows if name not in ("Check", self.review_check)
-            ]
             key = head.group(1) if head else comment["body"]
-            failed_at.pop(key, None)
-            failed_at[key] = any(result != "pass" for _, result in ran)
-        return trailing_failures([FAILURE if failed else SUCCESS for failed in failed_at.values()])
+            runs.pop(key, None)
+            runs[key] = [(name, result) for name, result in rows if name != "Check"]
+        return runs
+
+    def local_streak(self, runs: dict[str, list[tuple[str, str]]]) -> int:
+        """The trailing failed local runs. While Actions can't run, every check run fails, so
+        those can't be counted. The review's row counts as a change request, not CI."""
+        failed = [
+            any(result != "pass" for name, result in rows if name != self.review_check)
+            for rows in runs.values()
+        ]
+        return trailing_failures([FAILURE if f else SUCCESS for f in failed])
 
     def policy_violations(self) -> list[int]:
         args = ["issue", "list", "-R", self._repo(), "--label", main_audit.LABEL]

@@ -32,6 +32,7 @@ def loop(
     improves=False,
     devices=None,
     said=None,
+    local_ci=None,
 ):
     notes = [] if notes is None else notes
     said = [] if said is None else said
@@ -47,6 +48,7 @@ def loop(
         improves=improves,
         devices=devices or FakeDevices(),
         say=said.append,
+        local_ci=local_ci,
     )
 
 
@@ -1870,3 +1872,95 @@ def test_an_approved_pr_whose_re_run_github_always_refuses_goes_back_to_todo():
 
     assert session.worked == [7, 7]
     assert "hadn't settled" not in stop
+
+
+class LocalRuns:
+    """`local-ci --merge` as the loop runs it: each call's PR, whether only the merge step was
+    asked for, and when. `then` changes the PR after a run, as posting results or merging would."""
+
+    def __init__(self, github, clock, then=None):
+        self.github, self.clock, self.then = github, clock, then or (lambda pr, merge_only: {})
+        self.calls, self.running = [], False
+
+    def __call__(self, pr, merge_only):
+        assert not self.running, "two local-ci runs at once"
+        self.running = True
+        self.calls.append((pr, merge_only, self.clock()))
+        self.github.prs[pr] = replace(self.github.prs[pr], **self.then(pr, merge_only))
+        self.running = False
+
+
+def waiting_on(*prs):
+    """A loop whose one session leaves `prs` pending, each a PullRequest."""
+    github = FakeGitHub([Issue(18, TODO)])
+    for pr in prs:
+        github.prs[pr.number] = pr
+    others = tuple(pr.number for pr in prs)
+    session = FakeSession(github, {18: (Outcome(pr=130, also=others), PullRequest(130), False)})
+    return github, session
+
+
+def test_a_pending_pr_with_no_local_results_at_its_head_gets_one_full_run():
+    github, session = waiting_on(PullRequest(127, head="a" * 40))
+    clock = Clock()
+    runs = LocalRuns(github, clock, then=lambda pr, merge_only: {"merged": True})
+
+    loop(github, session, clock=clock, local_ci=runs)
+
+    assert [(pr, merge_only) for pr, merge_only, _ in runs.calls] == [(127, False)]
+
+
+def test_a_green_head_still_waiting_gets_only_the_merge_step_every_ten_minutes():
+    github, session = waiting_on(PullRequest(127, head="a" * 40, local_passed=True))
+    clock = Clock()
+    runs = LocalRuns(github, clock)
+
+    loop(github, session, clock=clock, local_ci=runs)
+
+    assert {merge_only for _, merge_only, _ in runs.calls} == {True}
+    times = [at for _, _, at in runs.calls]
+    assert len(times) > 1
+    assert all(later - earlier >= 600 for earlier, later in zip(times, times[1:], strict=False))
+
+
+def test_a_head_whose_local_run_failed_isnt_run_again():
+    github, session = waiting_on(PullRequest(127, head="a" * 40, local_passed=False))
+    runs = LocalRuns(github, Clock())
+
+    loop(github, session, local_ci=runs)
+
+    assert runs.calls == []
+
+
+def test_a_new_head_after_a_local_run_gets_a_full_run_again():
+    github, session = waiting_on(PullRequest(127, head="a" * 40, local_passed=False))
+    clock = Clock()
+    runs = LocalRuns(github, clock, then=lambda pr, merge_only: {"merged": True})
+
+    def a_fix_is_pushed():
+        if github.prs[127].head == "a" * 40:
+            github.prs[127] = replace(github.prs[127], head="b" * 40, local_passed=None)
+
+    clock.on_sleep = a_fix_is_pushed
+
+    loop(github, session, clock=clock, local_ci=runs)
+
+    assert [(pr, merge_only) for pr, merge_only, _ in runs.calls] == [(127, False)]
+
+
+def test_two_waiting_prs_are_run_one_after_the_other():
+    github, session = waiting_on(PullRequest(127, head="a" * 40), PullRequest(128, head="b" * 40))
+    clock = Clock()
+    runs = LocalRuns(github, clock, then=lambda pr, merge_only: {"merged": True})
+
+    loop(github, session, clock=clock, local_ci=runs)
+
+    assert sorted(pr for pr, _, _ in runs.calls) == [127, 128]
+
+
+def test_without_local_ci_nothing_runs_locally():
+    github, session = waiting_on(PullRequest(127, head="a" * 40))
+
+    loop(github, session)
+
+    assert github.prs[127].local_passed is None

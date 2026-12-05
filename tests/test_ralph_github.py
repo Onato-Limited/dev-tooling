@@ -288,13 +288,16 @@ def runs_commit(*runs):
     return {"commit": {"statusCheckRollup": {"contexts": {"nodes": [*runs, {}]}}}}
 
 
-def pr_reply(merged=False, comments=(), commits=(), merge_state="CLEAN", head="", threads=()):
+def pr_reply(
+    merged=False, comments=(), commits=(), merge_state="CLEAN", head="", threads=(), head_oid=""
+):
     return {
         "repository": {
             "pullRequest": {
                 "merged": merged,
                 "mergeStateStatus": merge_state,
                 "headRefName": head,
+                "headRefOid": head_oid,
                 "reviewThreads": {"nodes": [{"isResolved": resolved} for resolved in threads]},
                 "comments": {
                     "nodes": [c if isinstance(c, dict) else {"body": c} for c in comments]
@@ -940,3 +943,29 @@ def test_the_streak_reads_the_results_comment_local_ci_writes():
     gh = FakeGh(pr_reply(commits=RED, comments=comments))
 
     assert adapter(gh, local_ci=True).pull_request(40).ci_failure_streak == 2
+
+
+@pytest.mark.parametrize(
+    ("comments", "passed"),
+    [
+        ([results(HEAD_A, ("build", "pass"), ("claude-review", "pass"))], True),
+        ([results(HEAD_A, ("build", "pass"), ("claude-review", "fail"))], False),
+        ([results(HEAD_A, ("build", "fail")), results(HEAD_A, ("build", "pass"))], True),
+        ([results(HEAD_B, ("build", "pass"))], None),
+        ([results(HEAD_A, ("build", "pass"), login="someone")], None),
+    ],
+    ids=["green", "review failed", "newest at the head", "an older head's", "another login"],
+)
+def test_with_local_ci_a_pr_says_whether_its_heads_local_run_passed(comments, passed):
+    gh = FakeGh(pr_reply(commits=RED, comments=comments, head_oid=HEAD_A))
+
+    pr = adapter(gh, local_ci=True).pull_request(40)
+
+    assert (pr.head, pr.local_passed) == (HEAD_A, passed)
+
+
+def test_without_local_ci_no_local_result_is_read():
+    comments = [results(HEAD_A, ("build", "pass"))]
+    gh = FakeGh(pr_reply(commits=RED, comments=comments, head_oid=HEAD_A))
+
+    assert adapter(gh).pull_request(40).local_passed is None
