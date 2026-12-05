@@ -88,6 +88,17 @@ def test_the_token_reaches_only_the_gh_call(repo):
     assert with_token == ["gh"]
 
 
+def test_with_no_environment_given_gh_inherits_the_real_one_and_the_apps_token(repo, monkeypatch):
+    monkeypatch.setenv("DEVTOOL_TEST_INHERITED", "yes")
+    run = FakeRun()
+
+    pr_create.main(["create", "--fill"], run=run, urlopen=FakeGitHub(), root=repo)
+
+    env = next(kwargs["env"] for args, kwargs in run.calls if args[0] == "gh")
+    assert env["DEVTOOL_TEST_INHERITED"] == "yes"
+    assert env["GH_TOKEN"] == "ghs_app"
+
+
 def test_gh_failing_fails_the_command(repo):
     assert create(repo, ["--fill"], FakeRun(gh_exit=1)) == 1
 
