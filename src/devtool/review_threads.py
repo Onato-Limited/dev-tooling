@@ -92,7 +92,8 @@ def by_reviewer(comment: dict, reviewers: tuple[str, ...]) -> bool:
     return author.get("__typename") == "Bot" and author.get("login") in reviewers
 
 
-def head_committed(repo: str, pr: int, query: Query) -> str:
+def last_changed(repo: str, pr: int, query: Query) -> str:
+    """When the PR last changed, by its head commit or a body edit: see `last_change`."""
     owner, name = repo.split("/", 1)
     data = query(HEAD_QUERY, {"owner": owner, "name": name, "number": pr})
     return last_change(data["repository"]["pullRequest"])
@@ -144,7 +145,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
 
     try:
         found = threads(args.repo, args.pr, query)
-        head = head_committed(args.repo, args.pr, query)
+        changed = last_changed(args.repo, args.pr, query)
     except QueryError as error:
         print(f"Review threads: can't read PR #{args.pr}'s threads: {error}")
         print(
@@ -152,7 +153,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
             "this job."
         )
         return 1
-    blocked = [t for t in found if blocking(t, head)]
+    blocked = [t for t in found if blocking(t, changed)]
     if not blocked:
         print(f"Review threads: none unresolved on PR #{args.pr}.")
         return 0
