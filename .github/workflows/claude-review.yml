@@ -90,7 +90,10 @@ jobs:
       - name: Review
         id: review
         uses: anthropics/claude-code-action@v1
-        continue-on-error: ${{ inputs.fallback-model != '' }}
+        # Its failure must not fail the job, or a fallback's verdict can't pass it; "Fail unless
+        # the review approves" is the gate. Not an expression on `fallback-model`: GitHub didn't
+        # honour one here (#290).
+        continue-on-error: true
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           allowed_bots: ${{ inputs.allowed-bots }}
@@ -128,7 +131,7 @@ jobs:
       # The fallback runs only when Review gave no verdict, so its outputs, when there are any,
       # are the review's.
       - name: Post the review comment
-        if: steps.fallback.outputs.execution_file || steps.review.outputs.execution_file
+        if: steps.fallback.outputs.structured_output || steps.review.outputs.structured_output
         env:
           OUTPUT: ${{ steps.fallback.outputs.structured_output || steps.review.outputs.structured_output }}
           EXECUTION_FILE: ${{ steps.fallback.outputs.execution_file || steps.review.outputs.execution_file }}
