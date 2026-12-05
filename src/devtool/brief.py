@@ -6,6 +6,14 @@ from itertools import pairwise
 MARKER = "<!-- devtool:brief -->"
 HEADINGS = ("Why this needs you", "Summary", "Changes", "Risk", "Use cases")
 ORDER = ", ".join(f"`## {heading}`" for heading in HEADINGS)
+NOTHING_YET = "Nothing yet."  # the why of a brief that doesn't need the owner
+
+
+def needs_owner(body: str) -> bool:
+    """Whether a brief says the owner is needed. One with no why section counts, so a brief
+    written wrongly is still seen."""
+    why = parse(body).sections.get(HEADINGS[0])
+    return why is None or why.rstrip(".").casefold() != NOTHING_YET.rstrip(".").casefold()
 
 
 @dataclass(frozen=True)

@@ -1,5 +1,7 @@
 from importlib.resources import files
 
+import pytest
+
 from devtool import brief
 
 BODY = """<!-- devtool:brief -->
@@ -81,6 +83,20 @@ def test_the_built_in_prompt_names_the_marker_and_every_heading():
     assert f"`{brief.MARKER}`" in prompt
     for heading in brief.HEADINGS:
         assert f"`## {heading}`" in prompt
+    assert f"`{brief.NOTHING_YET}`" in prompt
+
+
+@pytest.mark.parametrize("nothing", ["Nothing yet.", "Nothing yet", " nothing YET.\n"])
+def test_a_brief_whose_why_is_nothing_yet_doesnt_need_the_owner(nothing):
+    assert not brief.needs_owner(brief.with_why(BODY, nothing))
+
+
+def test_a_brief_with_a_reason_needs_the_owner():
+    assert brief.needs_owner(brief.with_why(BODY, "Nothing yet decided: Postgres or SQLite?"))
+
+
+def test_a_brief_without_a_why_section_needs_the_owner_so_it_isnt_missed():
+    assert brief.needs_owner(f"{brief.MARKER}\n## Summary\nNo why.\n")
 
 
 def test_the_risk_section_links_the_reviews_verdict_rather_than_repeating_it():
