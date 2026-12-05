@@ -344,9 +344,12 @@ class GitHubAdapter:
 
     def owner_comment(self, pr: int) -> int | None:
         """A comment under the agent marker was posted for the owner by a Claude session of
-        theirs, not written by them: Ralph's own sessions comment as the bot."""
+        theirs, not written by them: Ralph's own sessions comment as the bot. A PR without a
+        brief was never stopped for the owner, so their comments there are left alone."""
         comments = self._each(f"issues/{pr}/comments")
-        edited = max((c["updated_at"] for c in comments if self._is_brief(c)), default="")
+        edited = max((c["updated_at"] for c in comments if self._is_brief(c)), default=None)
+        if edited is None:
+            return None
         said = [
             c["id"]
             for c in comments
