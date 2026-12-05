@@ -17,6 +17,8 @@ POLL_SECONDS = 60
 # A PR's checks on its newest commit.
 CHECKS_PENDING, CHECKS_PASSED, CHECKS_FAILED = "pending", "passed", "failed"
 MERGE_TIMEOUT = 3600
+# How often a green head that hasn't merged gets local-ci's merge step again.
+LOCAL_MERGE_EVERY = 600
 # How long an approved PR's red checks are given to start their re-runs, which the
 # approval's own workflow run starts, before the loop counts them as red.
 RERUN_GRACE = 300
@@ -56,6 +58,8 @@ class PullRequest:
     checks: str = CHECKS_PASSED
     failed_checks: tuple[str, ...] = ()  # the head's failed checks, by name, sorted
     never_started: tuple[int, ...] = ()  # head runs with a job cancelled before any step
+    head: str = ""
+    local_passed: bool | None = None  # the app's local-ci results at the head; None if none yet
 
 
 @dataclass(frozen=True)
@@ -199,9 +203,20 @@ def run(
     improves: bool,
     devices: Devices,
     say: Callable[[str], None] = lambda _: None,
+    local_ci: Callable[[int, bool], None] | None = None,
 ) -> str:
     loop = _Loop(
-        milestone, github, session, notify, clock, sleep, max_iterations, improves, devices, say
+        milestone,
+        github,
+        session,
+        notify,
+        clock,
+        sleep,
+        max_iterations,
+        improves,
+        devices,
+        say,
+        local_ci=local_ci,
     )
     message = loop.run()
     notify(message)
@@ -258,6 +273,9 @@ class _Loop:
     rerun: set[int] = field(default_factory=set)  # workflow runs re-run for a job never started
     handed_over: list[int] = field(default_factory=list)  # improver PRs, once each
     waiting_since: float | None = None
+    # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
+    local_ci: Callable[[int, bool], None] | None = None
+    last_local_run: dict[int, tuple[str, float]] = field(default_factory=dict)  # PR → head, when
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
 
     def run(self) -> str:
@@ -375,6 +393,9 @@ class _Loop:
         return None
 
     def refresh_pending(self) -> None:
+        if self.local_ci is not None:  # a run can merge a PR or move its head, so read after
+            for number in list(self.pending):
+                self.run_locally(self.local_ci, self.github.pull_request(number))
         prs = [self.github.pull_request(n) for n in self.pending]
         for pr in prs:
             if not pr.merged:
@@ -391,6 +412,21 @@ class _Loop:
                 self.remove_worktree(issue)
         self.update_behind([pr for pr in prs if pr.number in self.pending])
         self.drop_held(prs)
+
+    def run_locally(self, local_ci: Callable[[int, bool], None], pr: PullRequest) -> None:
+        """In local mode, a head with no local results gets one full `local-ci --merge`; a
+        green head that hasn't merged gets only the merge step again, now and then. A failed
+        head waits for a fix. Each runs to the end before the next, so builds never overlap."""
+        if pr.merged or pr.local_passed is False:
+            return
+        head, at = self.last_local_run.get(pr.number, ("", 0.0))
+        if head == pr.head and (pr.local_passed is None or self.clock() - at < LOCAL_MERGE_EVERY):
+            return  # a full run that posted no results said why; a build isn't repeated for it
+        if pr.local_passed is None:
+            self.say(f"PR #{pr.number}: running local-ci at {pr.head[:7]}")
+        local_ci(pr.number, bool(pr.local_passed))
+        # A full run tries the merge too.
+        self.last_local_run[pr.number] = (pr.head, self.clock())
 
     def needs_approval(self, pr: PullRequest) -> bool:
         """An improver PR only the owner's approval can pass, not yet handed over: once approved
