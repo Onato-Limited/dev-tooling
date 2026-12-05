@@ -118,7 +118,7 @@ def live(config: Config, repo: Path) -> Parts:
 
     post = github_post(urllib.request.urlopen)
     tokens = Tokens(config.app_id, config.installation_id, sign, post, time.time)
-    gh = gh_runner(subprocess.run)
+    gh = gh_runner(subprocess.run, time.sleep)
     return assemble(
         config, repo, gh, subprocess.run, subprocess.Popen, dict(os.environ), tokens=tokens
     )
@@ -134,7 +134,7 @@ def main(
     parser = argparse.ArgumentParser(prog="devtool ralph", description=__doc__)
     parser.add_argument("--milestone", type=int, required=True, help="the parent issue")
     parser.add_argument("--dry-run", action="store_true", help="print the next issue and stop")
-    parser.add_argument("--max-iterations", type=int, default=3, help="sessions to start at most")
+    parser.add_argument("--max-iterations", type=int, default=3, help="sessions to start at most; 0 for no cap")
     args = parser.parse_args(argv)
     repo = repo or Path.cwd()
     parts = None
