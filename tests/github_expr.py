@@ -1,7 +1,8 @@
 """Enough of GitHub Actions' expression language to evaluate a workflow's `if:` in a test.
 
 Covers `'strings'`, `null`, numbers in `a[0]`, property paths (`a.b`, `a[0]`, `a.*.b`), `!`,
-`==`, `!=`, `&&`, `||`, parentheses and `contains` on an array. As in Actions, a missing property
+`==`, `!=`, `&&`, `||`, parentheses, `contains` on an array, and `cancelled()`, read from the
+context's `cancelled`. As in Actions, a missing property
 is null, string comparison ignores case, and `&&` and `||` return one of their operands. Anything
 else raises SyntaxError, and so does a comparison Actions would coerce, so no test can lean on
 behaviour this doesn't share with GitHub.
@@ -105,8 +106,15 @@ class Parser:
         if kind != "name":
             raise SyntaxError(f"unexpected {text!r}")
         if self.peek() == "(":
-            return self.contains(text)
+            return self.cancelled() if text == "cancelled" else self.contains(text)
         return self.path(self.context.get(text))
+
+    def cancelled(self) -> bool:
+        self.take("(")
+        self.take(")")
+        if "cancelled" not in self.context:
+            raise SyntaxError("cancelled(): the test must say whether the run was cancelled")
+        return self.context["cancelled"]
 
     def contains(self, name: str):
         if name != "contains":

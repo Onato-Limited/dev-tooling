@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from devtool.brief import NOTHING_YET
 from devtool.ralph import REQUIRED_WORKFLOWS, GitHubError, Improvement, PullRequest
 
 
@@ -28,8 +29,13 @@ class FakeGitHub:
         self.review_asks = []
         self.owner_comments = {}  # PR → the owner's newest comment since its brief
         self.explained = []  # (PR, reason, whether the loop wrote it) for each brief given a why
+        self.whys = {}  # PR → its brief's why; one not listed has a why its session wrote
+        self.prs_of = {}  # issue → the open PRs that close it or are on its branch
         self.review_requested = []  # PRs the owner's review was requested on, in order
         self.review_request_fails = {}  # PR → why requesting the owner's review failed
+        self.closed_since_read = set()  # issues closed after the milestone was read: stale there
+        self.live_checks = []  # issues whose live state was asked, in order
+        self.explain_fails = {}  # PR → why writing its brief's why failed
 
     def board_workflows(self):
         return self.workflows
@@ -56,7 +62,8 @@ class FakeGitHub:
         return issue in self.open_prs
 
     def is_open(self, issue):
-        return self.issues[issue].is_open
+        self.live_checks.append(issue)
+        return self.issues[issue].is_open and issue not in self.closed_since_read
 
     def failed_audit(self):
         return self.audit_failed
@@ -86,8 +93,16 @@ class FakeGitHub:
         return f"https://github.com/owner/repo/issues/{issue}#issuecomment-1"
 
     def explain(self, pr, reason, *, overwrite):
+        if failed := self.explain_fails.get(pr):
+            raise GitHubError(failed)
         self.explained.append((pr, reason, overwrite))
+        if overwrite or self.whys.get(pr) == NOTHING_YET:
+            self.whys[pr] = reason
+            self.owner_comments.pop(pr, None)  # the brief is now newer than the comment
         return f"https://github.com/owner/repo/pull/{pr}#issuecomment-9"
+
+    def issue_prs(self, issue):
+        return self.prs_of.get(issue, ())
 
     def owner_comment(self, pr):
         return self.owner_comments.get(pr)

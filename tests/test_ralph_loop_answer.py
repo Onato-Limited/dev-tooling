@@ -70,8 +70,8 @@ def test_the_loop_waits_an_hour_for_the_owners_answer_then_says_how_to_resume():
     assert session.worked == [7]
     assert sum(clock.sleeps) == MERGE_TIMEOUT
     assert (
-        "Still without your answer: PR #40. Once you've commented on it, move the issue back "
-        "to Todo." in stop.splitlines()
+        "Still without your answer: PR #40. Comment on it, and the loop's next start resumes "
+        "its session." in stop.splitlines()
     )
     assert github.issues[7].status == IN_REVIEW
 
