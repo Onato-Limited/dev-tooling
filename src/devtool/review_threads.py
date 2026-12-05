@@ -31,7 +31,10 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
 HEAD_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) { commits(last: 1) { nodes { commit { committedDate } } } }
+    pullRequest(number: $number) {
+      lastEditedAt
+      commits(last: 1) { nodes { commit { committedDate } } }
+    }
   }
 }
 """
@@ -41,9 +44,9 @@ Query = Callable[[str, dict], dict]
 # The Claude app. A user account can have the same login, so the author must also be a Bot.
 REVIEWER = "claude"
 FIX = (
-    "  Resolve every thread before the PR merges. Fix a hard finding with a commit, then reply "
-    "and resolve it. A judgement finding can be fixed, or declined with a reply saying why, then "
-    "resolved."
+    "  Resolve every thread before the PR merges. Fix a hard finding with a commit, or with an "
+    "edit to the PR body for a finding about the body, then reply and resolve it. A judgement "
+    "finding can be fixed, or declined with a reply saying why, then resolved."
 )
 # The review's label for a finding that may be declined, as review_prompt.md has it begin.
 JUDGEMENT = re.compile(r"\[[^\]\n]+\] judgement:")
@@ -89,17 +92,27 @@ def by_reviewer(comment: dict, reviewers: tuple[str, ...]) -> bool:
     return author.get("__typename") == "Bot" and author.get("login") in reviewers
 
 
-def head_committed(repo: str, pr: int, query: Query) -> str:
-    """When the PR's head commit was made, as GitHub's ISO 8601 timestamp. It keeps the
-    committer's own UTC offset, unlike `createdAt`, which is UTC."""
+def last_changed(repo: str, pr: int, query: Query) -> str:
+    """When the PR last changed, by its head commit or a body edit: see `last_change`."""
     owner, name = repo.split("/", 1)
     data = query(HEAD_QUERY, {"owner": owner, "name": name, "number": pr})
-    return data["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"]["committedDate"]
+    return last_change(data["repository"]["pullRequest"])
+
+
+def last_change(pr: dict) -> str:
+    """When the PR last changed: its head commit, or a later edit to its body, since a finding
+    about the body is fixed there. GitHub's ISO 8601 timestamp; `committedDate` keeps the
+    committer's own UTC offset, unlike `createdAt` and `lastEditedAt`, which are UTC."""
+    committed = pr["commits"]["nodes"][0]["commit"]["committedDate"]
+    edited = pr.get("lastEditedAt")
+    if edited and datetime.fromisoformat(edited) > datetime.fromisoformat(committed):
+        return edited
+    return committed
 
 
 def unfixed(thread: dict, head: str) -> bool:
-    """A resolved hard finding with no commit after it: only a judgement finding can be resolved
-    by a reply alone. A comment without the judgement label counts as hard."""
+    """A resolved hard finding with no commit or body edit after it: only a judgement finding
+    can be resolved by a reply alone. A comment without the judgement label counts as hard."""
     first = thread["comments"]["nodes"][0]
     found = datetime.fromisoformat(first["createdAt"])
     return not JUDGEMENT.match(first["body"]) and datetime.fromisoformat(head) <= found
@@ -107,7 +120,7 @@ def unfixed(thread: dict, head: str) -> bool:
 
 def blocking(thread: dict, head: str) -> bool:
     """Whether the thread holds up the merge: an unresolved one, or a hard one resolved with no
-    commit since."""
+    commit or body edit since."""
     return not thread["isResolved"] or unfixed(thread, head)
 
 
@@ -116,7 +129,7 @@ def describe(thread: dict) -> str:
     if thread["isOutdated"]:
         where += " (outdated)"
     if thread["isResolved"]:
-        where += " (resolved, no commit since)"
+        where += " (resolved, no commit or body edit since)"
     first = thread["comments"]["nodes"][0]
     line = (first["body"].splitlines() or [""])[0]
     if len(line) > 80:
@@ -132,7 +145,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
 
     try:
         found = threads(args.repo, args.pr, query)
-        head = head_committed(args.repo, args.pr, query)
+        changed = last_changed(args.repo, args.pr, query)
     except QueryError as error:
         print(f"Review threads: can't read PR #{args.pr}'s threads: {error}")
         print(
@@ -140,7 +153,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
             "this job."
         )
         return 1
-    blocked = [t for t in found if blocking(t, head)]
+    blocked = [t for t in found if blocking(t, changed)]
     if not blocked:
         print(f"Review threads: none unresolved on PR #{args.pr}.")
         return 0

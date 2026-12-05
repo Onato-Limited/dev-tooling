@@ -10,7 +10,7 @@ from typing import TextIO
 
 from devtool.merge_decision import LABEL, PullRequest, UpdateBranch, Wait, merge_decision
 from devtool.required_checks import parse_required
-from devtool.review_threads import Query, QueryError, blocking, gh_graphql, threads
+from devtool.review_threads import Query, QueryError, blocking, gh_graphql, last_change, threads
 
 REFUSED_FIX = (
     "  The app's token needs read and write access to Contents and Pull requests here. A push "
@@ -19,7 +19,7 @@ REFUSED_FIX = (
 
 # What `snapshot` reads of a PR.
 PR_FIELDS = """
-        number title body isDraft mergeable headRefOid baseRefName
+        number title body lastEditedAt isDraft mergeable headRefOid baseRefName
         labels(first: 100) { nodes { name } }
         comments(last: 100) { nodes { body } }
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup {
@@ -108,8 +108,7 @@ def snapshot(repo: str, node: dict, query: Query, rest: Rest) -> PullRequest:
         behind=compare["behind_by"] > 0,
         checks=checks(repo, node, rest),
         blocking_threads=sum(
-            blocking(thread, node["commits"]["nodes"][0]["commit"]["committedDate"])
-            for thread in threads(repo, node["number"], query)
+            blocking(thread, last_change(node)) for thread in threads(repo, node["number"], query)
         ),
         comments=[comment["body"] for comment in node["comments"]["nodes"]],
     )

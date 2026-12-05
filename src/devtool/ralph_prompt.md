@@ -49,7 +49,7 @@ What to do:
    second one. Keep all this out of the PR body: it becomes the commit on `main`.
 6. Wait for CI and the review (`gh pr checks <n> --watch`). Fix what they report with new commits,
    never force pushes. After three failed rounds of either, stop.
-   Fix every hard finding with a commit; reply on its thread saying what changed and where, then
+   Fix every hard finding with a commit, or one about the PR body by editing the body; reply on its thread saying what changed and where, then
    resolve it. Never decline a hard finding: if you disagree with one, leave its thread open and
    stop with NEEDS_HUMAN. Fix a judgement finding when that's cheap. Otherwise decline it: reply
    that you won't apply it and why, then resolve the thread. That needs no push, and a round of

@@ -241,6 +241,18 @@ def test_a_head_committed_with_an_offset_is_compared_as_a_time(capsys, tmp_path)
     assert capsys.readouterr().out == "#12 waits: 1 blocking review threads\n"
 
 
+def test_a_body_edit_after_a_hard_finding_counts_as_its_fix(capsys, tmp_path):
+    hard = review_thread("claude", "[Spec] hard: no Closes", ("onato", "Done"), resolved=True)
+    node = pr_node()
+    node["commits"]["nodes"][0]["commit"]["committedDate"] = "2026-12-05T00:30:00Z"
+    node["lastEditedAt"] = "2026-12-05T01:30:00Z"
+    github = FakeGitHub([node], threads={12: [hard]})
+
+    run(github, tmp_path=tmp_path)
+
+    assert "blocking review threads" not in capsys.readouterr().out
+
+
 def test_a_resolved_judgement_thread_declined_by_a_reply_doesnt(capsys, tmp_path):
     reply = ("onato", "Not applying it: the issue names it so.")
     declined = review_thread("claude", "[Spec] judgement: rename", reply, resolved=True)
