@@ -393,11 +393,13 @@ class _Loop:
         return None
 
     def refresh_pending(self) -> None:
+        if self.local_ci is not None:  # a run can merge a PR or move its head, so read after
+            for number in list(self.pending):
+                self.run_locally(self.local_ci, self.github.pull_request(number))
         prs = [self.github.pull_request(n) for n in self.pending]
         for pr in prs:
             if not pr.merged:
                 self.rerun_never_started(pr)
-                self.run_locally(pr)
             if not pr.merged and self.needs_approval(pr):
                 self.hand_over(pr)
                 continue
@@ -411,21 +413,20 @@ class _Loop:
         self.update_behind([pr for pr in prs if pr.number in self.pending])
         self.drop_held(prs)
 
-    def run_locally(self, pr: PullRequest) -> None:
+    def run_locally(self, local_ci: Callable[[int, bool], None], pr: PullRequest) -> None:
         """In local mode, a head with no local results gets one full `local-ci --merge`; a
         green head that hasn't merged gets only the merge step again, now and then. A failed
         head waits for a fix. Each runs to the end before the next, so builds never overlap."""
-        if self.local_ci is None or pr.local_passed is False:
+        if pr.merged or pr.local_passed is False:
+            return
+        head, at = self.merge_tried.get(pr.number, ("", 0.0))
+        if pr.local_passed and head == pr.head and self.clock() - at < LOCAL_MERGE_EVERY:
             return
         if pr.local_passed is None:
             self.say(f"PR #{pr.number}: running local-ci at {pr.head[:7]}")
-            self.local_ci(pr.number, False)
-            return
-        tried = self.merge_tried.get(pr.number)
-        if tried and tried[0] == pr.head and self.clock() - tried[1] < LOCAL_MERGE_EVERY:
-            return
+        local_ci(pr.number, bool(pr.local_passed))
+        # A full run tries the merge too.
         self.merge_tried[pr.number] = (pr.head, self.clock())
-        self.local_ci(pr.number, True)
 
     def needs_approval(self, pr: PullRequest) -> bool:
         """An improver PR only the owner's approval can pass, not yet handed over: once approved

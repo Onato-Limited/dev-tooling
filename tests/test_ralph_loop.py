@@ -1964,3 +1964,24 @@ def test_without_local_ci_nothing_runs_locally():
     loop(github, session)
 
     assert github.prs[127].local_passed is None
+
+
+def test_a_full_run_that_goes_green_without_merging_waits_ten_minutes_for_the_merge_step():
+    github, session = waiting_on(PullRequest(127, head="a" * 40))
+    clock = Clock()
+    runs = LocalRuns(github, clock, then=lambda pr, merge_only: {"local_passed": True})
+
+    loop(github, session, clock=clock, local_ci=runs)
+
+    [(_, full, ran_at), (_, merge_only, next_at), *_] = runs.calls
+    assert (full, merge_only) == (False, True)
+    assert next_at - ran_at >= 600
+
+
+def test_a_pr_its_local_run_merged_isnt_brought_up_to_date_after():
+    github, session = waiting_on(PullRequest(127, head="a" * 40, behind=True))
+    runs = LocalRuns(github, Clock(), then=lambda pr, merge_only: {"merged": True})
+
+    loop(github, session, local_ci=runs)
+
+    assert github.updates == []
