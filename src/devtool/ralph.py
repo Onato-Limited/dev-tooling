@@ -505,7 +505,7 @@ class _Loop:
             issue,
             f"PR #{pr.number} was approved and its checks pass: the Ralph loop is merging it.",
         )
-        self.wait_on(pr.number, issue)
+        self.wait_on(pr.number, issue, f"PR #{pr.number} was approved and its checks pass")
         return None
 
     def drop_held(self, prs: list[PullRequest]) -> None:
@@ -576,8 +576,11 @@ class _Loop:
         except GitHubError as error:
             self.errors_while_running.append(str(error))
 
-    def wait_on(self, pr: int, issue: int | None) -> None:
-        if issue is not None:
+    def wait_on(self, pr: int, issue: int | None, why: str | None = None) -> None:
+        """`why` says the move to In progress, for an issue that wasn't there already."""
+        if why is not None and issue is not None:
+            self.move(issue, IN_PROGRESS, why)
+        elif issue is not None:
             # In review is kept for the owner. The board's "Pull request linked to issue"
             # workflow, if it is on, has moved the issue there as the PR opened. Set before the
             # merge is arranged: auto-merge on a green PR merges at once, and the board then

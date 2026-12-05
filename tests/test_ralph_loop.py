@@ -1786,3 +1786,16 @@ def test_an_improver_pr_handed_over_says_which_checks_failed():
         "improver PR #50 needs your approval: the improver's PR fails policy / codeowners, "
         "which only your approval passes" in said
     )
+
+
+def test_an_approved_green_pr_says_its_issue_moves_back_to_in_progress_for_the_merge():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, {"checks": CHECKS_PASSED})
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    in_review = next(i for i, line in enumerate(said) if line.startswith("#7 → In review"))
+    assert said[in_review + 1] == "#7 → In progress (PR #12 was approved and its checks pass)"
