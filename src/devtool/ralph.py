@@ -279,7 +279,10 @@ class _Loop:
     waiting_since: float | None = None
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
-    last_local_run: dict[int, tuple[str, float]] = field(default_factory=dict)  # PR → head, when
+    last_local_run: dict[int, tuple[str, float]] = field(default_factory=dict)
+    sent_back: dict[int, str] = field(
+        default_factory=dict
+    )  # PR → the failed head sent back  # PR → head, when
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
 
     def run(self) -> str:
@@ -439,11 +442,20 @@ class _Loop:
         sent = False
         held = [n for n, issue in self.pending.items() if issue is not None]
         for pr in map(self.github.pull_request, held if self.local_ci else []):
-            if not pr.merged and pr.local_passed is False:
-                issue = self.pending.pop(pr.number)
-                why = f"PR #{pr.number}'s local run failed at {pr.head[:7]}; a session fixes it"
-                self.move(issue, TODO, why)
-                sent = True
+            if pr.merged or pr.local_passed is not False:
+                continue
+            sent = True
+            at = pr.head[:7]
+            if self.sent_back.get(pr.number) == pr.head:  # its session pushed nothing new
+                why = "the session it was sent back to pushed no fix"
+                reason = f"PR #{pr.number}'s local run still fails at {at}, and {why}"
+                self.stop_waiting(pr.number, reason, [])
+                continue
+            self.sent_back[pr.number] = pr.head
+            issue = self.pending.pop(pr.number)
+            self.move(
+                issue, TODO, f"PR #{pr.number}'s local run failed at {at}; a session fixes it"
+            )
         return sent
 
     def needs_approval(self, pr: PullRequest) -> bool:
