@@ -477,8 +477,9 @@ an In review issue you're working on by hand stays yours.
 
 The loop stops, and says why, when nothing is left to take, at the iteration cap, or when its
 PRs still haven't merged, been approved, or had your answer, after it has waited an hour.
-A `gh` call that fails with an HTTP 5xx is retried after 30 s, 1, 2, 4 and 8 minutes, with a
-line printed for each retry; the loop stops only if the fifth retry fails too, and says it gave
+A `gh` call that fails with an HTTP 5xx, or on the network (a timeout, a reset or refused
+connection, a DNS lookup, a TLS handshake or a cut-off response), is retried after 30 s, 1, 2, 4
+and 8 minutes, with a line printed for each retry; the loop stops only if the fifth retry fails too, and says it gave
 up after 5 retries. Any other `gh` error, and any failure to mint the app's token, stops it at
 once.
 It won't start while `main`'s latest `audit_check` run is red or a `policy-violation` issue is

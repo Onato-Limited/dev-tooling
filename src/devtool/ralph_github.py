@@ -23,15 +23,20 @@ Run = Callable[[list[str], str | None], str]
 DRAFT, PLAN_APPROVED = "draft", "plan-approved"
 AGENT_MARKER = "> 🤖 Agent comment — written by Claude Code"
 FAILURE, SUCCESS = "FAILURE", "SUCCESS"
-BACKOFFS = (30, 60, 120, 240, 480)  # seconds before each retry of a 5xx
-SERVER_ERROR = re.compile(r"\bHTTP 5\d\d\b")
+BACKOFFS = (30, 60, 120, 240, 480)  # seconds before each retry of a passing failure
+# What `gh` says when GitHub, or the network on the way to it, fails in a way that passes.
+PASSING = re.compile(
+    r"\bHTTP 5\d\d\b|operation timed out|i/o timeout|connection reset by peer"
+    r"|connection refused|no such host|TLS handshake timeout|unexpected EOF"
+)
 
 
 def gh_runner(
     subprocess_run: Callable[..., subprocess.CompletedProcess],
     sleep: Callable[[float], None] | None = None,
 ) -> Run:
-    """With `sleep`, a call GitHub answers with a 5xx is tried again after each backoff."""
+    """With `sleep`, a call that fails with a 5xx or a network failure is tried again after
+    each backoff."""
     backoffs = BACKOFFS if sleep else ()
 
     def run(args: list[str], stdin: str | None) -> str:
@@ -42,14 +47,15 @@ def gh_runner(
             if result.returncode == 0:
                 return result.stdout
             error = result.stderr.strip()
-            server = SERVER_ERROR.search(error)
-            retry = next(retries, None) if server else None
+            passing = PASSING.search(error)
+            retry = next(retries, None) if passing else None
             if retry is None:
-                gave_up = f" (gave up after {len(backoffs)} retries)" if server and backoffs else ""
-                raise GitHubError(f"gh {command}: {error}{gave_up}")
+                gave_up = passing and backoffs
+                after = f" (gave up after {len(backoffs)} retries)" if gave_up else ""
+                raise GitHubError(f"gh {command}: {error}{after}")
             number, wait = retry
             print(
-                f"Ralph loop: gh {command} answered {server[0]}; "
+                f"Ralph loop: gh {command} failed with {passing[0]}; "
                 f"retrying in {wait} s ({number} of {len(backoffs)})."
             )
             sleep(wait)

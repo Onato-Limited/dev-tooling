@@ -31,7 +31,7 @@ def test_a_5xx_is_retried_after_the_backoff_and_the_call_carries_on(capsys):
 
     assert (output, process.calls, sleeps) == ("ok\n", 2, [30])
     assert capsys.readouterr().out == (
-        "Ralph loop: gh api graphql answered HTTP 504; retrying in 30 s (1 of 5).\n"
+        "Ralph loop: gh api graphql failed with HTTP 504; retrying in 30 s (1 of 5).\n"
     )
 
 
@@ -67,3 +67,49 @@ def test_without_a_sleep_a_5xx_fails_at_once():
         gh_runner(process)(["api", "graphql"], None)
 
     assert process.calls == 1
+
+
+TIMED_OUT = (
+    1,
+    'Post "https://api.github.com/graphql": read tcp 10.0.0.2:50000->140.82.112.6:443: '
+    "read: operation timed out\n",
+)
+
+
+def test_a_transport_failure_is_retried_after_the_backoff_and_the_call_carries_on(capsys):
+    process = Replies(TIMED_OUT, (0, "ok\n"))
+    sleeps = []
+
+    output = gh_runner(process, sleeps.append)(["api", "graphql"], None)
+
+    assert (output, process.calls, sleeps) == ("ok\n", 2, [30])
+    assert capsys.readouterr().out == (
+        "Ralph loop: gh api graphql failed with operation timed out; retrying in 30 s (1 of 5).\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "read: operation timed out",
+        "dial tcp: i/o timeout",
+        "read: connection reset by peer",
+        "dial tcp 140.82.112.6:443: connect: connection refused",
+        "dial tcp: lookup api.github.com: no such host",
+        "net/http: TLS handshake timeout",
+        'Post "https://api.github.com/graphql": unexpected EOF',
+    ],
+)
+def test_each_transport_failure_is_retried(error):
+    process = Replies((1, f"{error}\n"), (0, "ok\n"))
+
+    assert gh_runner(process, [].append)(["api", "graphql"], None) == "ok\n"
+
+
+def test_six_transport_failures_give_up_after_five_retries():
+    process = Replies(*[TIMED_OUT] * 6)
+
+    with pytest.raises(GitHubError) as error:
+        gh_runner(process, [].append)(["api", "graphql"], None)
+
+    assert str(error.value).endswith("read: operation timed out (gave up after 5 retries)")
