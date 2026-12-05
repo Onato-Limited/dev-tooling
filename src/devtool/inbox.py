@@ -18,6 +18,7 @@ STYLE = (
 )
 STALE = "This form is out of date, or wasn't sent from this page. Open the page again and retry."
 PAGE = re.compile("/([^/]+/[^/]+)/pull/([0-9]{1,10})")  # [0-9]: \d takes non-ASCII digits too
+PASSED = ("success", "skipped", "neutral")
 
 
 @dataclass(frozen=True)
@@ -151,6 +152,11 @@ class Inbox:
         if parsed is None:
             parts.append("<p>This PR has no brief.</p>")
         else:
+            if pull.checks and all(c.state in PASSED for c in pull.checks):
+                parts.append(
+                    "<p>Every check passes now. The note below is from when the loop stopped, "
+                    "so part of it may already be done.</p>"
+                )
             problems = "".join(f"<li>{escape(problem)}</li>" for problem in parsed.problems)
             parts.append(f"<ul>{problems}</ul>")
             parts += [

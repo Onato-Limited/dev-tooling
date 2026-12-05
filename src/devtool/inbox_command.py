@@ -64,6 +64,18 @@ def check(entry: dict) -> Check:
     return Check(entry["name"], state.lower(), entry["detailsUrl"] or "")
 
 
+def newest(rollup: list[dict]) -> tuple[Check, ...]:
+    """Each check once, at the entry that started last, as branch protection judges it: the
+    rollup keeps every run made for the head commit, superseded ones included."""
+    latest: dict[str, tuple[str, Check]] = {}
+    for entry in rollup:
+        found = check(entry)
+        started = entry.get("startedAt") or ""
+        if found.name not in latest or started >= latest[found.name][0]:
+            latest[found.name] = (started, found)
+    return tuple(found for _, found in latest.values())
+
+
 class GhGitHub:
     """The page's GitHub, through `gh`: what it posts is the owner's, as if made on GitHub."""
 
@@ -77,7 +89,7 @@ class GhGitHub:
         listing = ["api", "--paginate", f"repos/{self.repo}/issues/{number}/comments"]
         lines = self.run([*listing, "--jq", ".[]"], None).splitlines()
         found = brief.find([json.loads(line) for line in lines], *self.authors)
-        checks = tuple(map(check, view["statusCheckRollup"]))
+        checks = newest(view["statusCheckRollup"])
         return Pull(view["title"], view["url"], found and found["body"], checks)
 
     def open_pulls(self) -> list[Listed]:
