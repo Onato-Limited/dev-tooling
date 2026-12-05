@@ -478,6 +478,12 @@ PRs still haven't merged, been approved, or had your answer, after it has waited
 It won't start while `main`'s latest `audit_check` run is red or a `policy-violation` issue is
 open (see [Main audit](#main-audit)); that stop reads `Ralph loop stopped: NEEDS_HUMAN: …`.
 
+While it runs, the loop prints a line to its terminal for each step, starting with the time:
+its start (how many issues are left, and the next), each session's start (the issue's title,
+its log and its worktree), each PR opened and merged, and the stop, with the same text you're
+sent. They're plain lines, so they read the same piped or through `tee`. `--dry-run` prints only
+the next issue.
+
 Every message to you starts `Ralph loop`. A `notify` command that should only page for what
 needs you can match `needs you`, `NEEDS_HUMAN:`, `needs your decision` and `can't start`; every
 stop starts `Ralph loop stopped:` or `Ralph loop can't`.

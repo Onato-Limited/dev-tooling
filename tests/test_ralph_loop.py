@@ -1423,3 +1423,33 @@ def test_a_second_stop_after_a_push_dismissed_the_approval_is_watched_again():
 
     assert github.moves.count((7, TODO)) == 2
     assert stop.startswith("Ralph loop stopped: milestone complete.")
+
+
+def test_a_run_says_its_start_each_pr_opened_and_merged_and_its_stop_in_order():
+    github = FakeGitHub([Issue(7, TODO), Issue(8, TODO)])
+    session = FakeSession(github, {7: merged_run(40), 8: pending_run(41)})
+    clock = Clock()
+    clock.on_sleep = lambda: github.merge(8, 41)
+    said = []
+
+    stop = run(
+        2,
+        github,
+        session,
+        [].append,
+        clock,
+        clock.sleep,
+        10,
+        improves=False,
+        devices=FakeDevices(),
+        say=said.append,
+    )
+
+    assert said == [
+        "Ralph loop on #2: 2 issues to go, next #7",
+        "#7 opened PR #40",
+        "PR #40 merged (#7 done)",
+        "#8 opened PR #41",
+        "PR #41 merged (#8 done)",
+        stop,
+    ]

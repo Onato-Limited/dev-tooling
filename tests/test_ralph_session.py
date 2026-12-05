@@ -724,3 +724,30 @@ def test_without_a_project_prompt_the_default_one_is_filled_in(tmp_path):
     assert "branch `someone/7-ralph`" in prompt
     assert "{issue}" not in prompt and "{branch}" not in prompt
     assert "--add-reviewer the-owner" in prompt and "{approver}" not in prompt
+
+
+def test_a_sessions_start_line_names_its_issue_log_and_worktree(tmp_path):
+    repo, claude = session(tmp_path, FakeProcesses(result("PR: #52")))
+    said = []
+    claude = replace(claude, say=said.append)
+
+    claude.work(Issue(7, "Todo", title="snarkdoc: site skeleton"), nothing)
+
+    assert said == [
+        "#7 started: snarkdoc: site skeleton\n"
+        f"log {repo}/.ralph/logs/20261123-010203-7.log, worktree {tmp_path}/checkout-7"
+    ]
+
+
+def test_the_improvers_start_line_names_its_log_and_worktree(tmp_path):
+    repo, claude = session(tmp_path, FakeProcesses(result("Nothing to fix.")))
+    said = []
+    claude = replace(claude, say=said.append)
+
+    claude.improve((40, 41), nothing)
+
+    assert said == [
+        "Improver started\n"
+        f"log {repo}/.ralph/logs/20261123-010203-improve.log,"
+        f" worktree {tmp_path}/checkout-improve-20261123-010203"
+    ]

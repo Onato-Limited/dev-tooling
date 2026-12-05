@@ -1,12 +1,15 @@
+import io
+import re
 import subprocess
 from dataclasses import replace
+from datetime import datetime
 
 import pytest
 from ralph_fakes import FakeGitHub, FakeSession
 
 from devtool import cli, ralph_command
 from devtool.ralph import TODO, GitHubError, Issue, Outcome, PullRequest
-from devtool.ralph_command import NoDevices, Parts, assemble, branch_prefix, main
+from devtool.ralph_command import NoDevices, Parts, assemble, branch_prefix, main, progress
 from devtool.ralph_config import Config, ConfigError
 from devtool.ralph_session import Bot
 from devtool.ralph_token import TokenError
@@ -296,3 +299,36 @@ def test_a_live_run_mints_as_the_configured_app_reading_its_key_only_to_sign(tmp
     tokens = built["tokens"]
     assert (tokens.app_id, tokens.installation_id, read) == ("1", "2", [])
     assert (tokens.sign(b"claims"), read) == (b"key signed claims", ["some-app"])
+
+
+def test_a_progress_line_starts_with_the_time_and_indents_what_follows():
+    out = io.StringIO()
+
+    progress(lambda: datetime(2026, 12, 3, 16, 9, 59), out)(
+        "#17 started: a title\nlog x, worktree y"
+    )
+
+    assert out.getvalue() == "16:09 #17 started: a title\n      log x, worktree y\n"
+
+
+def test_a_run_says_its_progress_through_the_parts(tmp_path):
+    config_file(tmp_path)
+    said = []
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: (Outcome(pr=40), PullRequest(40), False)})
+    built = Parts(github, session, NoDevices(), [].append, improves=False, say=said.append)
+
+    assert main(["--milestone", "2"], repo=tmp_path, connect=Connect(built)) == 0
+    assert (said[:1], said[-1:]) == (
+        ["Ralph loop on #2: 1 issue to go, next #7"],
+        ["Ralph loop stopped: milestone complete."],
+    )
+
+
+def test_the_loop_and_its_sessions_print_progress_to_the_same_terminal(tmp_path, capsys):
+    built = parts(tmp_path)
+
+    built.say("a line")
+
+    assert built.session.say is built.say
+    assert re.fullmatch(r"\d\d:\d\d a line\n", capsys.readouterr().out)

@@ -42,6 +42,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
       subIssues(first: 100) {
         nodes {
           number
+          title
           state
           labels(first: 20) { nodes { name } }
           blockedBy(first: 20) { nodes { number state } }
@@ -215,6 +216,7 @@ class GitHubAdapter:
                 b["number"] for b in node["blockedBy"]["nodes"] if b["state"] == "OPEN"
             ),
             draft=any(label["name"] == DRAFT for label in node["labels"]["nodes"]),
+            title=node["title"],
         )
 
     def _status(self, items: list[dict]) -> str:
