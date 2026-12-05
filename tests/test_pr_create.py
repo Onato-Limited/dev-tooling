@@ -140,6 +140,13 @@ def test_a_config_without_the_apps_keys_names_them(repo, capsys):
     )
 
 
+def test_the_apps_keys_are_read_through_config_local(repo):
+    (repo / ".ralph" / "config").write_text("app_id=12\ninstallation_id=34\n")
+    (repo / ".ralph" / "config.local").write_text("app_slug=local-app\n")
+
+    assert pr_create.app_settings(repo / ".ralph" / "config")["app_slug"] == "local-app"
+
+
 def test_a_repo_without_ralph_config_says_what_to_add(tmp_path, capsys):
     assert create(tmp_path, ["--fill"], FakeRun()) == 1
 

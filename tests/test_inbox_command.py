@@ -339,6 +339,23 @@ def test_each_checkout_given_is_served_with_its_own_repo_and_app(tmp_path, capsy
     assert "/owner/repo/pull/<number>" in out and "/owner/other/pull/<number>" in out
 
 
+def test_the_apps_slug_may_come_from_config_local(tmp_path):
+    served = checkout(tmp_path, "a", "the-app")
+    config = (served / ".ralph" / "config").read_text()
+    (served / ".ralph" / "config").write_text(config.replace("app_slug=the-app\n", ""))
+    (served / ".ralph" / "config.local").write_text("app_slug=local-app\n")
+    gh = FakeGh("owner/repo\n", "the-owner\n", VIEW, said("local-app[bot]", ANSWERED))
+    answers = []
+
+    def one_request(serving):
+        socket = FakeSocket(b"GET /owner/repo/pull/40 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        serving.RequestHandlerClass(socket, ("127.0.0.1", 50000), serving)
+        answers.append(socket.sent.decode())
+
+    assert inbox_command.main(["--port", "0", str(served)], gh_at=at(gh), serve=one_request) == 0
+    assert "<pre>A yet.</pre>" in answers[0]  # the brief by local-app[bot]
+
+
 def test_a_checkout_given_without_ralph_config_stops_it_naming_that_checkout(tmp_path, capsys):
     first = checkout(tmp_path, "a", "the-app")
     (tmp_path / "b").mkdir()

@@ -540,6 +540,12 @@ they are.
 One `name=value` per line. A line starting with `#` is a comment; a `#` later in a line is part
 of the value.
 
+Settings for one machine go in `.ralph/config.local`, in the same form, read on top of
+`.ralph/config`: a key there wins. Keep it out of git, with `.gitignore` or, to leave the repo
+unchanged, `.git/info/exclude`. It is the place for `inbox_url`, which names your machine on your
+private network and shouldn't be committed, and for `session_path` or `notify` when they differ
+from machine to machine. The loop, `devtool pr create` and `devtool inbox` all read it.
+
 | Key | |
 |---|---|
 | `app_id`, `installation_id`, `app_slug` | The GitHub App, and the installation on this repo. Required. |
@@ -551,7 +557,7 @@ of the value.
 | `cleanup_list`, `cleanup_prune` | Set both or neither. The first prints the issue numbers that have a device of their own (a simulator, say), one per line; the second, given an issue, removes its device. The loop prunes each closed issue's device after every pass. |
 | `update_hook` | A shell command run as the bot after `main` is merged into a PR's branch. It runs in a fresh worktree, `<checkout>-update-<pr>`, with a detached `HEAD` at `origin/<branch>`, so it holds nothing a session built or installed and has no current branch. The worktree is removed afterwards, and `session_path` isn't on its `PATH`. The hook may resolve conflicts and commit; it must commit whatever it changes, or stage it during a conflicted merge. The update fails if the hook exits non-zero, or leaves a conflict or anything `git status` lists, untracked files included. |
 | `session_path` | Directories put first on the session's `PATH`, separated by `:`. A leading `~/` (or `~` alone) is your home directory, and other entries that aren't absolute are from the checkout, `~name/…` included. |
-| `inbox_url` | Where you reach [`devtool inbox`](#the-inbox), such as `https://<machine>.<tailnet>.ts.net`. When set, a message that needs you links to the PR's page there, `<inbox_url>/<owner>/<repo>/pull/<n>`, instead of its brief. The brief is still written. |
+| `inbox_url` | Usually in `config.local`. Where you reach [`devtool inbox`](#the-inbox), such as `https://<machine>.<tailnet>.ts.net`. When set, a message that needs you links to the PR's page there, `<inbox_url>/<owner>/<repo>/pull/<n>`, instead of its brief. The brief is still written. |
 
 `notify` and the cleanup commands run in the checkout.
 
@@ -640,8 +646,9 @@ tailscale serve 8377
 
 Then open `https://<machine>.<tailnet>.ts.net/` on your phone. If the page says it isn't served
 under that name, start it again with that name as `--host`. Set `inbox_url` in each loop's
-`.ralph/config` to that one address, and the loop's message links to the PR's page instead of its
-brief.
+`.ralph/config.local` to that one address, and the loop's message links to the PR's page instead
+of its brief. `config.local` is never committed, so your private network's name stays out of the
+repo.
 
 ## Develop
 
