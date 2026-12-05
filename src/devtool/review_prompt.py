@@ -28,6 +28,7 @@ CI_INLINE = (
 LOCAL_INLINE = (
     "Return each finding that concerns specific lines in the structured output's `inline`\n  list."
 )
+CI_GATHER = "`gh pr view {pr} --json title,body,files` and `gh pr diff {pr}`."
 LOCAL = """
 ## Running locally
 
@@ -52,6 +53,30 @@ def includes(review: str) -> list[str]:
     """The paths of `REVIEW.md` lines that are only `@<path>`, if they stay inside the repo."""
     paths = [line.strip()[1:] for line in review.splitlines() if line.strip().startswith("@")]
     return [p for p in paths if ".." not in PurePosixPath(p).parts]
+
+
+def copy_rules(base: str, paths: list[str], rules_dir: Path) -> list[str]:
+    """Copies each rules file `base` has into `rules_dir`, with the files `REVIEW.md` includes."""
+    shutil.rmtree(rules_dir, ignore_errors=True)
+    copied: list[str] = []
+    pending = list(paths)
+    while pending:
+        path = pending.pop(0)
+        text = None if path in copied else from_base(base, path)
+        if text is None:
+            continue
+        (rules_dir / path).parent.mkdir(parents=True, exist_ok=True)
+        (rules_dir / path).write_text(text)
+        copied.append(path)
+        if path == "REVIEW.md":
+            pending += includes(text)
+    return copied
+
+
+def render(rules_dir: Path, copied: list[str], **fields: object) -> str:
+    rules = "\n".join(f"- `{rules_dir / path}`" for path in copied)
+    template = Template(files("devtool").joinpath("review_prompt.md").read_text())
+    return template.substitute(rules=rules, **fields)
 
 
 def earlier_threads(repo: str, pr: int, query: Query, reviewers: tuple[str, ...]) -> str:
@@ -101,19 +126,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
         )
         return 1
     rules_dir = args.local / RULES_DIR if args.local else RULES_DIR
-    shutil.rmtree(rules_dir, ignore_errors=True)
-    copied: list[str] = []
-    pending = [args.standards, "CLAUDE.md", args.spec, "REVIEW.md"]
-    while pending:
-        path = pending.pop(0)
-        text = None if path in copied else from_base(args.base, path)
-        if text is None:
-            continue
-        (rules_dir / path).parent.mkdir(parents=True, exist_ok=True)
-        (rules_dir / path).write_text(text)
-        copied.append(path)
-        if path == "REVIEW.md":
-            pending += includes(text)
+    copied = copy_rules(args.base, [args.standards, "CLAUDE.md", args.spec, "REVIEW.md"], rules_dir)
     try:
         earlier = earlier_threads(args.repo, args.pr, query, tuple(args.reviewer or [REVIEWER]))
     except QueryError as error:
@@ -124,16 +137,16 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
             file=sys.stderr,
         )
         return 1
-    rules = "\n".join(f"- `{rules_dir / path}`" for path in copied)
-    template = Template(files("devtool").joinpath("review_prompt.md").read_text())
-    prompt = template.substitute(
+    prompt = render(
+        rules_dir,
+        copied,
         repo=args.repo,
         pr=args.pr,
-        rules=rules,
         earlier=earlier,
         where=f"The PR branch is checked out at `{args.local}`." if args.local else CI_WHERE,
         inline=LOCAL_INLINE if args.local else CI_INLINE,
         local=LOCAL.format(tree=args.local, rules=rules_dir) if args.local else "",
+        gather=CI_GATHER.format(pr=args.pr),
     )
     print(prompt, end="")
     return 0
