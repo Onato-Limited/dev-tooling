@@ -4,6 +4,7 @@ from importlib.metadata import version
 
 from devtool import (
     approval_rerun,
+    blame_ignore_revs,
     codeowners,
     inbox_command,
     local_ci,
@@ -46,6 +47,7 @@ COMMANDS = {
     "approval-rerun": approval_rerun,
     "pr": pr_create,
     "inbox": inbox_command,
+    "blame-ignore-revs": blame_ignore_revs,
 }
 
 
