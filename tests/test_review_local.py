@@ -1,12 +1,15 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from devtool import review_local
+from devtool.cli import main as cli
+from devtool.ralph import GitHubError
 
 WORKFLOW = (
     "on: [pull_request]\njobs:\n  policy:\n"
@@ -221,3 +224,105 @@ def test_its_worktree_and_temp_files_are_removed_afterwards(branch, claude, tmp_
 
     assert git(branch, "worktree", "list").count("\n") == 0
     assert list(temp.iterdir()) == []
+
+
+def based_on(checkout, removed):
+    """A base one commit back that lacks `removed`, with the branch's change on top of it."""
+    git(checkout, "rm", "-q", removed)
+    git(checkout, "commit", "-q", "-m", "base")
+    (checkout / "app.py").write_text("x = 3\n")
+    git(checkout, "commit", "-qam", "Change x again")
+    return "HEAD~1"
+
+
+def stopped(capsys, seen, *argv, gh=gh):
+    """What the review said when it stopped, after checking it exited 1 without running claude."""
+    assert review(*argv, gh=gh) == 1
+    assert not (seen / "args").exists()
+    return capsys.readouterr().err
+
+
+def test_outside_a_git_repository_it_says_where_to_run(tmp_path, claude, capsys, monkeypatch):
+    seen = claude()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    assert "Review: this isn't a git repository." in stopped(capsys, seen)
+
+
+def test_a_base_that_is_not_there_says_to_fetch_it(branch, claude, capsys):
+    seen = claude()
+
+    err = stopped(capsys, seen, "--base", "origin/nowhere")
+
+    assert "Review: there is no origin/nowhere. Fetch it" in err
+
+
+def test_a_branch_with_no_commits_of_its_own_says_to_commit(branch, claude, capsys):
+    seen = claude()
+
+    err = stopped(capsys, seen, "--base", "HEAD")
+
+    assert "Review: HEAD has no commits that HEAD lacks. Commit the change first." in err
+
+
+def test_a_base_with_no_review_job_says_so(branch, claude, capsys):
+    seen = claude()
+    base = based_on(branch, ".github/workflows/claude.yml")
+
+    err = stopped(capsys, seen, "--base", base)
+
+    assert f"Review: no workflow on {base} calls claude-review.yml" in err
+
+
+def test_a_base_with_no_standards_says_what_the_pr_review_says(branch, claude, capsys):
+    seen = claude()
+    base = based_on(branch, "CODING_STANDARDS.md")
+
+    err = stopped(capsys, seen, "--base", base)
+
+    assert f"Review: no CODING_STANDARDS.md on {base}." in err
+
+
+def test_no_claude_on_the_path_says_to_install_it(branch, claude, capsys, monkeypatch, tmp_path):
+    seen = claude()
+    only_git = tmp_path / "only-git"
+    only_git.mkdir()
+    (only_git / "git").symlink_to(shutil.which("git"))
+    monkeypatch.setenv("PATH", str(only_git))
+
+    assert "Review: no `claude` on the PATH." in stopped(capsys, seen)
+
+
+def test_gh_that_cannot_name_the_repository_says_why(branch, claude, capsys):
+    seen = claude()
+
+    def failing(args, stdin):
+        raise GitHubError("gh repo view: no git remotes found")
+
+    err = stopped(capsys, seen, gh=failing)
+
+    assert "Review: gh can't name this repository: gh repo view: no git remotes found" in err
+
+
+def test_a_failed_claude_run_says_so_and_fails(branch, claude, capsys):
+    claude(status=3)
+
+    assert review() == 1
+    assert "Review: claude exited 3." in capsys.readouterr().err
+
+
+def test_a_run_with_no_review_in_it_says_so_and_fails(branch, claude, capsys):
+    claude(output=None)
+
+    assert review() == 1
+    assert "Review: the run ended without a review." in capsys.readouterr().err
+
+
+def test_devtool_review_local_runs_from_the_cli(branch, claude, monkeypatch):
+    seen = claude()
+    monkeypatch.setattr(review_local, "gh_runner", lambda run: gh)
+
+    assert cli(["review", "--local"]) == 0
+    assert (seen / "args").exists()

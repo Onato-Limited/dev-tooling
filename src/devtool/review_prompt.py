@@ -49,6 +49,17 @@ def from_base(base: str, path: str) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
+def missing_standards(base: str, standards: str) -> str | None:
+    """Why the review can't run, if `base` has no `standards` file to judge a PR against."""
+    if from_base(base, standards) is not None:
+        return None
+    return (
+        f"Review: no {standards} on {base}. The review judges a PR against the "
+        f"repository's coding standards; add {standards} to the base branch, or set "
+        "the workflow's `standards` input to the file that holds them."
+    )
+
+
 def includes(review: str) -> list[str]:
     """The paths of `REVIEW.md` lines that are only `@<path>`, if they stay inside the repo."""
     paths = [line.strip()[1:] for line in review.splitlines() if line.strip().startswith("@")]
@@ -117,13 +128,9 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
     )
     args = parser.parse_args(argv)
 
-    if from_base(args.base, args.standards) is None:
-        print(
-            f"Review: no {args.standards} on {args.base}. The review judges a PR against the "
-            f"repository's coding standards; add {args.standards} to the base branch, or set "
-            "the workflow's `standards` input to the file that holds them.",
-            file=sys.stderr,
-        )
+    missing = missing_standards(args.base, args.standards)
+    if missing:
+        print(missing, file=sys.stderr)
         return 1
     rules_dir = args.local / RULES_DIR if args.local else RULES_DIR
     copied = copy_rules(args.base, [args.standards, "CLAUDE.md", args.spec, "REVIEW.md"], rules_dir)
