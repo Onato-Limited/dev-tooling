@@ -39,7 +39,7 @@ def last_review(comments: list[dict]) -> tuple[str, str, str] | None:
 
 def rules() -> dict[str, str]:
     """The rules files the prompt step copied from the base branch, by path."""
-    found = RULES_DIR.rglob("*") if RULES_DIR.is_dir() else []
+    found = RULES_DIR.rglob("*")
     return {str(p.relative_to(RULES_DIR)): p.read_text() for p in found if p.is_file()}
 
 
