@@ -35,13 +35,16 @@ def load(path: Path) -> Config:
             f"Ralph loop can't start: {path} is missing. Add it with these keys, one name=value "
             f"per line: {', '.join(REQUIRED)}."
         )
-    settings = read_settings(path)
     known = list(Config.__dataclass_fields__)
-    if unknown := [name for name in settings if name not in known]:
-        raise ConfigError(
-            f"Ralph loop can't start: {path} has unknown keys: {', '.join(unknown)}. "
-            f"The keys are {', '.join(known)}. Rename each to one of these, or remove it."
-        )
+    settings = {}
+    for each in layers(path):
+        read = read_settings(each)
+        if unknown := [name for name in read if name not in known]:
+            raise ConfigError(
+                f"Ralph loop can't start: {each} has unknown keys: {', '.join(unknown)}. "
+                f"The keys are {', '.join(known)}. Rename each to one of these, or remove it."
+            )
+        settings |= read
     if missing := [name for name in REQUIRED if name not in settings]:
         raise ConfigError(
             f"Ralph loop can't start: {path} is missing {', '.join(missing)}. "
@@ -63,6 +66,20 @@ def load(path: Path) -> Config:
                 f"Ralph loop can't start: {path} sets {key} without {other}. Set both, or neither."
             )
     return Config(**{**settings, "board_number": int(settings["board_number"])})
+
+
+def layers(path: Path) -> list[Path]:
+    """`path`, then `path.local` if there is one: settings for this machine alone, never
+    committed, whose keys win."""
+    local = path.with_name(path.name + ".local")
+    return [path, local] if local.exists() else [path]
+
+
+def read_layered(path: Path, who: str = "Ralph loop") -> dict[str, str]:
+    settings = {}
+    for each in layers(path):
+        settings |= read_settings(each, who)
+    return settings
 
 
 def read_settings(path: Path, who: str = "Ralph loop") -> dict[str, str]:

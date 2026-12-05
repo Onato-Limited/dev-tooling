@@ -176,3 +176,36 @@ def test_one_cleanup_command_without_the_other_fails_naming_the_key_that_is_set(
     assert str(error.value) == (
         f"Ralph loop can't start: {path} sets {key} without {other}. Set both, or neither."
     )
+
+
+def local(path, text):
+    (path.parent / "config.local").write_text(text)
+
+
+def test_a_key_in_config_local_overrides_configs_and_one_only_there_is_read(tmp_path):
+    path = write(tmp_path, REQUIRED + "session_path=tools/bin\n")
+    local(path, "session_path=~/bin\ninbox_url=https://mac.tail1234.ts.net\n")
+
+    config = load(path)
+
+    assert (config.session_path, config.inbox_url) == ("~/bin", "https://mac.tail1234.ts.net")
+    assert config.app_slug == "some-app"
+
+
+def test_without_config_local_the_settings_are_configs_alone(tmp_path):
+    assert load(write(tmp_path, REQUIRED + "inbox_url=https://a\n")).inbox_url == "https://a"
+
+
+def test_an_unknown_key_in_config_local_fails_naming_config_local(tmp_path):
+    path = write(tmp_path, REQUIRED)
+    local(path, "inbox=https://mac.tail1234.ts.net\n")
+
+    with pytest.raises(ConfigError, match=r"config\.local has unknown keys: inbox\."):
+        load(path)
+
+
+def test_a_required_key_may_come_from_config_local(tmp_path):
+    path = write(tmp_path, REQUIRED.replace("merge_mode=label\n", ""))
+    local(path, "merge_mode=auto\n")
+
+    assert load(path).merge_mode == "auto"

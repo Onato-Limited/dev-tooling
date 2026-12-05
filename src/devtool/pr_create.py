@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 from typing import TextIO
 
-from devtool.ralph_config import ConfigError, read_settings
+from devtool.ralph_config import ConfigError, read_layered
 from devtool.ralph_token import TokenError, Tokens, github_post, keychain_key, openssl_signer
 
 WHO = "devtool pr create"
@@ -22,7 +22,7 @@ def app_settings(config: Path, who: str = WHO) -> dict[str, str]:
             f"{who} can't start: {config} is missing. Add it with the project's GitHub App, one "
             f"name=value per line: {', '.join(APP_KEYS)}."
         )
-    settings = read_settings(config, who)
+    settings = read_layered(config, who)
     if missing := [key for key in APP_KEYS if key not in settings]:
         raise ConfigError(
             f"{who} can't start: {config} is missing {', '.join(missing)}. "
