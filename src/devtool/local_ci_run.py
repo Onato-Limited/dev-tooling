@@ -46,6 +46,7 @@ from devtool.merge_decision import UpdateBranch, Wait, merge_decision
 from devtool.merge_when_green import GitHubError
 from devtool.ralph_config import ConfigError
 from devtool.ralph_token import TokenError
+from devtool.review_threads import QueryError
 
 LOCAL_CI = "devtool local-ci"
 LOGS = Path.home() / ".cache" / "devtool" / "local-ci"
@@ -359,7 +360,14 @@ def run(number: int, forge: Forge, logs: Path = LOGS, merge: bool = False) -> in
         print(f"Can't post the results to PR #{number}, and they count only once posted: {error}")
         return 1
     if merge:
-        return merge_green(pr, results, forge, base)
+        try:
+            return merge_green(pr, results, forge, base)
+        except (GitHubError, QueryError) as error:
+            print(
+                f"PR #{number}'s checks ran and their results are posted, but GitHub refused the "
+                f"merge: {error}\n{merge_when_green.REFUSED_FIX}\nRun local-ci --merge again."
+            )
+            return 1
     return 0 if all(result == PASS for _, result in results) else 1
 
 

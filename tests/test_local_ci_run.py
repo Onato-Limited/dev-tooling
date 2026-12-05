@@ -22,6 +22,7 @@ from devtool.local_ci_run import (
 )
 from devtool.merge_decision import PullRequest as MergeView
 from devtool.merge_when_green import GitHubError
+from devtool.review_threads import QueryError
 
 PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
 DECLARED = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
@@ -57,11 +58,16 @@ class FakeForge:
         self.github_view = None  # the PR as merge-when-green would see it
         self.merged = []
         self.updated = []
+        self.refuse = {}  # an error a merge step raises, by the step's name
 
     def merge_view(self, repository, number):
+        if "merge_view" in self.refuse:
+            raise self.refuse["merge_view"]
         return self.github_view
 
     def merge(self, repository, number, title, body, sha):
+        if "merge" in self.refuse:
+            raise self.refuse["merge"]
         self.merged.append((repository, number, title, body, sha))
 
     def update_branch(self, repository, number, sha):
@@ -1183,3 +1189,22 @@ def test_retro_notes_arent_waited_for_when_the_callers_merge_when_green_doesnt_a
     forge = on_github(caller(GREEN | files))
 
     assert merge_local_ci(forge, tmp_path) == 0
+
+
+@pytest.mark.parametrize(
+    ("step", "error"),
+    [("merge_view", QueryError("rate limited")), ("merge", GitHubError("HTTP 403"))],
+)
+def test_github_refusing_the_merge_step_says_the_checks_ran_and_what_github_said(
+    caller, tmp_path, capsys, step, error
+):
+    forge = on_github(caller(GREEN))
+    forge.refuse[step] = error
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert (
+        f"PR #7's checks ran and their results are posted, but GitHub refused the merge: {error}"
+        in out
+    )
+    assert "Contents and Pull requests" in out
