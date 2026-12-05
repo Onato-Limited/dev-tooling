@@ -173,6 +173,32 @@ def test_a_pr_with_no_checks_says_so():
     assert "<p>No checks have run.</p>" in inbox().get(PATH).body
 
 
+PASSING = "<p>Every check passes now. The note below is from when the loop stopped, so part of it may already be done.</p>"  # noqa: E501
+
+
+def test_with_a_brief_and_every_check_passed_or_skipped_the_page_says_so_above_the_brief():
+    checks = [Check("lint", "success", ""), Check("size", "skipped", "")]
+
+    body = inbox(FakeGitHub(checks=checks)).get(PATH).body
+
+    assert PASSING in body
+    assert body.index(PASSING) < body.index("<h2>Why this needs you</h2>")
+
+
+@pytest.mark.parametrize("state", ["failure", "in_progress", "cancelled", "pending"])
+def test_with_a_check_not_passed_the_page_doesnt_say_every_check_passes(state):
+    checks = [Check("lint", "success", ""), Check("review", state, "")]
+
+    assert PASSING not in inbox(FakeGitHub(checks=checks)).get(PATH).body
+
+
+def test_without_a_brief_or_without_checks_the_page_doesnt_say_every_check_passes():
+    passed = [Check("lint", "success", "")]
+
+    assert PASSING not in inbox(FakeGitHub(body=None, checks=passed)).get(PATH).body
+    assert PASSING not in inbox(FakeGitHub(checks=())).get(PATH).body
+
+
 def why(text):
     return BRIEF.replace("`size` fails: 520 lines.", text)
 

@@ -71,6 +71,45 @@ def test_a_prs_checks_are_read_from_its_status_rollup():
     assert gh.calls[0][0][-1] == "title,url,statusCheckRollup"
 
 
+def ran(name, conclusion, started, url):
+    return {"__typename": "CheckRun", "name": name, "status": "COMPLETED",
+            "conclusion": conclusion, "startedAt": started, "detailsUrl": url}  # fmt: skip
+
+
+def checks_of(rollup):
+    view = json.dumps({"title": "T", "url": URL, "statusCheckRollup": rollup})
+    return github(FakeGh(view, said("the-app[bot]"))).pull(40).checks
+
+
+def test_a_check_that_ran_twice_is_listed_once_at_the_run_that_started_last():
+    rollup = [
+        ran("threads", "FAILURE", "2026-12-05T11:00:01Z", "https://ci.example/old"),
+        ran("lint", "SUCCESS", "2026-12-05T10:00:00Z", "https://ci.example/lint"),
+        ran("threads", "SUCCESS", "2026-12-05T19:25:08Z", "https://ci.example/new"),
+        ran("threads", "SUCCESS", "2026-12-05T10:58:48Z", "https://ci.example/older"),
+    ]
+
+    assert checks_of(rollup) == (
+        Check("threads", "success", "https://ci.example/new"),
+        Check("lint", "success", "https://ci.example/lint"),
+    )
+
+
+def test_a_status_with_no_start_time_loses_to_a_run_of_the_same_name_that_has_one():
+    status = {"__typename": "StatusContext", "context": "deploy", "state": "FAILURE",
+              "targetUrl": "https://ci.example/status"}  # fmt: skip
+    rollup = [ran("deploy", "SUCCESS", "2026-12-05T10:00:00Z", "https://ci.example/run"), status]
+
+    assert checks_of(rollup) == (Check("deploy", "success", "https://ci.example/run"),)
+
+
+def test_among_entries_with_no_start_time_the_later_listed_wins():
+    status = {"__typename": "StatusContext", "context": "deploy", "targetUrl": None}  # fmt: skip
+    rollup = [{**status, "state": "FAILURE"}, {**status, "state": "SUCCESS"}]
+
+    assert checks_of(rollup) == (Check("deploy", "success", ""),)
+
+
 def node(number, *comments):
     return {
         "number": number,
