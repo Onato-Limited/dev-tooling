@@ -466,7 +466,9 @@ you're told again if it still needs you. Only your comments on the PR itself cou
 on review threads, nor a comment one of your own Claude sessions posted for you under the
 `> 🤖 Agent comment` marker. Each comment resumes one session: as the loop moves the issue back,
 it sets each of the issue's briefs' why to `Nothing yet.`, which leaves your comment older than
-the brief, and a session that then stops without a why gets its stop's reason written in. The
+the brief, and a session that then stops without a why gets its stop's reason written in. If you
+commented while that session ran, the loop writes nothing and doesn't ping you: the edit would
+bury your comment, and the next pass resumes the session for it instead. The
 loop waits an hour for your answer, as it does for an approval, and its stop message lists the
 PR. A comment you make while the loop is stopped is picked up when it next starts: each pass, it
 checks every In review issue's open PRs, whichever run stopped them, but waits only on this
