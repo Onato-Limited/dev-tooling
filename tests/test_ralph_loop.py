@@ -1799,3 +1799,45 @@ def test_an_approved_green_pr_says_its_issue_moves_back_to_in_progress_for_the_m
 
     in_review = next(i for i, line in enumerate(said) if line.startswith("#7 → In review"))
     assert said[in_review + 1] == "#7 → In progress (PR #12 was approved and its checks pass)"
+
+
+NEVER_STARTED = {"checks": CHECKS_FAILED, "failed_checks": (), "never_started": (900,)}
+
+
+def test_an_approved_pr_whose_job_never_started_is_re_run_once_and_waited_on():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    re_run_passes = {"checks": CHECKS_PASSED, "never_started": ()}
+    clock.on_sleep = approved_then(github, 12, NEVER_STARTED, re_run_passes)
+    said = []
+
+    stop = loop(github, session, clock=clock, said=said)
+
+    assert github.reran == [900]
+    assert (7, TODO) not in github.moves
+    assert github.arranged == [12]
+    assert "PR #12: run 900 was cancelled before any step ran; re-running it" in said
+    assert stop.startswith("Ralph loop stopped: milestone complete.")
+
+
+def test_a_job_that_never_started_twice_on_the_same_commit_goes_back_as_a_failure():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: [approval_stop(12), merged_run(12)]})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, *[NEVER_STARTED] * 8)
+
+    loop(github, session, clock=clock)
+
+    assert github.reran == [900]
+    assert (7, TODO) in github.moves
+
+
+def test_a_pending_pr_whose_job_never_started_is_re_run_once():
+    github = FakeGitHub([Issue(18, TODO)])
+    github.prs[127] = PullRequest(number=127, **NEVER_STARTED)
+    session = FakeSession(github, {18: (Outcome(pr=130, also=(127,)), PullRequest(130), False)})
+
+    loop(github, session)
+
+    assert github.reran == [900]

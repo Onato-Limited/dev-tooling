@@ -464,6 +464,11 @@ A session Claude's usage limit cuts off doesn't need you. Its issue stays In pro
 prints when the limit resets and starts nothing before then, and the same issue runs again in its
 worktree, told to carry on from what the worktree holds.
 
+Nor does a job GitHub cancelled before any step ran, as when no runner picked it up. When a PR
+the loop waits on has one on its head commit, the loop re-runs that run's failed jobs once
+(`gh run rerun <id> --failed`) and keeps waiting. A second such cancellation of the same run is a
+failure, as any other is.
+
 A session whose PR can only pass `size` or `codeowners` on your approval requests your review,
 says why in its [brief](#the-brief), and stops with `NEEDS_HUMAN: PR #<n>
 needs your approval: …`. It requests the review for `codeowners` too, since GitHub requests code

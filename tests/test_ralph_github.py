@@ -264,8 +264,16 @@ def commit(**checks):
     return runs_commit(*runs)
 
 
-def run(name, conclusion, started_at):
-    return {"name": name, "conclusion": conclusion, "startedAt": started_at}
+def run(name, conclusion, started_at, steps=1, run_id=1):
+    """A check run, with its step count and its workflow run; no `run_id` for a check that no
+    Actions run made."""
+    return {
+        "name": name,
+        "conclusion": conclusion,
+        "startedAt": started_at,
+        "steps": {"totalCount": steps},
+        "checkSuite": {"workflowRun": {"databaseId": run_id} if run_id else None},
+    }
 
 
 def runs_commit(*runs):
@@ -761,3 +769,39 @@ def test_a_pull_requests_checks_are_its_newest_commits(commits, checks):
     gh = FakeGh(pr_reply(commits=commits))
 
     assert adapter(gh).pull_request(201).checks == checks
+
+
+def job(name, conclusion, steps, run_id, started_at="2026-11-27T08:00:00Z"):
+    return run(name, conclusion, started_at, steps, run_id)
+
+
+def test_pull_request_lists_the_runs_whose_head_job_was_cancelled_before_any_step():
+    head = runs_commit(
+        job("ci-ios", "CANCELLED", 0, 900),
+        job("ci-android", "CANCELLED", 0, 900),  # one run, listed once
+        job("lint", "CANCELLED", 2, 901),  # a step ran: cancelled for real
+        job("build", "FAILURE", 0, 902),
+        job("other-app", "CANCELLED", 0, None),  # not an Actions run
+        job("ci-mac", "CANCELLED", 0, 903, started_at="2026-11-27T07:00:00Z"),
+        job("ci-mac", "SUCCESS", 4, 903),  # its re-run passed
+        job("matrix-a", "FAILURE", 3, 904),  # fail-fast: a real failure...
+        job("matrix-b", "CANCELLED", 0, 904),  # ...cancelled the rest, so --failed would rerun it
+        job("suite-a", "CANCELLED", 1, 905),  # cancelled after a step...
+        job("suite-b", "CANCELLED", 0, 905),  # ...so the run holds a real cancellation
+    )
+    earlier = runs_commit(job("ci-ios", "CANCELLED", 0, 800))
+    gh = FakeGh(pr_reply(commits=[earlier, head]))
+
+    pr = adapter(gh).pull_request(54)
+
+    assert pr.never_started == (900,)
+    assert "steps(first: 1) { totalCount }" in sent_query(gh.calls[0])
+    assert "workflowRun { databaseId }" in sent_query(gh.calls[0])
+
+
+def test_rerun_failed_reruns_the_runs_failed_and_cancelled_jobs():
+    gh = FakeGh("")
+
+    adapter(gh).rerun_failed(900)
+
+    assert gh.calls == [(["run", "rerun", "900", "--failed", "--repo", "owner/repo"], None)]
