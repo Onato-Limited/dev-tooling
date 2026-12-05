@@ -65,8 +65,9 @@ def check(entry: dict) -> Check:
 
 
 def newest(rollup: list[dict]) -> tuple[Check, ...]:
-    """Each check once, at the entry that started last, as branch protection judges it: the
-    rollup keeps every run made for the head commit, superseded ones included."""
+    """Each check once, at the entry that started last: the rollup keeps every run made for the
+    head commit, superseded ones included. GitHub may still block a merge on an older failed
+    run that a newer one hides, which this list doesn't show."""
     latest: dict[str, tuple[str, Check]] = {}
     for entry in rollup:
         found = check(entry)
