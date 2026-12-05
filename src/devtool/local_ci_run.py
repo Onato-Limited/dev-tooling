@@ -11,13 +11,14 @@ import subprocess
 import tempfile
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
 from typing import Protocol
 
 from devtool import (
     codeowners,
+    merge_when_green,
     pr_create,
     pr_shape,
     pr_size,
@@ -36,12 +37,16 @@ from devtool.local_ci import (
     app_slug,
     plan,
     read_at,
+    retro_required,
     wrong_version,
 )
 from devtool.local_ci_review import OffTheDiff, run_review
+from devtool.merge_decision import PullRequest as MergeView
+from devtool.merge_decision import UpdateBranch, Wait, merge_decision
 from devtool.merge_when_green import GitHubError
 from devtool.ralph_config import ConfigError
 from devtool.ralph_token import TokenError
+from devtool.review_threads import QueryError
 
 LOCAL_CI = "devtool local-ci"
 LOGS = Path.home() / ".cache" / "devtool" / "local-ci"
@@ -53,6 +58,15 @@ SHAPE_DIFF = ["-c", "core.quotePath=false", "diff", "-U0"]
 GITLEAKS_FLAGS = ["--redact", "--no-banner", "--exit-code", "2", "--report-format", "json"]
 # Where GitHub looks for CODEOWNERS, in its order.
 OWNERS_PLACES = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
+
+
+MERGE_VIEW_QUERY = f"""
+query($owner: String!, $name: String!, $number: Int!) {{
+  repository(owner: $owner, name: $name) {{
+    pullRequest(number: $number) {{ {merge_when_green.PR_FIELDS} }}
+  }}
+}}
+"""
 
 
 @dataclass(frozen=True)
@@ -73,6 +87,9 @@ class Forge(Protocol):
     def query(self, text: str, variables: dict) -> dict: ...
     def reviews(self, repository: str, number: int) -> list[dict]: ...
     def labels(self, repository: str, number: int) -> list[str]: ...
+    def merge_view(self, repository: str, number: int) -> MergeView: ...
+    def merge(self, repository: str, number: int, title: str, body: str, sha: str) -> None: ...
+    def update_branch(self, repository: str, number: int, sha: str) -> None: ...
     def ready_to_comment(self) -> None: ...
     def comment(self, repository: str, number: int, body: str) -> None: ...
     def inline_comment(
@@ -264,7 +281,37 @@ def results_comment(pr: PullRequest, results: list[tuple[str, str]]) -> str:
     )
 
 
-def run(number: int, forge: Forge, logs: Path = LOGS) -> int:
+def merge_green(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, base: str) -> int:
+    """Merges the PR as merge-when-green would, with the local results in place of the check
+    runs, which hold failures for the jobs that couldn't start."""
+    seen = forge.merge_view(pr.repo, pr.number)
+    if seen.head_sha != pr.head:
+        print(
+            f"PR #{pr.number} is at {seen.head_sha[:7]} now, not {pr.head[:7]}, where the checks "
+            "ran. Run local-ci again on the new head."
+        )
+        return 1
+    local = {name: "SUCCESS" if result == PASS else "FAILURE" for name, result in results}
+    required = [name for name, _ in results]
+    decision = merge_decision(
+        replace(seen, checks=seen.checks | local), required, retro_required(base)
+    )
+    if isinstance(decision, Wait):
+        print(f"PR #{pr.number} waits: {decision.reason}")
+        return 1
+    if isinstance(decision, UpdateBranch):
+        forge.update_branch(pr.repo, pr.number, decision.sha)
+        print(
+            f"PR #{pr.number} is behind {pr.base}: updated its branch. Run local-ci again on the "
+            "new head."
+        )
+        return 1
+    forge.merge(pr.repo, pr.number, decision.title, decision.body, decision.sha)
+    print(f"PR #{pr.number} merged: {decision.title}")
+    return 0
+
+
+def run(number: int, forge: Forge, logs: Path = LOGS, merge: bool = False) -> int:
     pr = forge.pull(number)
     try:
         git("fetch", "-q", "origin", pr.base, f"refs/pull/{number}/head")
@@ -312,6 +359,15 @@ def run(number: int, forge: Forge, logs: Path = LOGS) -> int:
     except GitHubError as error:
         print(f"Can't post the results to PR #{number}, and they count only once posted: {error}")
         return 1
+    if merge:
+        try:
+            return merge_green(pr, results, forge, base)
+        except (GitHubError, QueryError) as error:
+            print(
+                f"PR #{number}'s checks ran and their results are posted, but GitHub refused the "
+                f"merge: {error}\n{merge_when_green.REFUSED_FIX}\nRun local-ci --merge again."
+            )
+            return 1
     return 0 if all(result == PASS for _, result in results) else 1
 
 
@@ -402,3 +458,26 @@ class GhForge:
     def labels(self, repository: str, number: int) -> list[str]:
         path = f"repos/{repository}/issues/{number}/labels"
         return self._gh("api", "--paginate", path, "--jq", ".[].name").splitlines()
+
+    def merge_view(self, repository: str, number: int) -> MergeView:
+        owner, name = repository.split("/", 1)
+        variables = {"owner": owner, "name": name, "number": number}
+        node = self.query(MERGE_VIEW_QUERY, variables)["repository"]["pullRequest"]
+
+        def rest(method: str, path: str, fields: dict | None = None) -> dict:
+            return merge_when_green.gh_rest(method, path, fields, run=self.run)
+
+        return merge_when_green.snapshot(repository, node, self.query, rest)
+
+    def _as_app(self, path: str, fields: dict[str, str]) -> None:
+        pairs = [arg for key, value in fields.items() for arg in ("-f", f"{key}={value}")]
+        env = {**os.environ, "GH_TOKEN": self.app_token()}
+        self._gh("api", "-X", "PUT", path, *pairs, env=env)
+
+    def merge(self, repository: str, number: int, title: str, body: str, sha: str) -> None:
+        fields = {"merge_method": "squash", "commit_title": title, "commit_message": body}
+        self._as_app(f"repos/{repository}/pulls/{number}/merge", fields | {"sha": sha})
+
+    def update_branch(self, repository: str, number: int, sha: str) -> None:
+        path = f"repos/{repository}/pulls/{number}/update-branch"
+        self._as_app(path, {"expected_head_sha": sha})

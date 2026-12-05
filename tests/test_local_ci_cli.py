@@ -82,11 +82,14 @@ def test_ghforge_reads_every_page_of_the_prs_labels():
 def test_local_ci_with_a_pr_number_runs_its_checks_through_github(monkeypatch):
     seen = []
     monkeypatch.setattr(
-        local_ci_run, "run", lambda number, forge: seen.append((number, forge)) or 0
+        local_ci_run,
+        "run",
+        lambda number, forge, merge: seen.append((number, forge, merge)) or 0,
     )
 
     assert local_ci.main(["7"]) == 0
-    assert seen[0][0] == 7
+    assert local_ci.main(["7", "--merge"]) == 0
+    assert [(number, merge) for number, _, merge in seen] == [(7, False), (7, True)]
     assert isinstance(seen[0][1], GhForge)
 
 
@@ -96,6 +99,7 @@ def test_local_ci_with_a_pr_number_runs_its_checks_through_github(monkeypatch):
         ([], "give a PR number to run its checks, or --plan"),
         (["7", "--plan"], "--plan prints the plan for --base, not a PR's: drop the 7"),
         (["7", "--base", "release"], "--base is for --plan: a PR's checks come from its own base"),
+        (["--plan", "--merge"], "--merge merges a PR: give its number instead of --plan"),
     ],
 )
 def test_arguments_that_dont_go_together_run_nothing_and_exit_2(argv, error, capsys):
@@ -279,3 +283,60 @@ def test_any_other_refusal_of_an_inline_comment_is_a_github_error(caller_repo):
 
     assert not isinstance(raised.value, OffTheDiff)
     assert "(HTTP 403)" in str(raised.value)
+
+
+def test_ghforge_merges_and_updates_a_branch_as_the_app(caller_repo):
+    gh = AppGh({"api -X PUT": "{}"})
+    forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
+
+    forge.merge("o/r", 7, "t (#7)", "b", "abc1234")
+    forge.update_branch("o/r", 7, "abc1234")
+
+    merge, update = [args for args in gh.calls if args[0] == "gh"]
+    assert merge == [
+        "gh", "api", "-X", "PUT", "repos/o/r/pulls/7/merge",
+        "-f", "merge_method=squash", "-f", "commit_title=t (#7)", "-f", "commit_message=b",
+        "-f", "sha=abc1234",
+    ]  # fmt: skip
+    assert update == [
+        "gh", "api", "-X", "PUT", "repos/o/r/pulls/7/update-branch",
+        "-f", "expected_head_sha=abc1234",
+    ]  # fmt: skip
+    assert [env["GH_TOKEN"] for env in gh.envs if env] == ["ghs_app", "ghs_app"]
+
+
+def test_ghforge_reads_the_pr_as_merge_when_green_would():
+    node = {
+        "number": 7,
+        "title": "t",
+        "body": "b",
+        "isDraft": False,
+        "mergeable": "MERGEABLE",
+        "headRefOid": "abc1234",
+        "baseRefName": "main",
+        "labels": {"nodes": [{"name": "merge-when-green"}]},
+        "comments": {"nodes": [{"body": "## Retro notes"}]},
+        "commits": {"nodes": [{"commit": {"committedDate": "2026-12-05T00:00:00Z",
+                                          "statusCheckRollup": None}}]},
+        "reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []},
+    }  # fmt: skip
+    runs = [{"name": "build", "status": "completed", "conclusion": "failure", "started_at": "t"}]
+    gh = FakeGh(
+        {
+            "api graphql": json.dumps({"data": {"repository": {"pullRequest": node}}}),
+            "api -X GET repos/o/r/compare/main...abc1234": json.dumps({"behind_by": 2}),
+            "api -X GET repos/o/r/commits/abc1234/check-runs": json.dumps(
+                {"total_count": 1, "check_runs": runs}
+            ),
+        }
+    )
+
+    seen = GhForge(run=gh).merge_view("o/r", 7)
+
+    assert (seen.head_sha, seen.labels, seen.behind) == ("abc1234", ["merge-when-green"], True)
+    assert (seen.checks, seen.blocking_threads, seen.comments) == (
+        {"build": "FAILURE"},
+        0,
+        ["## Retro notes"],
+    )
+    assert gh.calls[0][-6:] == ["-f", "owner=o", "-f", "name=r", "-F", "number=7"]

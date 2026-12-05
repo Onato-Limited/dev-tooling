@@ -17,11 +17,8 @@ REFUSED_FIX = (
     "after this run read the PR is refused too; the next run tries again."
 )
 
-QUERY = """
-query($owner: String!, $name: String!, $label: String!) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, labels: [$label], first: 100) {
-      nodes {
+# What `snapshot` reads of a PR.
+PR_FIELDS = """
         number title body isDraft mergeable headRefOid baseRefName
         labels(first: 100) { nodes { name } }
         comments(last: 100) { nodes { body } }
@@ -30,10 +27,15 @@ query($owner: String!, $name: String!, $label: String!) {
           __typename
           ... on StatusContext { context state }
         } } } } } }
-      }
-    }
-  }
-}
+"""
+QUERY = f"""
+query($owner: String!, $name: String!, $label: String!) {{
+  repository(owner: $owner, name: $name) {{
+    pullRequests(states: OPEN, labels: [$label], first: 100) {{
+      nodes {{ {PR_FIELDS} }}
+    }}
+  }}
+}}
 """
 
 

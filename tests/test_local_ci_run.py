@@ -5,6 +5,7 @@ import shlex
 import shutil
 import subprocess
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,9 @@ from devtool.local_ci_run import (
     PullRequest,
     run,
 )
+from devtool.merge_decision import PullRequest as MergeView
 from devtool.merge_when_green import GitHubError
+from devtool.review_threads import QueryError
 
 PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
 DECLARED = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
@@ -52,6 +55,23 @@ class FakeForge:
         self.files = []
         self.off_the_diff = set()  # (path, line)s GitHub can't place a comment on
         self.refuse_inline = None
+        self.github_view = None  # the PR as merge-when-green would see it
+        self.merged = []
+        self.updated = []
+        self.refuse = {}  # an error a merge step raises, by the step's name
+
+    def merge_view(self, repository, number):
+        if "merge_view" in self.refuse:
+            raise self.refuse["merge_view"]
+        return self.github_view
+
+    def merge(self, repository, number, title, body, sha):
+        if "merge" in self.refuse:
+            raise self.refuse["merge"]
+        self.merged.append((repository, number, title, body, sha))
+
+    def update_branch(self, repository, number, sha):
+        self.updated.append((repository, number, sha))
 
     def ready_to_comment(self):
         if self.cant_comment:
@@ -1042,3 +1062,149 @@ def test_a_malformed_review_output_fails_the_review_without_a_crash(
     assert "call / review: fail\n" in capsys.readouterr().out
     assert error in review_log(tmp_path)
     assert forge.inline == []
+
+
+def on_github(forge, **changes):
+    """GitHub's view of PR #7 as merge-when-green sees it: labelled, mergeable and up to date
+    at the head the checks ran on, unless `changes` say otherwise."""
+    seen = MergeView(
+        number=7,
+        title="t",
+        body="b",
+        head_sha=forge.pr.head,
+        labels=["merge-when-green"],
+        draft=False,
+        mergeable="MERGEABLE",
+        behind=False,
+        checks={},
+        blocking_threads=0,
+        comments=[],
+    )
+    forge.github_view = replace(seen, **changes)
+    return forge
+
+
+def merge_local_ci(forge, tmp_path):
+    return run(7, forge, logs=tmp_path / "logs", merge=True)
+
+
+GREEN = checks('build = "true"\n', "build\n")
+
+
+def test_merge_with_every_check_green_and_the_label_squashes_at_the_checked_head(
+    caller, tmp_path, capsys
+):
+    forge = on_github(caller(GREEN))
+
+    assert merge_local_ci(forge, tmp_path) == 0
+    assert forge.merged == [("o/r", 7, "t (#7)", "b", forge.pr.head)]
+    assert "PR #7 merged: t (#7)\n" in capsys.readouterr().out
+
+
+def test_the_local_results_stand_in_for_failed_check_runs_of_the_same_name(caller, tmp_path):
+    forge = on_github(caller(GREEN), checks={"build": "FAILURE"})
+
+    assert merge_local_ci(forge, tmp_path) == 0
+    assert len(forge.merged) == 1
+
+
+def test_a_check_that_fails_locally_isnt_merged(caller, tmp_path, capsys):
+    forge = on_github(caller(checks('build = "false"\n', "build\n")), checks={"build": "SUCCESS"})
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    assert forge.merged == []
+    assert "PR #7 waits: required checks not green: build (failure)\n" in capsys.readouterr().out
+
+
+def test_a_head_that_moved_since_the_checks_ran_isnt_merged(caller, tmp_path, capsys):
+    forge = on_github(caller(GREEN), head_sha="f00dfeed" * 5)
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    assert forge.merged == []
+    assert (
+        f"PR #7 is at f00dfee now, not {forge.pr.head[:7]}, where the checks ran. Run local-ci "
+        "again on the new head.\n"
+    ) in capsys.readouterr().out
+
+
+def test_results_github_refused_to_post_arent_merged(caller, tmp_path):
+    forge = on_github(caller(GREEN))
+    forge.refuse_comment = "HTTP 403"
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    assert forge.merged == []
+
+
+def test_a_pr_behind_its_base_has_its_branch_updated_and_isnt_merged(caller, tmp_path, capsys):
+    forge = on_github(caller(GREEN), behind=True)
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    assert forge.merged == []
+    assert forge.updated == [("o/r", 7, forge.pr.head)]
+    assert (
+        "PR #7 is behind main: updated its branch. Run local-ci again on the new head.\n"
+    ) in capsys.readouterr().out
+
+
+def test_a_pr_without_the_label_waits_saying_why(caller, tmp_path, capsys):
+    forge = on_github(caller(GREEN), labels=[])
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    assert forge.merged == []
+    assert "PR #7 waits: no `merge-when-green` label\n" in capsys.readouterr().out
+
+
+def test_retro_notes_are_waited_for_when_the_callers_merge_when_green_asks(
+    caller, tmp_path, capsys
+):
+    workflow = (
+        "on: [workflow_run]\njobs:\n  merge:\n"
+        "    uses: Onato-Limited/dev-tooling/.github/workflows/merge-when-green.yml@v2\n"
+        "    with:\n      require-retro-notes: true\n"
+    )
+    forge = on_github(caller(GREEN | {".github/workflows/merge.yml": workflow}))
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    assert "PR #7 waits: no `## Retro notes` comment\n" in capsys.readouterr().out
+
+
+def test_without_merge_nothing_is_merged(caller, tmp_path):
+    forge = on_github(caller(GREEN))
+
+    assert run_local_ci(forge, tmp_path) == 0
+    assert forge.merged == []
+
+
+def test_retro_notes_arent_waited_for_when_the_callers_merge_when_green_doesnt_ask(
+    caller, tmp_path
+):
+    other = "on: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n"
+    workflow = (
+        "on: [workflow_run]\njobs:\n  policy:\n"
+        "    uses: Onato-Limited/dev-tooling/.github/workflows/pr-policy.yml@v2\n"
+        "  merge:\n"
+        "    uses: Onato-Limited/dev-tooling/.github/workflows/merge-when-green.yml@v2\n"
+    )
+    files = {".github/workflows/a.yml": other, ".github/workflows/merge.yml": workflow}
+    forge = on_github(caller(GREEN | files))
+
+    assert merge_local_ci(forge, tmp_path) == 0
+
+
+@pytest.mark.parametrize(
+    ("step", "error"),
+    [("merge_view", QueryError("rate limited")), ("merge", GitHubError("HTTP 403"))],
+)
+def test_github_refusing_the_merge_step_says_the_checks_ran_and_what_github_said(
+    caller, tmp_path, capsys, step, error
+):
+    forge = on_github(caller(GREEN))
+    forge.refuse[step] = error
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert (
+        f"PR #7's checks ran and their results are posted, but GitHub refused the merge: {error}"
+        in out
+    )
+    assert "Contents and Pull requests" in out
