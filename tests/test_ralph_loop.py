@@ -1191,7 +1191,7 @@ def test_an_approval_the_owner_does_not_give_within_the_hour_is_left_with_them()
     assert github.arranged == []
     assert 12 in github.review_asks
     assert sum(clock.sleeps) == 3600
-    assert stop.startswith("Ralph loop stopped: milestone complete.")
+    assert stop.startswith("Ralph loop stopped: nothing left to take.")
     assert stop.endswith(
         "Still without your approval: PR #12. Once you approve it, move the issue back to Todo."
     )
@@ -1247,7 +1247,7 @@ def test_any_other_needs_human_stop_leaves_the_pr_with_the_owner(reason):
 
     assert github.review_asks == []
     assert sum(clock.sleeps) == MERGE_TIMEOUT  # for the owner's answer
-    assert stop.startswith("Ralph loop stopped: milestone complete.")
+    assert stop.startswith("Ralph loop stopped: nothing left to take.")
 
 
 def test_an_approval_wait_that_runs_out_still_lets_the_improver_review_what_merged():
@@ -1313,7 +1313,7 @@ def test_a_second_stop_for_an_approval_already_taken_back_stays_with_the_owner()
         (7, IN_PROGRESS),
         (7, IN_REVIEW),
     ]
-    assert stop.startswith("Ralph loop stopped: milestone complete.")
+    assert stop.startswith("Ralph loop stopped: nothing left to take.")
 
 
 def test_a_second_stop_after_a_push_dismissed_the_approval_is_watched_again():
@@ -1342,7 +1342,7 @@ def test_a_second_stop_after_a_push_dismissed_the_approval_is_watched_again():
     assert stop.startswith("Ralph loop stopped: milestone complete.")
 
 
-def test_a_cap_of_0_starts_sessions_until_the_milestone_has_nothing_left():
+def test_a_cap_of_0_starts_sessions_until_the_milestone_is_complete():
     issues = list(range(7, 12))
     github = FakeGitHub([Issue(n, TODO) for n in issues])
     session = FakeSession(github, {n: merged_run(n + 33) for n in issues})

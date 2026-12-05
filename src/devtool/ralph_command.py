@@ -134,7 +134,9 @@ def main(
     parser = argparse.ArgumentParser(prog="devtool ralph", description=__doc__)
     parser.add_argument("--milestone", type=int, required=True, help="the parent issue")
     parser.add_argument("--dry-run", action="store_true", help="print the next issue and stop")
-    parser.add_argument("--max-iterations", type=int, default=3, help="sessions to start at most; 0 for no cap")
+    parser.add_argument(
+        "--max-iterations", type=int, default=3, help="sessions to start at most; 0 for no cap"
+    )
     args = parser.parse_args(argv)
     repo = repo or Path.cwd()
     parts = None

@@ -50,7 +50,7 @@ def test_a_5xx_six_times_gives_up_after_five_retries():
 
 
 def test_a_4xx_fails_at_once_with_no_retry():
-    process = Replies((1, "HTTP 404: Not Found\n"))
+    process = Replies((1, "HTTP 404: Not Found\n"), (0, "ok\n"))
     sleeps = []
 
     with pytest.raises(GitHubError) as error:
