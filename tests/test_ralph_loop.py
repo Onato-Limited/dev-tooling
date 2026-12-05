@@ -433,6 +433,34 @@ def test_a_closed_issue_the_board_left_in_review_is_moved_to_done_not_released()
     loop(github, session)
 
     assert (github.moves, github.comments, session.removed) == ([(6, DONE)], [], [])
+    assert github.live_checks == []  # the read already showed it closed
+
+
+def test_an_in_review_issue_closed_since_the_read_goes_to_done_not_todo():
+    github = FakeGitHub([Issue(6, IN_REVIEW)])
+    github.closed_since_read = {6}
+    session = FakeSession(github, {})
+
+    stop = loop(github, session)
+
+    assert (github.moves, github.comments, session.worked, session.removed) == (
+        [(6, DONE)],
+        [],
+        [],
+        [],
+    )
+    assert "Moved to Done (closed, but the board had not moved them): #6" in stop
+
+
+def test_a_todo_issue_closed_since_the_read_gets_no_session_and_the_next_is_taken():
+    github = FakeGitHub([Issue(6, TODO), Issue(7, TODO)])
+    github.closed_since_read = {6}
+    session = FakeSession(github, {7: merged_run(40)})
+
+    loop(github, session)
+
+    assert session.worked == [7]
+    assert github.moves[0] == (6, DONE)
 
 
 def test_the_hour_to_merge_starts_again_after_a_session():
