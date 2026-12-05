@@ -470,7 +470,8 @@ the brief, and a session that then stops without a why gets its stop's reason wr
 loop waits an hour for your answer, as it does for an approval, and its stop message lists the
 PR. A comment you make while the loop is stopped is picked up when it next starts: each pass, it
 checks every In review issue's open PRs, whichever run stopped them, but waits only on this
-run's.
+run's. A PR with no brief was never stopped for you, so your comments there never move its issue:
+an In review issue you're working on by hand stays yours.
 
 The loop stops, and says why, when nothing is left to take, at the iteration cap, or when its
 PRs still haven't merged, been approved, or had your answer, after it has waited an hour.
