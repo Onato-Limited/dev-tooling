@@ -115,7 +115,11 @@ query($owner: String!, $repo: String!, $number: Int!) {
         nodes {
           commit {
             statusCheckRollup {
-              contexts(first: 100) { nodes { ... on CheckRun { name conclusion startedAt } } }
+              contexts(first: 100) { nodes { ... on CheckRun {
+                name conclusion startedAt
+                steps(first: 1) { totalCount }
+                checkSuite { workflowRun { databaseId } }
+              } } }
             }
           }
         }
@@ -286,7 +290,11 @@ class GitHubAdapter:
             and all_passed(commits[-1]),
             checks=checks_state(commits[-1]),
             failed_checks=tuple(sorted(n for n, c in commits[-1].items() if c == FAILURE)),
+            never_started=never_started(pr["commits"]["nodes"][-1]["commit"]),
         )
+
+    def rerun_failed(self, run: int) -> None:
+        self.run(["run", "rerun", str(run), "--failed", "--repo", self._repo()], None)
 
     def has_open_pr(self, issue: int) -> bool:
         return bool(self.issue_prs(issue))
@@ -452,14 +460,35 @@ class GitHubAdapter:
 UNDECIDED = {None, "SKIPPED"}
 
 
-def check_runs(commit: dict) -> dict[str, str]:
-    """Each check's newest conclusion; a commit pushed with others may have no runs (a null
-    rollup). GitHub lists a re-run check's runs in no time order, and a queued run has no
-    start yet, which makes it the newest."""
+def newest_runs(commit: dict) -> dict[str, dict]:
+    """Each check's newest run; a commit pushed with others may have no runs (a null rollup).
+    GitHub lists a re-run check's runs in no time order, and a queued run has no start yet,
+    which makes it the newest."""
     rollup = commit["statusCheckRollup"]
     nodes = rollup["contexts"]["nodes"] if rollup else []
     runs = sorted((run for run in nodes if "name" in run), key=lambda run: run["startedAt"] or "~")
-    return {run["name"]: run["conclusion"] for run in runs}
+    return {run["name"]: run for run in runs}
+
+
+def check_runs(commit: dict) -> dict[str, str]:
+    """Each check's newest conclusion."""
+    return {name: run["conclusion"] for name, run in newest_runs(commit).items()}
+
+
+def never_started(commit: dict) -> tuple[int, ...]:
+    """The workflow runs with a job whose newest check run was cancelled before any step ran:
+    no runner took it, so nothing failed."""
+    return tuple(
+        sorted(
+            {
+                run["checkSuite"]["workflowRun"]["databaseId"]
+                for run in newest_runs(commit).values()
+                if run["conclusion"] == "CANCELLED"
+                and run["steps"]["totalCount"] == 0
+                and run["checkSuite"]["workflowRun"]
+            }
+        )
+    )
 
 
 def all_passed(runs: dict[str, str]) -> bool:

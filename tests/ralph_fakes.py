@@ -36,6 +36,10 @@ class FakeGitHub:
         self.closed_since_read = set()  # issues closed after the milestone was read: stale there
         self.live_checks = []  # issues whose live state was asked, in order
         self.explain_fails = {}  # PR → why writing its brief's why failed
+        self.reran = []  # workflow runs whose failed jobs were re-run, in order
+
+    def rerun_failed(self, run):
+        self.reran.append(run)
 
     def board_workflows(self):
         return self.workflows
