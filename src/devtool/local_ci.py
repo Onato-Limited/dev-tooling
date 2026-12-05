@@ -14,6 +14,10 @@ import yaml
 from devtool.merge_when_green import GitHubError
 from devtool.required_checks import EXPRESSION, job_label, parse_required, runs_on_pull_requests
 
+# The heading of the results comment local-ci posts on a PR; the Ralph loop's local mode
+# reads the app's comments under it.
+RESULTS_HEADING = "## Checks run locally"
+
 DEV_TOOLING = re.compile(r"^Onato-Limited/dev-tooling/\.github/workflows/([\w.-]+)@(.+)$")
 TOML = ".github/local-ci.toml"
 

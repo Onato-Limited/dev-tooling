@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 from devtool import brief, main_audit
 from devtool.gates import approved_by, approved_by_review
+from devtool.local_ci import RESULTS_HEADING
 from devtool.merge_decision import GREEN, RETRO_HEADING
 from devtool.merge_decision import LABEL as MERGE_WHEN_GREEN
 from devtool.ralph import (
@@ -110,7 +111,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
       mergeStateStatus
       headRefName
       reviewThreads(first: 100) { nodes { isResolved } }
-      comments(last: 100) { nodes { body } }
+      comments(last: 100) { nodes { author { __typename login } body } }
       commits(last: 100) {
         nodes {
           commit {
@@ -214,6 +215,7 @@ class GitHubAdapter:
         merge_mode: str,
         audit_check: str,
         inbox_url: str | None = None,
+        local_ci: bool = False,
     ):
         self.owner, self.repo = repo.split("/")
         self.inbox_url = inbox_url
@@ -226,6 +228,7 @@ class GitHubAdapter:
         self.bot = bot
         self.merge_mode = merge_mode
         self.audit_check = audit_check
+        self.local_ci = local_ci
 
     def board_workflows(self) -> dict[str, bool]:
         data = self._graphql(WORKFLOWS_QUERY, owner=self.board_owner, project=self.board_number)
@@ -276,7 +279,11 @@ class GitHubAdapter:
             number=number,
             merged=pr["merged"],
             changes_requested=sum(runs.get(review) == FAILURE for runs in commits),
-            ci_failure_streak=trailing_failures(ci),
+            ci_failure_streak=(
+                self.local_streak(pr["comments"]["nodes"])
+                if self.local_ci
+                else trailing_failures(ci)
+            ),
             has_retro_notes=any(
                 line.strip() == RETRO_HEADING
                 for comment in pr["comments"]["nodes"]
@@ -447,16 +454,33 @@ class GitHubAdapter:
                 return None if newest["conclusion"] in GREEN else newest["detailsUrl"]
         return None
 
-    def audited_here(self, comment: dict) -> bool:
-        """The app's local audit. GraphQL names a bot without REST's `[bot]`, so a user can
-        hold the same login: only a Bot's counts."""
-        author = comment["author"] or {}
+    def by_app(self, comment: dict, heading: str) -> bool:
+        """The app's comment under `heading`. GraphQL names a bot without REST's `[bot]`, so a
+        user can hold the same login: only a Bot's counts."""
+        author = comment.get("author") or {}
         mine = author.get("login") in (self.bot, self.bot.removesuffix("[bot]"))
-        return (
-            author.get("__typename") == "Bot"
-            and mine
-            and comment["body"].startswith(main_audit.LOCAL_AUDIT)
-        )
+        return author.get("__typename") == "Bot" and mine and comment["body"].startswith(heading)
+
+    def audited_here(self, comment: dict) -> bool:
+        return self.by_app(comment, main_audit.LOCAL_AUDIT)
+
+    def local_streak(self, comments: list[dict]) -> int:
+        """The trailing failed local runs: the app's `## Checks run locally` comments, the
+        newest for each head, in order. While Actions can't run, every check run fails, so
+        those can't be counted. The review's row counts as a change request, not CI."""
+        failed_at: dict[str, bool] = {}
+        for comment in comments:
+            if not self.by_app(comment, RESULTS_HEADING):
+                continue
+            head = re.search(r" at ([0-9a-f]{40}),", comment["body"])
+            rows = re.findall(r"^\| (.+?) \| (.+?) \|$", comment["body"], re.M)
+            ran = [
+                (name, result) for name, result in rows if name not in ("Check", self.review_check)
+            ]
+            key = head.group(1) if head else comment["body"]
+            failed_at.pop(key, None)
+            failed_at[key] = any(result != "pass" for _, result in ran)
+        return trailing_failures([FAILURE if failed else SUCCESS for failed in failed_at.values()])
 
     def policy_violations(self) -> list[int]:
         args = ["issue", "list", "-R", self._repo(), "--label", main_audit.LABEL]

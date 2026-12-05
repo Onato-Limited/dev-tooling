@@ -29,6 +29,7 @@ from devtool import (
     secrets_report,
 )
 from devtool.local_ci import (
+    RESULTS_HEADING,
     TOML,
     BadToml,
     Devtool,
@@ -278,7 +279,7 @@ def results_comment(pr: PullRequest, results: list[tuple[str, str]]) -> str:
     # The OS, not the hostname, which often names its owner: the comment may be public.
     machine = f"{platform.system()} {platform.machine()}"
     return (
-        f"## Checks run locally\n\nOn {machine}, at {pr.head}, with devtool "
+        f"{RESULTS_HEADING}\n\nOn {machine}, at {pr.head}, with devtool "
         f"{version('devtool')}.\n\n| Check | Result |\n|---|---|\n{rows}\n"
         "GitHub still shows the jobs that couldn't start as failed. These results are the ones "
         "that count.\n"
