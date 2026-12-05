@@ -47,11 +47,13 @@ def test_fallback_model_is_an_optional_string_input_empty_by_default():
     assert declared["default"] == ""
 
 
-@pytest.mark.parametrize(("fallback", "may_fail"), [("claude-opus-5-5", True), ("", False)])
-def test_the_first_review_may_fail_only_when_there_is_a_fallback(fallback, may_fail):
-    may = evaluate(expr(step("review")["continue-on-error"]), context(fallback))
-
-    assert may is may_fail
+def test_the_first_review_may_always_fail_and_the_verdict_step_is_the_gate():
+    # An expression here, on an input of the called workflow, didn't take on GitHub (#290).
+    assert step("review")["continue-on-error"] is True
+    verdict = expr(step("Fail unless the review approves")["if"])
+    assert evaluate(verdict, context("", review={"execution_file": "/a"}))
+    assert evaluate(verdict, context(""))
+    assert not evaluate(verdict, context("", cancelled=True))
 
 
 @pytest.mark.parametrize(
@@ -147,9 +149,11 @@ def test_a_fallback_that_didnt_fail_isnt_mentioned(tmp_path, outcome):
     assert said == "verdict read\n"
 
 
-def test_the_comment_is_posted_when_either_review_ran():
+def test_the_comment_is_posted_only_when_a_review_gave_a_verdict():
     condition = expr(step("Post the review comment")["if"])
+    ran = {"execution_file": "/a"}
 
-    assert evaluate(condition, context(review={"execution_file": "/a"}))
-    assert evaluate(condition, context(fallback_run={"execution_file": "/b"}))
-    assert not evaluate(condition, context())
+    assert evaluate(condition, context(review={**ran, "structured_output": VERDICT}))
+    assert evaluate(condition, context(review=ran, fallback_run={**ran, "structured_output": "{}"}))
+    assert not evaluate(condition, context(review=ran))
+    assert not evaluate(condition, context(review=ran, fallback_run=ran))
