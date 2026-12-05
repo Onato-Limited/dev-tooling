@@ -276,14 +276,15 @@ jobs:
 ```
 
 A push, a review or a reply re-runs it, and a newer run on the same PR cancels an older one.
-Resolving a thread starts no run. So don't make it a
-required check, in branch protection or in `.github/required-checks`. A run that failed while a
-thread was open would keep blocking the merge after the thread is resolved, until someone re-runs
-it. The check still runs, and its log lists what is left. Gate the merge on the threads
-themselves instead:
-- Where `main` can be protected, turn on "Require conversation resolution before merging".
-  GitHub reads the threads as the PR merges, the same rule as this check's.
-- Where it can't, merge-when-green reads the threads itself each time it runs.
+Resolving a thread starts no run, so a run that failed while a thread was open stays red until
+it's re-run (`gh run rerun <run-id>`) or the next push runs it again. The Ralph loop's sessions
+re-run it after resolving threads.
+
+Make it a required check, in branch protection and in `.github/required-checks`, alongside
+"Require conversation resolution before merging". Conversation resolution only asks that every
+thread is resolved. This check also blocks a hard finding resolved with no commit after it,
+whether a reply or a person resolved it. Where `main` can't be protected, merge-when-green reads
+the threads itself each time it runs, by the same rule.
 
 ## Merge when green
 
@@ -481,8 +482,9 @@ an In review issue you're working on by hand stays yours.
 
 The loop stops, and says why, when nothing is left to take, at the iteration cap, or when its
 PRs still haven't merged, been approved, or had your answer, after it has waited an hour.
-A `gh` call that fails with an HTTP 5xx is retried after 30 s, 1, 2, 4 and 8 minutes, with a
-line printed for each retry; the loop stops only if the fifth retry fails too, and says it gave
+A `gh` call that fails with an HTTP 5xx, or on the network (a timeout, a reset or refused
+connection, a DNS lookup, a TLS handshake or a cut-off response), is retried after 30 s, 1, 2, 4
+and 8 minutes, with a line printed for each retry; the loop stops only if the fifth retry fails too, and says it gave
 up after 5 retries. Any other `gh` error, and any failure to mint the app's token, stops it at
 once.
 It won't start while `main`'s latest `audit_check` run is red or a `policy-violation` issue is
