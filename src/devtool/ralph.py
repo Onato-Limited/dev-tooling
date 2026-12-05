@@ -575,6 +575,9 @@ class _Loop:
             cut = f"Ralph loop: #{issue.number} was cut off by the usage limit"
             print(f"{cut}; it carries on at {at:%H:%M}.")
             self.sleep(max(0.0, outcome.limit_resets - self.clock()))
+            if not self.github.is_open(issue.number):  # the owner closed it during the wait
+                self.done(issue)
+                return
             outcome = self.session.work(issue, self.update_behind_pending)
         pr = self.github.pull_request(outcome.pr) if outcome.pr is not None else None
         if pr is not None:

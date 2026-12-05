@@ -212,9 +212,9 @@ def test_a_finished_session_quoting_the_limit_message_was_not_cut_off(tmp_path):
 
 def test_the_session_after_a_cut_off_one_is_told_to_continue_not_to_look_for_a_ruling(tmp_path):
     processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
-    processes.outputs = {"for-each-ref": "refs/heads/someone/7-ralph\n"}
     _, claude = session(tmp_path, processes)
     claude.work(Issue(7, "In progress"), nothing)
+    assert "\nResuming:" not in processes.claude()[0][2]
     (tmp_path / "checkout-7").mkdir()
     processes.events, processes.calls = (result("PR: #52"),), []
 
@@ -229,6 +229,30 @@ def test_the_session_after_a_cut_off_one_is_told_to_continue_not_to_look_for_a_r
     processes.calls = []
     claude.work(Issue(7, "In progress"), nothing)
     assert "\nResuming:" in processes.claude()[0][2]  # only the run right after the cut-off
+
+
+def test_a_resumed_session_the_limit_cuts_off_keeps_pointing_its_successors_at_the_ruling(
+    tmp_path,
+):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    processes.outputs = {"for-each-ref": "refs/heads/someone/7-ralph\n", "gh pr": "52\n"}
+    _, claude = session(tmp_path, processes)
+    (tmp_path / "checkout-7").mkdir()
+    claude.work(Issue(7, "In progress"), nothing)
+    processes.calls = []
+
+    claude.work(Issue(7, "In progress"), nothing)  # cut off again
+    processes.events, processes.calls = (result("PR: #52"),), []
+    claude.work(Issue(7, "In progress"), nothing)
+
+    assert processes.claude()[0][2] == (
+        "Work on issue #7 on branch someone/7-ralph.\n"
+        "\nContinuing: the last session was cut off by the usage limit. Commit or carry forward"
+        " what the worktree holds.\n"
+        "\nResuming: an earlier session left branch `someone/7-ralph` with open PR #52. Before"
+        " anything else, read the latest comments on the issue and on the PR: the owner's"
+        " ruling is there.\n"
+    )
 
 
 def test_a_session_on_a_branch_still_there_is_told_it_resumes_and_where_the_ruling_is(tmp_path):

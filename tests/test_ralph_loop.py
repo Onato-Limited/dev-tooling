@@ -1,5 +1,5 @@
+import time
 from dataclasses import replace
-from datetime import datetime
 
 import pytest
 from ralph_fakes import Clock, FakeDevices, FakeGitHub, FakeSession
@@ -468,7 +468,16 @@ def cut_off(resets):
     return Outcome(pr=None, limit_resets=resets), None, False
 
 
-def test_a_session_the_usage_limit_cut_off_waits_for_the_reset_and_runs_again(capsys):
+@pytest.fixture
+def utc(monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_a_session_the_usage_limit_cut_off_waits_for_the_reset_and_runs_again(capsys, utc):
     github = FakeGitHub([Issue(7, TODO), Issue(8, TODO)])
     session = FakeSession(github, {7: [cut_off(5000.0), merged_run(40)], 8: merged_run(41)})
     clock = Clock()
@@ -481,10 +490,21 @@ def test_a_session_the_usage_limit_cut_off_waits_for_the_reset_and_runs_again(ca
     assert (7, IN_REVIEW) not in github.moves
     assert github.comments == []
     assert capsys.readouterr().out == (
-        "Ralph loop: #7 was cut off by the usage limit; it carries on at "
-        f"{datetime.fromtimestamp(5000.0):%H:%M}.\n"
+        "Ralph loop: #7 was cut off by the usage limit; it carries on at 01:23.\n"
     )
     assert stop == "Ralph loop stopped: milestone complete."
+
+
+def test_an_issue_closed_while_the_loop_waits_for_the_reset_goes_to_done_with_no_session():
+    github = FakeGitHub([Issue(7, TODO), Issue(8, TODO)])
+    session = FakeSession(github, {7: [cut_off(5000.0), merged_run(40)], 8: merged_run(41)})
+    clock = Clock()
+    clock.on_sleep = lambda: github.closed_since_read.add(7)
+
+    stop = loop(github, session, clock=clock)
+
+    assert (session.worked, (7, DONE) in github.moves) == ([7, 8], True)
+    assert "Moved to Done (closed, but the board had not moved them): #7" in stop
 
 
 def test_a_reset_already_past_runs_the_session_again_at_once():

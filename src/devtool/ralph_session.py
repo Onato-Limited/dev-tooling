@@ -25,6 +25,11 @@ CONTINUING = (
     "\nContinuing: the last session was cut off by the usage limit; there is no owner ruling."
     " Commit or carry forward what the worktree holds.\n"
 )
+# When the session cut off was itself resumed for a ruling, its resume note follows this.
+CONTINUED_RESUME = (
+    "\nContinuing: the last session was cut off by the usage limit. Commit or carry forward what"
+    " the worktree holds.\n"
+)
 
 
 # What a Claude Code parent sets in its children's environment, which would make `claude` one of
@@ -98,7 +103,8 @@ class ClaudeSession:
     start: Callable[..., subprocess.Popen]
     environ: dict[str, str]
     now: Callable[[], datetime]
-    cut_off: set[int] = field(default_factory=set)  # issues whose last session the limit ended
+    # Issues whose last session the limit ended → that session's resume note, if it had one.
+    cut_off: dict[int, str] = field(default_factory=dict)
 
     def work(self, issue: Issue, while_running: Callable[[], None]) -> Outcome:
         branch, worktree = self._branch(issue.number), self._worktree(issue.number)
@@ -113,9 +119,10 @@ class ClaudeSession:
             ("approver", self.approver),
         ):
             prompt = prompt.replace("{" + name + "}", value)
+        note = ""
         if issue.number in self.cut_off:
-            self.cut_off.discard(issue.number)
-            prompt += CONTINUING
+            note = self.cut_off.pop(issue.number)
+            prompt += CONTINUED_RESUME + note if note else CONTINUING
         elif resuming:
             note, failed = self._resuming(branch)
             if failed:
@@ -123,7 +130,7 @@ class ClaudeSession:
             prompt += note
         text, log = self._claude(prompt, worktree, str(issue.number), while_running)
         if (resets := limit_resets(log, self.now())) is not None:
-            self.cut_off.add(issue.number)
+            self.cut_off[issue.number] = note
             return Outcome(pr=None, limit_resets=resets)
         if text is None:
             return Outcome(pr=None, needs_human=f"the session ended without a result; see {log}")
