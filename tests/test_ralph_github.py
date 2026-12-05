@@ -698,6 +698,7 @@ def main_history(*commits):
             [[audit_run("SKIPPED", run_id=10)], [audit_run("FAILURE")]],
             "https://github.com/owner/repo/actions/runs/9",
         ),
+        ([[audit_run("FAILURE", steps=0)]], "https://github.com/owner/repo/actions/runs/9"),
     ],
     ids=[
         "red",
@@ -709,6 +710,7 @@ def main_history(*commits):
         "no runs",
         "skipped after red",
         "only skipped",
+        "refused before any step, no local audit",
     ],
 )
 def test_the_latest_completed_audit_run_on_main_names_its_url_when_it_failed(history, failed):
