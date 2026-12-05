@@ -1423,3 +1423,14 @@ def test_a_second_stop_after_a_push_dismissed_the_approval_is_watched_again():
 
     assert github.moves.count((7, TODO)) == 2
     assert stop.startswith("Ralph loop stopped: milestone complete.")
+
+
+def test_a_cap_of_0_starts_sessions_until_the_milestone_is_complete():
+    issues = list(range(7, 12))
+    github = FakeGitHub([Issue(n, TODO) for n in issues])
+    session = FakeSession(github, {n: merged_run(n + 33) for n in issues})
+
+    stop = loop(github, session, max_iterations=0)
+
+    assert session.worked == issues
+    assert stop.startswith("Ralph loop stopped: milestone complete.")

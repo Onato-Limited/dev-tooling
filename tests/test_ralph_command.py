@@ -296,3 +296,25 @@ def test_a_live_run_mints_as_the_configured_app_reading_its_key_only_to_sign(tmp
     tokens = built["tokens"]
     assert (tokens.app_id, tokens.installation_id, read) == ("1", "2", [])
     assert (tokens.sign(b"claims"), read) == (b"key signed claims", ["some-app"])
+
+
+def test_the_iteration_cap_is_3_unless_given(tmp_path):
+    config_file(tmp_path)
+    notes = []
+    issues = [7, 8, 9, 10]
+    github = FakeGitHub([Issue(n, TODO) for n in issues])
+    runs = {n: (Outcome(pr=n + 33), PullRequest(n + 33), False) for n in issues}
+    built = Parts(github, FakeSession(github, runs), NoDevices(), notes.append, improves=False)
+
+    assert main(["--milestone", "2"], repo=tmp_path, connect=Connect(built)) == 0
+    assert notes[-1].startswith("Ralph loop stopped: iteration cap (3) reached.")
+
+
+def test_a_live_run_retries_githubs_5xx_answers_with_a_real_sleep(tmp_path, monkeypatch):
+    given = []
+    monkeypatch.setattr(ralph_command, "assemble", lambda *args, **kwargs: None)
+    monkeypatch.setattr(ralph_command, "gh_runner", lambda run, sleep=None: given.append(sleep))
+
+    ralph_command.live(CONFIG, tmp_path)
+
+    assert given == [ralph_command.time.sleep]
