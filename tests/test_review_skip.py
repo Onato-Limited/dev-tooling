@@ -13,8 +13,8 @@ APPROVED_ON = "c" * 40
 
 
 class Repo:
-    """A fake `subprocess.run` for one PR: its diff against the base, the files its commits
-    touched, the commits in its history, and `gh pr view`."""
+    """A fake `subprocess.run` for one PR: its diff against the base, the files that diff
+    names, and `gh pr view`."""
 
     def __init__(
         self,
