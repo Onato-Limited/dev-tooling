@@ -6,13 +6,19 @@ import shlex
 import subprocess
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TextIO
 
 import yaml
 
 from devtool.merge_when_green import GitHubError
-from devtool.required_checks import EXPRESSION, job_label, parse_required, runs_on_pull_requests
+from devtool.required_checks import (
+    EXPRESSION,
+    find,
+    job_label,
+    parse_required,
+    runs_on_pull_requests,
+)
 
 # The heading of the results comment local-ci posts on a PR; the Ralph loop's local mode
 # reads the app's comments under it.
@@ -29,6 +35,7 @@ class Job:
 
     command: str
     flags: dict[str, str | None]
+    switch: str | None = None  # the boolean input the job runs only when true
 
 
 @dataclass(frozen=True)
@@ -41,13 +48,15 @@ class Workflow:
 
 SIZE = Job("pr-size", {"limit": "--limit", "approver": "--approver"})
 CODEOWNERS = Job("codeowners", {})
+# In pr-policy.yml, these two run only `if: inputs.approval-checks`.
+SWITCHED = "approval-checks"
 APPROVAL_DEFAULTS = {"limit": "400", "approver": ""}
 JOBS = {
     "pr-policy.yml": Workflow(
         {
-            "size": SIZE,
+            "size": replace(SIZE, switch=SWITCHED),
             "protected-paths": Job("protected-paths", {"protected-paths": "--patterns"}),
-            "codeowners": CODEOWNERS,
+            "codeowners": replace(CODEOWNERS, switch=SWITCHED),
             "required-checks": Job("required-checks", {}),
             "pr-shape": Job(
                 "pr-shape",
@@ -241,6 +250,13 @@ def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:
                         "which local-ci can't work out. Give it a literal value."
                     )
                     continue
+                switch = spec.switch and given.get(spec.switch, called.defaults[spec.switch])
+                if switch is not None and switch.lower() in ("false", ""):
+                    planned[name] = Unplannable(
+                        f"{path.rsplit('/', 1)[-1]} sets `{spec.switch}` off, so {file} doesn't "
+                        "run it. Take it out of .github/required-checks, or turn it on."
+                    )
+                    continue
                 inputs = {key: given.get(key, called.defaults[key]) for key in spec.flags}
                 planned[name] = Devtool(file, called_at, spec, inputs)
     return planned
@@ -267,8 +283,9 @@ def plan(ref: str) -> list[tuple[str, Devtool | Shell | Unplannable]]:
     jobs = dev_tooling_jobs(ref)
     planned: list[tuple[str, Devtool | Shell | Unplannable]] = []
     for name in required:
-        if name in jobs:
-            planned.append((name, jobs[name]))
+        # As required-checks matches: a matrix or an expression in a job's name is a wildcard.
+        if label := name if name in jobs else find(name, jobs):
+            planned.append((name, jobs[label]))
         elif name in own and not isinstance(own[name], str):
             wrong = (
                 f"its command in {TOML} isn't a string. Write it as one shell command, such as "
