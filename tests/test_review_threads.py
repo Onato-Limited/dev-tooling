@@ -7,9 +7,9 @@ import pytest
 from devtool.review_threads import QueryError, gh_graphql, main
 
 FIX = (
-    "  Resolve every thread before the PR merges. Fix a hard finding with a commit, then reply "
-    "and resolve it. A judgement finding can be fixed, or declined with a reply saying why, then "
-    "resolved.\n"
+    "  Resolve every thread before the PR merges. Fix a hard finding with a commit, or with an "
+    "edit to the PR body for a finding about the body, then reply and resolve it. A judgement "
+    "finding can be fixed, or declined with a reply saying why, then resolved.\n"
 )
 
 
@@ -34,15 +34,16 @@ def thread(path, line, author, body, resolved=False, outdated=False, url="https:
     }
 
 
-def pages(*pages, head=AFTER):
-    """A fake GraphQL client serving `pages` of threads in order, recording each call, and a head
-    commit made at `head`."""
+def pages(*pages, head=AFTER, edited=None):
+    """A fake GraphQL client serving `pages` of threads in order, recording each call, a head
+    commit made at `head`, and a body last edited at `edited`."""
     calls = []
 
     def query(text, variables):
         if "reviewThreads" not in text:
             commit = {"commit": {"committedDate": head}}
-            return {"repository": {"pullRequest": {"commits": {"nodes": [commit]}}}}
+            pr = {"lastEditedAt": edited, "commits": {"nodes": [commit]}}
+            return {"repository": {"pullRequest": pr}}
         calls.append(variables)
         index = len(calls) - 1
         more = index + 1 < len(pages)
@@ -122,11 +123,19 @@ def test_a_resolved_hard_thread_with_no_commit_after_it_fails(capsys):
     assert run(pages([hard], head=BEFORE)) == 1
     assert capsys.readouterr().out == (
         "Review threads: 1 blocking on PR #12.\n"
-        "  a.py:3 (resolved, no commit since)  claude: [Standards] hard: no test  https://x/5\n"
+        "  a.py:3 (resolved, no commit or body edit since)  claude: [Standards] hard: no test  https://x/5\n"
         + FIX
     )
     assert run(pages([hard], head=FOUND)) == 1
     assert run(pages([hard], head=AFTER)) == 0
+
+
+def test_a_body_edit_after_a_hard_finding_counts_as_its_fix(capsys):
+    hard = thread("a.py", 3, "claude", "[Spec] hard: the body lacks Closes #n", resolved=True)
+
+    assert run(pages([hard], head=BEFORE, edited=AFTER)) == 0
+    assert run(pages([hard], head=BEFORE, edited=BEFORE)) == 1
+    assert run(pages([hard], head=AFTER, edited=BEFORE)) == 0
 
 
 def test_a_head_committed_with_an_offset_is_compared_as_a_time_not_as_text(capsys):

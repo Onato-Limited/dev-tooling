@@ -316,7 +316,8 @@ re-run it after resolving threads.
 Make it a required check, in branch protection and in `.github/required-checks`, alongside
 "Require conversation resolution before merging". Conversation resolution only asks that every
 thread is resolved. This check also blocks a hard finding resolved with no commit after it,
-whether a reply or a person resolved it. Where `main` can't be protected, merge-when-green reads
+whether a reply or a person resolved it. An edit to the PR body after the finding counts as a
+commit, since a finding about the body is fixed there. Where `main` can't be protected, merge-when-green reads
 the threads itself each time it runs, by the same rule.
 
 ## Merge when green
