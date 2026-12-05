@@ -18,6 +18,7 @@ from typing import Protocol
 
 from devtool import (
     codeowners,
+    main_audit,
     merge_when_green,
     pr_create,
     pr_shape,
@@ -89,8 +90,11 @@ class Forge(Protocol):
     def reviews(self, repository: str, number: int) -> list[dict]: ...
     def labels(self, repository: str, number: int) -> list[str]: ...
     def merge_view(self, repository: str, number: int) -> MergeView: ...
-    def merge(self, repository: str, number: int, title: str, body: str, sha: str) -> None: ...
+    def merge(self, repository: str, number: int, title: str, body: str, sha: str) -> str: ...
     def update_branch(self, repository: str, number: int, sha: str) -> None: ...
+    def parents(self, repository: str, sha: str) -> int: ...
+    def commit_comment(self, repository: str, sha: str, body: str) -> None: ...
+    def raise_alarm(self, repository: str, alarm: str) -> None: ...
     def ready_to_comment(self) -> None: ...
     def comment(self, repository: str, number: int, body: str) -> None: ...
     def inline_comment(
@@ -307,8 +311,41 @@ def merge_green(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, b
             "new head."
         )
         return 1
-    forge.merge(pr.repo, pr.number, decision.title, decision.body, decision.sha)
+    merged_as = forge.merge(pr.repo, pr.number, decision.title, decision.body, decision.sha)
     print(f"PR #{pr.number} merged: {decision.title}")
+    try:
+        return audit_merge(pr, local, forge, merged_as)
+    except (GitHubError, QueryError) as error:
+        print(
+            f"PR #{pr.number} merged as {merged_as}, but its audit couldn't be recorded: {error}\n"
+            "  The app's token needs read and write access to Contents (the commit comment) and "
+            f"Issues (the alarm) here. Until that commit has the app's `{main_audit.LOCAL_AUDIT}` "
+            "comment, the Ralph loop won't start: audit it by hand, then post that comment as "
+            "the app."
+        )
+        return 1
+
+
+def audit_merge(pr: PullRequest, local: dict[str, str], forge: Forge, sha: str) -> int:
+    """Audits the merge as main-audit would, which can't run when Actions can't. A clean audit
+    is posted on the commit, where the Ralph loop reads it; a violation raises the alarm."""
+    merged = main_audit.MergedPR(pr.number, sha, local)
+    commit = main_audit.Commit(sha, forge.parents(pr.repo, sha), merged)
+    violations = main_audit.audit(main_audit.Push(False, sha, [commit]), list(local))
+    if violations:
+        alarm = main_audit.report(violations, f"{LOCAL_CI} --merge of PR #{pr.number}")
+        print(f"PR #{pr.number}: the audit run locally found:\n{alarm}")
+        forge.raise_alarm(pr.repo, alarm)
+        return 1
+    machine = f"{platform.system()} {platform.machine()}"
+    forge.commit_comment(
+        pr.repo,
+        sha,
+        f"{main_audit.LOCAL_AUDIT}\n\nPR #{pr.number} merged as {sha} by squash, at "
+        f"{pr.head}, with every required check green when run locally: {', '.join(local)}."
+        f"\n\nOn {machine}, with devtool {version('devtool')}. It stands for main-audit, which "
+        "couldn't run.\n",
+    )
     return 0
 
 
@@ -470,15 +507,32 @@ class GhForge:
 
         return merge_when_green.snapshot(repository, node, self.query, rest)
 
-    def _as_app(self, path: str, fields: dict[str, str]) -> None:
+    def _as_app(self, method: str, path: str, fields: dict[str, str]) -> str:
         pairs = [arg for key, value in fields.items() for arg in ("-f", f"{key}={value}")]
         env = {**os.environ, "GH_TOKEN": self.app_token()}
-        self._gh("api", "-X", "PUT", path, *pairs, env=env)
+        return self._gh("api", "-X", method, path, *pairs, env=env)
 
-    def merge(self, repository: str, number: int, title: str, body: str, sha: str) -> None:
+    def merge(self, repository: str, number: int, title: str, body: str, sha: str) -> str:
         fields = {"merge_method": "squash", "commit_title": title, "commit_message": body}
-        self._as_app(f"repos/{repository}/pulls/{number}/merge", fields | {"sha": sha})
+        merged = self._as_app(
+            "PUT", f"repos/{repository}/pulls/{number}/merge", fields | {"sha": sha}
+        )
+        return json.loads(merged)["sha"]
 
     def update_branch(self, repository: str, number: int, sha: str) -> None:
         path = f"repos/{repository}/pulls/{number}/update-branch"
-        self._as_app(path, {"expected_head_sha": sha})
+        self._as_app("PUT", path, {"expected_head_sha": sha})
+
+    def parents(self, repository: str, sha: str) -> int:
+        return int(
+            self._gh("api", f"repos/{repository}/commits/{sha}", "--jq", ".parents | length")
+        )
+
+    def commit_comment(self, repository: str, sha: str, body: str) -> None:
+        self._as_app("POST", f"repos/{repository}/commits/{sha}/comments", {"body": body})
+
+    def raise_alarm(self, repository: str, alarm: str) -> None:
+        def rest(method: str, path: str, fields: dict | None = None) -> dict:
+            return json.loads(self._as_app(method, path, fields or {}))
+
+        print(main_audit.raise_alarm(repository, alarm, self.viewer(), rest, main_audit.AUDIT))

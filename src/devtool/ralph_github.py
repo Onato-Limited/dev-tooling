@@ -462,7 +462,7 @@ class GitHubAdapter:
         return author.get("__typename") == "Bot" and mine and comment["body"].startswith(heading)
 
     def audited_here(self, comment: dict) -> bool:
-        return self.by_app(comment, LOCAL_AUDIT)
+        return self.by_app(comment, main_audit.LOCAL_AUDIT)
 
     def local_streak(self, comments: list[dict]) -> int:
         """The trailing failed local runs: the app's `## Checks run locally` comments, the
@@ -499,7 +499,6 @@ class GitHubAdapter:
 
 
 UNDECIDED = {None, "SKIPPED"}
-LOCAL_AUDIT = "## Audit run locally"
 
 
 def newest_runs(commit: dict) -> dict[str, dict]:

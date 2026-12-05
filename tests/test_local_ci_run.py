@@ -27,6 +27,7 @@ from devtool.review_threads import QueryError
 PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
 DECLARED = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
 WORKFLOWS = Path(__file__).parent.parent / ".github" / "workflows"
+MERGED_AS = "5ca1ab1e" * 5
 
 
 def git(cwd, *args):
@@ -58,6 +59,9 @@ class FakeForge:
         self.github_view = None  # the PR as merge-when-green would see it
         self.merged = []
         self.updated = []
+        self.merge_parents = 1  # of the commit the PR merged as
+        self.commit_comments = []
+        self.alarms = []
         self.refuse = {}  # an error a merge step raises, by the step's name
 
     def merge_view(self, repository, number):
@@ -69,6 +73,20 @@ class FakeForge:
         if "merge" in self.refuse:
             raise self.refuse["merge"]
         self.merged.append((repository, number, title, body, sha))
+        return MERGED_AS
+
+    def parents(self, repository, sha):
+        return self.merge_parents
+
+    def commit_comment(self, repository, sha, body):
+        if "commit_comment" in self.refuse:
+            raise self.refuse["commit_comment"]
+        self.commit_comments.append((repository, sha, body))
+
+    def raise_alarm(self, repository, alarm):
+        if "raise_alarm" in self.refuse:
+            raise self.refuse["raise_alarm"]
+        self.alarms.append((repository, alarm))
 
     def update_branch(self, repository, number, sha):
         self.updated.append((repository, number, sha))
@@ -1208,3 +1226,45 @@ def test_github_refusing_the_merge_step_says_the_checks_ran_and_what_github_said
         in out
     )
     assert "Contents and Pull requests" in out
+
+
+def test_a_local_merge_is_audited_and_the_clean_audit_posted_on_its_commit(caller, tmp_path):
+    forge = on_github(caller(GREEN))
+
+    assert merge_local_ci(forge, tmp_path) == 0
+    [(repository, sha, body)] = forge.commit_comments
+    assert (repository, sha) == ("o/r", MERGED_AS)
+    assert body.startswith(
+        f"## Audit run locally\n\nPR #7 merged as {MERGED_AS} by squash, at {forge.pr.head}, "
+        "with every required check green when run locally: build."
+    )
+    assert forge.alarms == []
+
+
+def test_a_local_merge_that_breaks_the_policy_raises_the_alarm_and_posts_no_audit(
+    caller, tmp_path, capsys
+):
+    forge = on_github(caller(GREEN))
+    forge.merge_parents = 2
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    assert forge.commit_comments == []
+    [(repository, alarm)] = forge.alarms
+    assert repository == "o/r"
+    assert f"- **PRs merge by squash** ({MERGED_AS}): #7 was merged with a merge commit." in alarm
+    assert "the audit run locally found" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("step", "parents"), [("commit_comment", 1), ("raise_alarm", 2)])
+def test_github_refusing_the_audit_after_a_merge_says_it_merged_and_what_to_do(
+    caller, tmp_path, capsys, step, parents
+):
+    forge = on_github(caller(GREEN))
+    forge.merge_parents = parents
+    forge.refuse[step] = GitHubError("HTTP 403")
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert f"PR #7 merged as {MERGED_AS}, but its audit couldn't be recorded: HTTP 403" in out
+    assert "refused the merge" not in out
+    assert "Issues" in out
