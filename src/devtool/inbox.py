@@ -17,6 +17,7 @@ STYLE = (
     "button{font:inherit;padding:.5rem 1.5rem;margin:.5rem 0}"
 )
 STALE = "This form is out of date, or wasn't sent from this page. Open the page again and retry."
+PAGE = re.compile("/([^/]+/[^/]+)/pull/([0-9]{1,10})")  # [0-9]: \d takes non-ASCII digits too
 
 
 @dataclass(frozen=True)
@@ -72,61 +73,75 @@ def message(status: int, text: str) -> Response:
 
 
 class Inbox:
-    """Answers the page's requests for one repo, `owner/name`. `token` goes out in each form
-    and must come back with a post, so another site can't post through the owner's browser."""
+    """Answers the page's requests for each repo in `githubs`, `owner/name` → its GitHub. `token`
+    goes out in each form and must come back with a post, so another site can't post through
+    the owner's browser."""
 
-    def __init__(self, repo: str, github: GitHub, token: str):
+    def __init__(self, githubs: dict[str, GitHub], token: str):
         if not token:
             raise ValueError("the page's token is empty: a post with no token would then pass")
-        self.github = github
+        self.githubs = githubs
         self.token = token
-        self.repo = repo
-        self.path = re.compile(rf"/{re.escape(repo)}/pull/([0-9]{{1,10}})")
 
     def get(self, path: str) -> Response:
         if path == "/":
-            return self._shown(lambda: Response(200, self._list()))
-        return self._answer(path, lambda number: Response(200, self._page(path, number)))
+            return Response(200, self._list())
+        return self._answer(
+            path, lambda github, number: Response(200, self._page(github, path, number))
+        )
 
     def post(self, path: str, form: dict[str, str]) -> Response:
-        def act(number: int) -> Response:
+        def act(github: GitHub, number: int) -> Response:
             # As bytes: compare_digest raises on a string that isn't ASCII.
             if not hmac.compare_digest(form.get("token", "").encode(), self.token.encode()):
                 return message(403, STALE)
             text = form.get("comment", "").strip()
             if form.get("action") == "approve":
-                self.github.approve(number)
+                github.approve(number)
             elif text:
-                self.github.comment(number, text)
+                github.comment(number, text)
             return Response(303, location=path)
 
         return self._answer(path, act)
 
     def _answer(self, path: str, act) -> Response:
-        found = self.path.fullmatch(path)
-        if not found:
+        found = PAGE.fullmatch(path)
+        github = found and self.githubs.get(found[1])
+        if not github:
             return message(404, "There is no page here. A PR's page is /<owner>/<repo>/pull/<n>.")
-        return self._shown(lambda: act(int(found[1])))
+        return self._shown(lambda: act(github, int(found[2])))
 
-    def _shown(self, act) -> Response:
+    @staticmethod
+    def _shown(act) -> Response:
         try:
             return act()
         except GitHubError as error:
             return message(502, f"GitHub said no: {error}")
 
     def _list(self) -> str:
-        pulls = self.github.open_pulls()
+        sections = [self._section(repo, github) for repo, github in self.githubs.items()]
+        sections = [section for section in sections if section]
+        content = "\n".join(sections) if sections else "<p>Nothing needs you.</p>"
+        return document("What needs you", f"<h1>What needs you</h1>\n{content}")
+
+    @staticmethod
+    def _section(repo: str, github: GitHub) -> str:
+        """A repo's waiting PRs under its name, or what GitHub said; nothing if none wait."""
+        heading = f"<h2>{escape(repo)}</h2>"
+        try:
+            pulls = github.open_pulls()
+        except GitHubError as error:
+            return f"{heading}\n<p>{escape(f'GitHub said no: {error}')}</p>"
         waiting = [pull for pull in pulls if pull.brief and brief.needs_owner(pull.brief)]
-        items = "\n".join(
-            f'<li><a href="/{escape(self.repo)}/pull/{pull.number}">{escape(pull.title)}</a>: '
-            f"{escape(brief.parse(pull.brief).sections.get(brief.HEADINGS[0], ''))}</li>"
+        items = "".join(
+            f'<li><a href="/{escape(repo)}/pull/{pull.number}">{escape(pull.title)}</a>: '
+            f"{escape(brief.parse(pull.brief).sections.get(brief.HEADINGS[0], ''))}</li>\n"
             for pull in waiting
         )
-        content = f"<ul>\n{items}\n</ul>" if waiting else "<p>Nothing needs you.</p>"
-        return document(f"{self.repo}: what needs you", f"<h1>What needs you</h1>\n{content}")
+        return f"{heading}\n<ul>\n{items}</ul>" if waiting else ""
 
-    def _page(self, path: str, number: int) -> str:
-        pull = self.github.pull(number)
+    def _page(self, github: GitHub, path: str, number: int) -> str:
+        pull = github.pull(number)
         parts = [
             f"<h1>{escape(pull.title)}</h1>",
             f'<p><a href="{escape(pull.url)}">PR #{number} on GitHub</a></p>',
