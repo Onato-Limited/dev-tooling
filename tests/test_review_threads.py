@@ -129,6 +129,17 @@ def test_a_resolved_hard_thread_with_no_commit_after_it_fails(capsys):
     assert run(pages([hard], head=AFTER)) == 0
 
 
+def test_a_head_committed_with_an_offset_is_compared_as_a_time_not_as_text(capsys):
+    hard = thread("a.py", 3, "claude", "[Standards] hard: no test", resolved=True)
+    # 09:00+13:00 is 20:00Z the day before the finding, though it sorts after it as text.
+    earlier = "2026-12-05T09:00:00+13:00"
+    # 2026-12-04T20:30:00-05:00 is 01:30Z, after the finding, though it sorts before it.
+    later = "2026-12-04T20:30:00-05:00"
+
+    assert run(pages([hard], head=earlier)) == 1
+    assert run(pages([hard], head=later)) == 0
+
+
 def test_an_untagged_resolved_thread_counts_as_hard(capsys):
     question = thread("a.py", 3, "onato", "Why not a set?", resolved=True)
     quoting = thread("a.py", 4, "onato", "As it said, [Spec] judgement: rename", resolved=True)

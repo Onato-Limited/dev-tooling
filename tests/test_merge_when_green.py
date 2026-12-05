@@ -229,6 +229,18 @@ def test_a_resolved_hard_thread_with_no_commit_after_it_holds_up_the_merge(capsy
     assert capsys.readouterr().out == "#12 waits: 1 blocking review threads\n"
 
 
+def test_a_head_committed_with_an_offset_is_compared_as_a_time(capsys, tmp_path):
+    hard = review_thread("claude", "[Spec] hard: missing", ("onato", "Done"), resolved=True)
+    node = pr_node()
+    # 13:30+13:00 is 00:30Z, before the 01:00Z finding, though it sorts after it as text.
+    node["commits"]["nodes"][0]["commit"]["committedDate"] = "2026-12-05T13:30:00+13:00"
+    github = FakeGitHub([node], threads={12: [hard]})
+
+    run(github, tmp_path=tmp_path)
+
+    assert capsys.readouterr().out == "#12 waits: 1 blocking review threads\n"
+
+
 def test_a_resolved_judgement_thread_declined_by_a_reply_doesnt(capsys, tmp_path):
     reply = ("onato", "Not applying it: the issue names it so.")
     declined = review_thread("claude", "[Spec] judgement: rename", reply, resolved=True)

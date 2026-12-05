@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
+from datetime import datetime
 from typing import TextIO
 
 QUERY = """
@@ -89,7 +90,8 @@ def by_reviewer(comment: dict, reviewers: tuple[str, ...]) -> bool:
 
 
 def head_committed(repo: str, pr: int, query: Query) -> str:
-    """When the PR's head commit was made, as GitHub's ISO 8601 UTC timestamp."""
+    """When the PR's head commit was made, as GitHub's ISO 8601 timestamp. It keeps the
+    committer's own UTC offset, unlike `createdAt`, which is UTC."""
     owner, name = repo.split("/", 1)
     data = query(HEAD_QUERY, {"owner": owner, "name": name, "number": pr})
     return data["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"]["committedDate"]
@@ -99,7 +101,8 @@ def unfixed(thread: dict, head: str) -> bool:
     """A resolved hard finding with no commit after it: only a judgement finding can be resolved
     by a reply alone. A comment without the judgement label counts as hard."""
     first = thread["comments"]["nodes"][0]
-    return not JUDGEMENT.match(first["body"]) and head <= first["createdAt"]
+    found = datetime.fromisoformat(first["createdAt"])
+    return not JUDGEMENT.match(first["body"]) and datetime.fromisoformat(head) <= found
 
 
 def blocking(thread: dict, head: str) -> bool:
