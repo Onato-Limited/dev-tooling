@@ -176,7 +176,7 @@ query($owner: String!, $repo: String!) {
       statusCheckRollup { contexts(first: 100) { nodes {
         ... on CheckRun { name conclusion startedAt detailsUrl }
       } } }
-      comments(last: 20) { nodes { author { login } body createdAt } }
+      comments(last: 20) { nodes { author { __typename login } body createdAt } }
     } } } } }
   }
 }
@@ -448,10 +448,13 @@ class GitHubAdapter:
         return None
 
     def audited_here(self, comment: dict) -> bool:
-        """The app's local audit. GraphQL names a bot without REST's `[bot]`."""
-        login = (comment["author"] or {}).get("login")
-        mine = login in (self.bot, self.bot.removesuffix("[bot]"))
-        return mine and comment["body"].startswith(LOCAL_AUDIT)
+        """The app's local audit. GraphQL names a bot without REST's `[bot]`, so a user can
+        hold the same login: only a Bot's counts."""
+        author = comment["author"] or {}
+        mine = author.get("login") in (self.bot, self.bot.removesuffix("[bot]"))
+        return (
+            author.get("__typename") == "Bot" and mine and comment["body"].startswith(LOCAL_AUDIT)
+        )
 
     def policy_violations(self) -> list[int]:
         args = ["issue", "list", "-R", self._repo(), "--label", main_audit.LABEL]

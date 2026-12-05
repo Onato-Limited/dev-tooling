@@ -809,8 +809,10 @@ def test_rerun_failed_reruns_the_runs_failed_and_cancelled_jobs():
     assert gh.calls == [(["run", "rerun", "900", "--failed", "--repo", "owner/repo"], None)]
 
 
-def local_audit(login="the-app", at="2026-11-27T09:00:00Z", body="## Audit run locally\n\nok"):
-    return {"author": {"login": login}, "body": body, "createdAt": at}
+def local_audit(
+    login="the-app", at="2026-11-27T09:00:00Z", body="## Audit run locally\n\nok", kind="Bot"
+):
+    return {"author": {"__typename": kind, "login": login}, "body": body, "createdAt": at}
 
 
 def commented(history, *comments):
@@ -831,6 +833,7 @@ RUN_9 = "https://github.com/owner/repo/actions/runs/9"
         (commented(main_history(None, [audit_run("FAILURE")]), local_audit()), None),
         (commented(main_history([audit_run("FAILURE")]), local_audit(login="the-app[bot]")), None),
         (commented(main_history([audit_run("FAILURE")]), local_audit(login="someone")), RUN_9),
+        (commented(main_history([audit_run("FAILURE")]), local_audit(kind="User")), RUN_9),
         (
             commented(main_history([audit_run("FAILURE")]), local_audit(body="## Retro notes")),
             RUN_9,
@@ -845,6 +848,7 @@ RUN_9 = "https://github.com/owner/repo/actions/runs/9"
         "local audit, no runs, red before",
         "bot login as REST gives it",
         "another login",
+        "a user with the app's login",
         "another comment",
         "failed run after the local audit",
     ],
