@@ -3,6 +3,7 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Protocol
 
 from devtool import brief
@@ -57,6 +58,7 @@ class Outcome:
     pr: int | None
     needs_human: str | None = None
     also: tuple[int, ...] = ()  # other PRs the session opened, such as a checkpoint's fixes
+    limit_resets: float | None = None  # when the usage limit that cut the session off resets
 
 
 @dataclass(frozen=True)
@@ -568,6 +570,15 @@ class _Loop:
         self.iterations += 1
         self.github.set_status(issue.number, IN_PROGRESS)
         outcome = self.session.work(issue, self.update_behind_pending)
+        while outcome.limit_resets is not None:  # it stays In progress; no session starts before
+            at = datetime.fromtimestamp(outcome.limit_resets)
+            cut = f"Ralph loop: #{issue.number} was cut off by the usage limit"
+            print(f"{cut}; it carries on at {at:%H:%M}.")
+            self.sleep(max(0.0, outcome.limit_resets - self.clock()))
+            if not self.github.is_open(issue.number):  # the owner closed it during the wait
+                self.done(issue)
+                return
+            outcome = self.session.work(issue, self.update_behind_pending)
         pr = self.github.pull_request(outcome.pr) if outcome.pr is not None else None
         if pr is not None:
             self.opened.append(pr.number)
