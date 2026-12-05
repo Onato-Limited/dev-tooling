@@ -314,7 +314,17 @@ def merge_green(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, b
         return 1
     merged_as = forge.merge(pr.repo, pr.number, decision.title, decision.body, decision.sha)
     print(f"PR #{pr.number} merged: {decision.title}")
-    return audit_merge(pr, local, forge, merged_as)
+    try:
+        return audit_merge(pr, local, forge, merged_as)
+    except (GitHubError, QueryError) as error:
+        print(
+            f"PR #{pr.number} merged as {merged_as}, but its audit couldn't be recorded: {error}\n"
+            "  The app's token needs read and write access to Contents (the commit comment) and "
+            "Issues (the alarm) here. Until that commit has the app's `## Audit run locally` "
+            "comment, the Ralph loop won't start: audit it by hand, then post that comment as "
+            "the app."
+        )
+        return 1
 
 
 def audit_merge(pr: PullRequest, local: dict[str, str], forge: Forge, sha: str) -> int:

@@ -79,9 +79,13 @@ class FakeForge:
         return self.merge_parents
 
     def commit_comment(self, repository, sha, body):
+        if "commit_comment" in self.refuse:
+            raise self.refuse["commit_comment"]
         self.commit_comments.append((repository, sha, body))
 
     def raise_alarm(self, repository, alarm):
+        if "raise_alarm" in self.refuse:
+            raise self.refuse["raise_alarm"]
         self.alarms.append((repository, alarm))
 
     def update_branch(self, repository, number, sha):
@@ -1249,3 +1253,18 @@ def test_a_local_merge_that_breaks_the_policy_raises_the_alarm_and_posts_no_audi
     assert repository == "o/r"
     assert f"- **PRs merge by squash** ({MERGED_AS}): #7 was merged with a merge commit." in alarm
     assert "the audit run locally found" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("step", "parents"), [("commit_comment", 1), ("raise_alarm", 2)])
+def test_github_refusing_the_audit_after_a_merge_says_it_merged_and_what_to_do(
+    caller, tmp_path, capsys, step, parents
+):
+    forge = on_github(caller(GREEN))
+    forge.merge_parents = parents
+    forge.refuse[step] = GitHubError("HTTP 403")
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert f"PR #7 merged as {MERGED_AS}, but its audit couldn't be recorded: HTTP 403" in out
+    assert "refused the merge" not in out
+    assert "Issues" in out
