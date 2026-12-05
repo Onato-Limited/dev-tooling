@@ -453,6 +453,37 @@ jobs:
 `workflows:` takes the watched workflows' `name:`s. GitHub only starts a `workflow_run` workflow
 from the copy on the default branch, so it does nothing until it's merged.
 
+## Blame ignore list
+
+`blame-ignore-revs.yml` keeps `.git-blame-ignore-revs` listing the squash commits on the default
+branch whose title starts with `prefix` (`Structural:` by default), so `git blame` skips them.
+Run it on a schedule, not as a check: a merge never waits on the list.
+
+```yaml
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+jobs:
+  blame-ignore-revs:
+    uses: Onato-Limited/dev-tooling/.github/workflows/blame-ignore-revs.yml@v2
+    with:
+      app-id: "123456"
+    secrets:
+      app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
+```
+
+Each missing commit is appended as `# <title>` and its full SHA, oldest first. When none is
+missing, it does nothing. Otherwise it force-pushes `devtool/blame-ignore-revs` from the default
+branch with the new entries. It opens a PR titled `chore: list structural commits in
+.git-blame-ignore-revs`, with auto-merge on. If that PR is already open, it rewrites the PR's
+body to list every commit. If the open PR already holds the list, it pushes nothing, since a
+push restarts the PR's checks. The PR closes a tracking issue, "Keep .git-blame-ignore-revs up to date", which it
+opens, or reuses while one is open, so it passes `pr-shape`. It acts as the app throughout: the
+app needs read and write access to contents, pull requests and issues. Add `allowed-bots:
+<app_slug>` to your [Claude review](#claude-review) caller, as for any PR the app opens.
+`devtool blame-ignore-revs` without `--publish` only updates the file, to run by hand.
+
 ## Local CI
 
 When Actions can't run a PR's checks, for example because a private repo's minutes are used up,

@@ -1,0 +1,69 @@
+name: blame-ignore-revs
+# Keeps .git-blame-ignore-revs listing the default branch's squash commits whose title starts
+# with `prefix`, through a PR it opens with auto-merge on. The caller runs it on a schedule
+# (and workflow_dispatch), so a merge never waits on the list.
+on:
+  workflow_call:
+    inputs:
+      app-id:
+        description: ID of the GitHub App that pushes the list and opens its PR
+        type: string
+        required: true
+      prefix:
+        description: The commit titles to list
+        type: string
+        default: "Structural:"
+    secrets:
+      app-private-key:
+        required: true
+permissions: {}
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: blame-ignore-revs-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      # The app's token, not GITHUB_TOKEN: a push or PR made with GITHUB_TOKEN starts no
+      # workflows, so the listing PR's checks would never run and it could never merge.
+      - name: Get the app's token
+        id: token
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          app-id: ${{ inputs.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+      - name: Check out the default branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          token: ${{ steps.token.outputs.token }}
+      # The CLI comes from the same commit as this workflow, so a caller pinned at @v2 never runs
+      # a different version of the command than the workflow it called.
+      - name: Find this workflow's commit
+        env:
+          REPOSITORY: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          echo "devtool from $REPOSITORY@$SHA"
+          test -n "$REPOSITORY" && test -n "$SHA"
+      - name: Check out devtool at this workflow's commit
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .devtool
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: List the missing commits, and open or update their PR
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PREFIX: ${{ inputs.prefix }}
+          SLUG: ${{ steps.token.outputs.app-slug }}
+        run: |
+          id=$(gh api "users/$SLUG%5Bbot%5D" --jq .id)
+          git config user.name "$SLUG[bot]"
+          git config user.email "$id+$SLUG[bot]@users.noreply.github.com"
+          uv run --quiet --frozen --no-dev --project .devtool devtool \
+            blame-ignore-revs --prefix "$PREFIX" --branch HEAD --publish
