@@ -453,6 +453,65 @@ jobs:
 `workflows:` takes the watched workflows' `name:`s. GitHub only starts a `workflow_run` workflow
 from the copy on the default branch, so it does nothing until it's merged.
 
+## Local CI
+
+When Actions can't run a PR's checks, for example because a private repo's minutes are used up,
+`devtool local-ci` runs them on your machine, as CI would, and posts the results on the PR:
+
+```sh
+uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool local-ci 154
+```
+
+Run it from your checkout of the project. It fetches the PR, checks out its head in a temporary
+worktree, and runs each check in the base's `.github/required-checks`, in order. `review-threads`
+runs last. It then posts a `## Checks run locally` comment on the PR, as the project's app, with
+a row per check and the head it ran at. Those results are the ones that count: GitHub still shows
+the jobs that couldn't start as failed. A failed check's whole log is kept under
+`~/.cache/devtool/local-ci/<pr>/`, and its path is printed.
+
+- `devtool local-ci <pr>` runs the checks and posts the results.
+- `devtool local-ci <pr> --merge` also merges the PR if every check passed, as
+  [merge when green](#merge-when-green) would, with the local results in place of the check runs.
+  After the merge it [audits](#main-audit) the merge commit. A clean audit is posted on the
+  commit as the app's `## Audit run locally` comment, and a violation raises the
+  [alarm](#main-alarm).
+- `devtool local-ci --plan [--base <ref>]` prints what each required check would run, read at
+  `<ref>` (`origin/HEAD` by default), and runs nothing.
+
+**What it runs.** A check from one of dev-tooling's workflows (pr-policy, pr-approval, the Claude
+review, review-threads) runs the same devtool command its job runs, with the inputs your call
+passes. The review runs `claude -p` locally on your sign-in, with the call's `model`, falling back
+to `fallback-model` as the workflow does. Every other required check runs only what
+`.github/local-ci.toml` on the base branch gives it, one shell command each:
+
+```toml
+[checks]
+"build" = "make build"
+"ci / test" = "make test"
+```
+
+A required check with no command there reports `not run: no local command`, and the PR can't
+merge, so list each of your own checks. A shell check runs in the PR's tree with your
+environment, less any GitHub token, plus:
+
+| Variable | Value |
+|---|---|
+| `LOCAL_CI_PR` | the PR's number |
+| `LOCAL_CI_TITLE` | its title |
+| `LOCAL_CI_BASE` | the base as `origin/<base>`, so `git diff "$LOCAL_CI_BASE"...HEAD` lists the PR's changes |
+| `LOCAL_CI_HEAD` | the head SHA being checked |
+
+**Who it runs.** The PR's code runs on your machine as you, so local-ci runs only PRs by you or
+by the project's app (`app_slug` in the base's `.ralph/config`). It posts as the app, so it needs
+the app's `.ralph/config` keys, as [opening a PR as the app](#opening-a-pr-as-the-projects-app)
+does.
+
+**One version.** The devtool you run must be the major version your workflows call dev-tooling
+at, or local-ci refuses to start and names the calls that differ. Run it from `@v2` with
+`uvx`, as above.
+
+The [Ralph loop](#ralph-loop) runs local-ci itself with `--local-ci`.
+
 ## Ralph loop
 
 `devtool ralph` works through a milestone's issues unattended, one fresh Claude session per
