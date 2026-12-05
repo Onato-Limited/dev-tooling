@@ -286,10 +286,10 @@ def test_any_other_refusal_of_an_inline_comment_is_a_github_error(caller_repo):
 
 
 def test_ghforge_merges_and_updates_a_branch_as_the_app(caller_repo):
-    gh = AppGh({"api -X PUT": "{}"})
+    gh = AppGh({"api -X PUT": '{"sha": "5ca1ab1e"}'})
     forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
 
-    forge.merge("o/r", 7, "t (#7)", "b", "abc1234")
+    assert forge.merge("o/r", 7, "t (#7)", "b", "abc1234") == "5ca1ab1e"
     forge.update_branch("o/r", 7, "abc1234")
 
     merge, update = [args for args in gh.calls if args[0] == "gh"]
@@ -340,3 +340,42 @@ def test_ghforge_reads_the_pr_as_merge_when_green_would():
         ["## Retro notes"],
     )
     assert gh.calls[0][-6:] == ["-f", "owner=o", "-f", "name=r", "-F", "number=7"]
+
+
+def test_ghforge_counts_a_commits_parents(caller_repo):
+    gh = AppGh({"api repos/o/r/commits/5ca1ab1e": "2\n"})
+
+    assert GhForge(run=gh, root=caller_repo).parents("o/r", "5ca1ab1e") == 2
+    assert gh.calls == [["gh", "api", "repos/o/r/commits/5ca1ab1e", "--jq", ".parents | length"]]
+
+
+def test_ghforge_comments_on_a_commit_as_the_app(caller_repo):
+    gh = AppGh({"api -X POST": "{}"})
+    forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
+
+    forge.commit_comment("o/r", "5ca1ab1e", "## Audit run locally\n")
+
+    [call] = [args for args in gh.calls if args[0] == "gh"]
+    assert call == [
+        "gh", "api", "-X", "POST", "repos/o/r/commits/5ca1ab1e/comments",
+        "-f", "body=## Audit run locally\n",
+    ]  # fmt: skip
+    assert gh.envs[-1]["GH_TOKEN"] == "ghs_app"
+
+
+def test_ghforge_raises_the_alarm_as_the_app_for_whoever_runs_it(caller_repo, capsys):
+    gh = AppGh(
+        {
+            "api user": "owner\n",
+            "api -X GET repos/o/r/issues?labels=policy-violation": "[]",
+            "api -X POST repos/o/r/issues": '{"number": 12}',
+        }
+    )
+    forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
+
+    forge.raise_alarm("o/r", "- **PRs merge by squash** (5ca1ab1e): ...")
+
+    opened = [args for args in gh.calls if args[3:5] == ["POST", "repos/o/r/issues"]]
+    assert "assignees[]=owner" in opened[0]
+    assert gh.envs[-1]["GH_TOKEN"] == "ghs_app"
+    assert capsys.readouterr().out == "main-audit: opened #12 for owner.\n"
