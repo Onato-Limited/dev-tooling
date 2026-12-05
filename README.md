@@ -242,7 +242,7 @@ the review's token.
 | Input | Default | |
 |---|---|---|
 | `model` | the action's | Model the review runs on; the summary comment names the model that ran |
-| `fallback-model` | none | Model that reviews when `model` gives no verdict, e.g. because its usage is used up. A verdict from `model`, REQUEST_CHANGES included, stands. `local-ci` reviews on `model` only |
+| `fallback-model` | none | Model that reviews when `model` gives no verdict, e.g. because its usage is used up. A verdict from `model`, REQUEST_CHANGES included, stands. `local-ci` falls back the same way |
 | `effort` | `high` | `low`, `medium`, `high`, `xhigh` or `max` |
 | `standards` | `CODING_STANDARDS.md` | The check fails, naming the file, when the base branch has none |
 | `spec` | `SPEC.md` | Skipped when the base branch has none |

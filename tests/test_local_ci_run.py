@@ -736,6 +736,7 @@ def test_a_run_that_cant_post_its_comment_fails_before_any_check_runs(caller, tm
 
 
 APPROVED = {"verdict": "APPROVE", "summary": "s", "comment": "Looks good."}
+FALLBACK = "claude-sonnet-5-5"
 INLINE_TOOL = "mcp__github_inline_comment__create_inline_comment"
 
 
@@ -755,12 +756,18 @@ def claude(tmp_path, monkeypatch):
     bin_dir.mkdir()
     seen.mkdir()
 
-    def install(output=APPROVED, denials=(), status=0, stdout=None, stderr=""):
+    def install(output=APPROVED, denials=(), status=0, stdout=None, stderr="", fallback=None):
+        """`fallback` is the output of a run on FALLBACK; any other model gives `output`."""
         result = {"type": "result", "is_error": False, "structured_output": output}
         result |= {"permission_denials": list(denials), "permission_denials_count": len(denials)}
         messages = [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"}, result]
         given = "".join(f"{json.dumps(m)}\n" for m in messages) if stdout is None else stdout
         (seen / "stdout").write_text(given)
+        on_fallback = [
+            {"type": "system", "subtype": "init", "model": FALLBACK},
+            {"type": "result", "is_error": False, "structured_output": fallback},
+        ]
+        (seen / "fallback").write_text("".join(f"{json.dumps(m)}\n" for m in on_fallback))
         q = shlex.quote
         script = bin_dir / "claude"
         script.write_text(
@@ -773,6 +780,10 @@ def claude(tmp_path, monkeypatch):
             'printf "%s\\n" "$CLAUDE_CODE_DISABLE_AUTO_MEMORY" "$GH_REPO"'
             f" > {q(str(seen / 'env'))}\n"
             f"cat > {q(str(seen / 'stdin'))}\n"
+            'model=""; prev=""\n'
+            'for a in "$@"; do [ "$prev" = --model ] && model="$a"; prev="$a"; done\n'
+            f'echo "$model" >> {q(str(seen / "models"))}\n'
+            f'[ "$model" = {FALLBACK} ] && cat {q(str(seen / "fallback"))} && exit 0\n'
             f"cat {q(str(seen / 'stdout'))}\n"
             f"printf '%s' {q(stderr)} >&2\n"
             f"exit {status}\n"
@@ -1330,3 +1341,48 @@ def test_the_merge_step_alone_checks_the_devtool_version_as_a_full_run_does(
     assert merge_posted(7, forge) == 1
     assert forge.merged == []
     assert "pr.yml calls dev-tooling at v1" in capsys.readouterr().out
+
+
+WITH_FALLBACK = f"    with:\n      model: claude-opus-5-5\n      fallback-model: {FALLBACK}\n"
+LIMIT = "You've hit your limit · resets 5pm"
+
+
+def test_a_review_with_no_verdict_runs_again_on_the_fallback_model_whose_verdict_counts(
+    caller, tmp_path, claude
+):
+    seen = claude(output=None, status=1, stderr=LIMIT, fallback=APPROVED)
+    forge = caller(reviewed(WITH_FALLBACK))
+
+    assert run_local_ci(forge, tmp_path) == 0
+    assert seen.joinpath("models").read_text().split() == ["claude-opus-5-5", FALLBACK]
+    assert f"`{FALLBACK}`" in forge.comments[0][2]
+
+
+def test_a_fallback_with_no_verdict_either_fails_and_its_log_says_both_ran(
+    caller, tmp_path, claude
+):
+    claude(output=None, status=1, stderr=LIMIT, fallback=None)
+
+    assert run_local_ci(caller(reviewed(WITH_FALLBACK)), tmp_path) == 1
+    assert (
+        f"Review: no verdict from claude-opus-5-5 ({LIMIT}), so it runs on {FALLBACK}.\n"
+        in review_log(tmp_path)
+    )
+
+
+def test_a_verdict_from_the_model_stands_and_the_fallback_isnt_run(caller, tmp_path, claude):
+    changes = {"verdict": "REQUEST_CHANGES", "summary": "x", "comment": "Fix."}
+    seen = claude(changes, fallback=APPROVED)
+
+    assert run_local_ci(caller(reviewed(WITH_FALLBACK)), tmp_path) == 1
+    assert seen.joinpath("models").read_text().split() == ["claude-opus-5-5"]
+
+
+def test_without_a_fallback_model_a_review_with_no_verdict_fails_after_one_run(
+    caller, tmp_path, claude
+):
+    seen = claude(output=None, status=1, stderr=LIMIT, fallback=APPROVED)
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 1
+    assert seen.joinpath("models").read_text().split() == ["claude-opus-5-5"]
+    assert f"Review: claude -p failed (exit 1): {LIMIT}\n" in review_log(tmp_path)

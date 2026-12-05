@@ -166,18 +166,28 @@ def run_review(ctx, step) -> int:
             code = review_prompt.main([*argv, "--local", str(tree)], query=ctx.forge.query)
         if code:
             return code
-        done = subprocess.run(
-            command(claude, tree, step.inputs["model"], effort),
-            input=prompt.getvalue(),
-            cwd=empty,
-            env={**os.environ, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "GH_REPO": ctx.pr.repo},
-            capture_output=True,
-            text=True,
-        )
+
+        def review_on(model: str) -> tuple[subprocess.CompletedProcess, list[dict], dict]:
+            done = subprocess.run(
+                command(claude, tree, model, effort),
+                input=prompt.getvalue(),
+                cwd=empty,
+                env={**os.environ, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "GH_REPO": ctx.pr.repo},
+                capture_output=True,
+                text=True,
+            )
+            run = without_inline_denials(messages(done.stdout))
+            return done, run, next((m for m in reversed(run) if m.get("type") == "result"), {})
+
+        model, fallback = step.inputs["model"], step.inputs.get("fallback-model", "")
+        done, run, result = review_on(model)
+        # As claude-review.yml: a verdict from `model`, REQUEST_CHANGES included, stands.
+        if fallback and not result.get("structured_output"):
+            why, by = failure(done.stderr, result), model or "the default model"
+            print(f"Review: no verdict from {by} ({why}), so it runs on {fallback}.")
+            done, run, result = review_on(fallback)
     finally:
         shutil.rmtree(tree / review_prompt.RULES_DIR, ignore_errors=True)
-    run = without_inline_denials(messages(done.stdout))
-    result = next((m for m in reversed(run) if m.get("type") == "result"), {})
     if done.returncode:
         print(f"Review: claude -p failed (exit {done.returncode}): {failure(done.stderr, result)}")
         print(
