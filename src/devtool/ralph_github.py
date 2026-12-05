@@ -14,6 +14,7 @@ from devtool.ralph import (
     CHECKS_FAILED,
     CHECKS_PASSED,
     CHECKS_PENDING,
+    NO_STATUS,
     GitHubError,
     Issue,
     PullRequest,
@@ -261,7 +262,7 @@ class GitHubAdapter:
         for item in items:
             if self._on_board(item["project"]) and item["fieldValueByName"]:
                 return item["fieldValueByName"]["name"]
-        return "No status"
+        return NO_STATUS
 
     def _on_board(self, project: dict) -> bool:
         """Project numbers are per owner, so both must match; logins match in any case."""

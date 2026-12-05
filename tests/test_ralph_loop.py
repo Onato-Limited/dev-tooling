@@ -1994,3 +1994,30 @@ def test_a_full_run_that_posts_no_results_isnt_run_again_at_that_head():
     loop(github, session, local_ci=runs)
 
     assert [(pr, merge_only) for pr, merge_only, _ in runs.calls] == [(127, False)]
+
+
+def test_an_open_milestone_issue_with_no_status_is_moved_to_todo_and_taken():
+    github = FakeGitHub([Issue(7, "No status")])
+    session = FakeSession(github, {7: merged_run(40)})
+    said = []
+
+    loop(github, session, said=said)
+
+    assert github.moves[:2] == [(7, TODO), (7, IN_PROGRESS)]
+    assert "#7 → Todo (a milestone sub-issue with no board status)" in said
+
+
+def test_a_drafted_issue_with_no_status_is_left_alone():
+    github = FakeGitHub([Issue(7, "No status", draft=True)])
+
+    loop(github, FakeSession(github, {}))
+
+    assert github.moves == []
+
+
+def test_a_closed_issue_with_no_status_goes_to_done():
+    github = FakeGitHub([Issue(7, "No status", is_open=False)])
+
+    loop(github, FakeSession(github, {}))
+
+    assert github.moves == [(7, DONE)]
