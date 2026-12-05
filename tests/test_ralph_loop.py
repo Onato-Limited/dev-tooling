@@ -1841,3 +1841,19 @@ def test_a_pending_pr_whose_job_never_started_is_re_run_once():
     loop(github, session)
 
     assert github.reran == [900]
+
+
+def test_a_re_run_github_refuses_while_the_run_goes_on_is_tried_again_next_pass():
+    github = FakeGitHub([Issue(18, TODO)])
+    github.prs[127] = PullRequest(number=127, **NEVER_STARTED)
+    github.rerun_refusals = ["run 900 cannot be rerun; This workflow is already running"]
+    session = FakeSession(github, {18: (Outcome(pr=130, also=(127,)), PullRequest(130), False)})
+    said = []
+
+    loop(github, session, said=said)
+
+    assert github.reran == [900]
+    assert (
+        "PR #127: run 900 can't be re-run yet: run 900 cannot be rerun; "
+        "This workflow is already running" in said
+    )

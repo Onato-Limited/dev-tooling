@@ -37,8 +37,11 @@ class FakeGitHub:
         self.live_checks = []  # issues whose live state was asked, in order
         self.explain_fails = {}  # PR → why writing its brief's why failed
         self.reran = []  # workflow runs whose failed jobs were re-run, in order
+        self.rerun_refusals = []  # errors the next re-runs raise, one each
 
     def rerun_failed(self, run):
+        if self.rerun_refusals:
+            raise GitHubError(self.rerun_refusals.pop(0))
         self.reran.append(run)
 
     def board_workflows(self):
