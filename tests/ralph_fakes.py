@@ -134,6 +134,7 @@ class FakeSession:
         self.improved = []  # (the PRs it was given, how many issues had been worked by then)
         self.improvement = Improvement()
         self.improver_merges = True  # whether the improver's PRs merge at once
+        self.improver_pr = {}  # the rest of each improver PR's state, such as its failed checks
 
     def remove(self, issue):
         self.removed.append(issue)
@@ -152,7 +153,9 @@ class FakeSession:
         while_running()
         self.updates_at_end.setdefault("improve", []).append(list(self.github.updates))
         for number in self.improvement.prs:
-            self.github.prs[number] = PullRequest(number=number, merged=self.improver_merges)
+            self.github.prs[number] = PullRequest(
+                number=number, merged=self.improver_merges, **self.improver_pr
+            )
         return self.improvement
 
     def work(self, issue, while_running):
