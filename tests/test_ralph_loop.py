@@ -1734,3 +1734,55 @@ def test_the_usage_limit_wait_is_said_with_its_reset_time(utc):
     loop(github, session, clock=clock, said=said)
 
     assert "#7 was cut off by the usage limit; it carries on at 01:23" in said
+
+
+@pytest.mark.parametrize(
+    ("state", "line"),
+    [
+        (
+            {"checks": CHECKS_PASSED, "behind": True},
+            "#7 → Todo (PR #12 was approved, but it can't be brought up to date with main: "
+            "merging main conflicts in b.txt)",
+        ),
+        (
+            {"checks": CHECKS_PASSED, "unresolved_threads": 1},
+            "#7 → Todo (PR #12 was approved, but a review thread is open)",
+        ),
+    ],
+    ids=["a conflict", "an open thread"],
+)
+def test_an_approved_pr_the_loop_cannot_merge_says_why_as_its_issue_goes_back_to_todo(state, line):
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: [approval_stop(12), merged_run(12)]})
+    session.update_fails = {12: "merging main conflicts in b.txt"}
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, state)
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    assert line in said
+
+
+def test_an_approved_green_pr_brought_up_to_date_before_its_merge_says_so():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, {"checks": CHECKS_PASSED, "behind": True})
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    assert "PR #12 brought up to date with main" in said
+
+
+def test_an_improver_pr_handed_over_says_which_checks_failed():
+    github = FakeGitHub([Issue(7, TODO)])
+    said = []
+
+    loop(github, improver_needing_approval(github), improves=True, said=said)
+
+    assert (
+        "improver PR #50 needs your approval: the improver's PR fails policy / codeowners, "
+        "which only your approval passes" in said
+    )

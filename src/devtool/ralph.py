@@ -402,6 +402,7 @@ class _Loop:
         url = self.github.explain(pr.number, reason, overwrite=True)
         self.handed_over.append(pr.number)
         self.awaiting[pr.number] = None
+        self.say(f"improver PR #{pr.number} needs your approval: {reason}")
         self.notify(f"Ralph loop: improver PR #{pr.number} needs your approval: {reason}.\n{url}")
 
     def take_back_approved(self) -> bool:
@@ -423,15 +424,12 @@ class _Loop:
                 continue
             del self.awaiting[pr]
             self.red_since_approval.pop(pr, None)
-            if self.merge_approved(state, issue):
+            if (why_not := self.merge_approved(state, issue)) is None:
                 continue
             self.taken_back.add(pr)
             self.no_longer_asked(issue)
             self.stuck.pop(issue, None)
-            why = f"PR #{pr} was approved"
-            if state.failed_checks:
-                why += f", but {', '.join(state.failed_checks)} failed"
-            self.move(issue, TODO, why)
+            self.move(issue, TODO, f"PR #{pr} was approved, but {why_not}")
             self.github.comment(
                 issue, f"Moved back to Todo by the Ralph loop: PR #{pr} was approved."
             )
@@ -488,12 +486,19 @@ class _Loop:
             return self.clock() - first < RERUN_GRACE
         return False
 
-    def merge_approved(self, pr: PullRequest, issue: int) -> bool:
-        """Whether the loop took over the approved PR's merge, with no resumed session."""
-        if not_green(pr) or pr.unresolved_threads:
-            return False
-        if pr.behind and self.session.update(pr):
-            return False  # a resumed session resolves what the update couldn't
+    def merge_approved(self, pr: PullRequest, issue: int) -> str | None:
+        """Takes over the approved PR's merge, with no resumed session; or says why it can't, and
+        a resumed session resolves that."""
+        if pr.failed_checks:
+            return f"{', '.join(pr.failed_checks)} failed"
+        if not_green(pr):
+            return "its checks don't pass"
+        if pr.unresolved_threads:
+            return "a review thread is open"
+        if pr.behind:
+            if failed := self.session.update(pr):
+                return f"it can't be brought up to date with main: {failed}"
+            self.say(f"PR #{pr.number} brought up to date with main")
         self.stuck.pop(issue, None)
         self.no_longer_asked(issue)
         self.github.comment(
@@ -501,7 +506,7 @@ class _Loop:
             f"PR #{pr.number} was approved and its checks pass: the Ralph loop is merging it.",
         )
         self.wait_on(pr.number, issue)
-        return True
+        return None
 
     def drop_held(self, prs: list[PullRequest]) -> None:
         """Stop waiting for a green PR an unresolved review thread blocks: it never merges."""
