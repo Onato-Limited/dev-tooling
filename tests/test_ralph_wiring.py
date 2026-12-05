@@ -215,3 +215,17 @@ def test_a_resumed_session_re_runs_the_checks_that_failed_before_the_approval():
 
 def test_a_resumed_session_posts_its_own_retro_heading():
     assert "a resumed session heads its comment `## Retro notes (resumed)`" in prompt_text()
+
+
+def test_after_resolving_threads_the_session_re_runs_the_prs_latest_threads_check():
+    prompt = prompt_text()
+
+    assert (
+        "After resolving threads, re-run the PR's latest `review-threads` run "
+        "(`gh run rerun <run-id>`): resolving a thread starts no run, and where `threads` is a "
+        "required check its last red run keeps blocking the merge." in prompt
+    )
+    assert (
+        "`NEEDS_HUMAN: PR #<number> needs a re-run of review-threads: the app has no Actions "
+        "permission`" in prompt
+    )
