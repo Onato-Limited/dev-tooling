@@ -233,11 +233,11 @@ the merge base, the PR's title and body, and the rules, with the head commit it 
 newest marker is an approval of the same hash, the next run doesn't call the model, and the check
 passes with `Review: skipped`, naming the commit whose approval stands.
 Any change to those, including one a merge from `main` brings into the diff, or a last verdict of
-REQUEST_CHANGES, runs the full review. A workflow could post a forged marker, so a PR any of whose
-commits touches `.github/` is always reviewed, and the approval must name a commit in the PR's
-history. The risks taken: a merge can change what the diff means without changing its text, and a
-workflow in another PR could still forge a marker. That workflow can already read the review's
-own token, so it is trusted as far as anyone who can push a branch is.
+REQUEST_CHANGES, runs the full review, and so does a diff that touches `.github/`. The risks
+taken: a merge can change what the diff means without changing its text; and a workflow that
+anyone who can push a branch adds, in this PR's history or another's, can post a forged marker.
+That is no new trust: such a workflow can already post a passing `claude / review` check, or read
+the review's token.
 
 | Input | Default | |
 |---|---|---|

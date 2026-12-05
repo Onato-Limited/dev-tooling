@@ -51,19 +51,19 @@ def decide(base: str, pr: int, run) -> tuple[str | None, str | None, str | None]
 
     try:
         diff = out("git", "diff", f"{base}...HEAD")
-        touched = out("git", "log", "--format=", "--name-only", f"{base}..HEAD").splitlines()
+        names = out("git", "diff", "--name-only", f"{base}...HEAD").splitlines()
         view = json.loads(out("gh", "pr", "view", str(pr), "--json", "title,body,comments"))
     except subprocess.CalledProcessError as error:
         detail = (error.stderr or "").strip() or str(error)
         return None, f"can't tell whether this PR changed since its last review ({detail})", None
     fp = fingerprint(diff, view["title"], view["body"], rules())
-    # A workflow any push of this PR added could post a forged marker as github-actions, so a PR
-    # that ever touched .github/ is always reviewed, and the approval must name a commit of its
-    # own. A workflow in another PR could still forge one; such a workflow can already read the
-    # review's token, so that is trusted to whoever can push a branch. One quoted from the title or
-    # body can't match: the fingerprint covers them.
-    if any(name.startswith(".github/") for name in touched):
-        return fp, "a commit on this PR changes .github/, so it is always reviewed", None
+    # A change to the workflows is always reviewed. The marker isn't a defence against a
+    # workflow: any workflow a branch here adds, in this PR's history or another's, can post a
+    # forged one as github-actions, as it can already post a passing `claude / review` check or
+    # read the review's token. The skip trusts whoever can push a branch that far. A marker the
+    # review quotes from the PR doesn't count: only the comment's last line does.
+    if any(name.startswith(".github/") for name in names):
+        return fp, "the diff changes .github/, so it is always reviewed", None
     last = last_review(view["comments"])
     if last is None:
         return fp, "no earlier review of this PR to compare with", None
@@ -72,9 +72,6 @@ def decide(base: str, pr: int, run) -> tuple[str | None, str | None, str | None]
         return fp, "the diff, title, body or rules changed since the last review", None
     if verdict != "APPROVE":
         return fp, "the last review of these asked for changes", None
-    ancestor = run(["git", "merge-base", "--is-ancestor", head, "HEAD"], capture_output=True)
-    if ancestor.returncode != 0:
-        return fp, f"the approval names {head}, which isn't in this PR's history", None
     return fp, None, head
 
 

@@ -23,31 +23,26 @@ class Repo:
         title="feat: a",
         body="Closes #1",
         fails=None,
-        touched=("src/a.py",),
-        history=(APPROVED_ON,),
     ):
         self.diff = diff
         self.view = {"title": title, "body": body, "comments": list(comments)}
         self.fails = fails
-        self.touched = touched
-        self.history = history
 
     def __call__(self, args, **kwargs):
         if self.fails:
             raise subprocess.CalledProcessError(1, args, "", self.fails)
-        code = 0
-        if args[:3] == ["git", "log", "--format="]:
-            assert args[3:] == ["--name-only", "origin/main..HEAD"]
-            out = "".join(f"{name}\n\n" for name in self.touched)
-        elif args[:3] == ["git", "merge-base", "--is-ancestor"]:
-            assert args[4] == "HEAD"
-            out, code = "", 0 if args[3] in self.history else 1
+        if args[:3] == ["git", "diff", "--name-only"]:
+            out = "".join(
+                line[13:].split(" ")[0] + "\n"
+                for line in self.diff.splitlines()
+                if line.startswith("diff --git a/")
+            )
         elif args[:2] == ["git", "diff"]:
             out = self.diff
         else:
             assert args[:3] == ["gh", "pr", "view"]
             out = json.dumps(self.view)
-        return subprocess.CompletedProcess(args, code, out, "")
+        return subprocess.CompletedProcess(args, 0, out, "")
 
 
 def review(verdict, fp, login="github-actions", quoting=""):
@@ -128,25 +123,16 @@ def test_the_review_runs_unless_the_last_one_approved_the_same_fingerprint(
     assert why in err
 
 
-def test_a_pr_whose_commits_ever_changed_github_is_always_reviewed(tmp_path, monkeypatch, capsys):
-    # An earlier push's workflow could have posted the approval; this diff no longer shows it.
-    repo = Repo([review("APPROVE", PRINT)], touched=("src/a.py", ".github/workflows/x.yml"))
+def test_a_diff_that_changes_github_is_always_reviewed(tmp_path, monkeypatch, capsys):
+    diff = "diff --git a/.github/workflows/x.yml b/.github/workflows/x.yml\n+on: push\n"
+    approved = fingerprint(diff, "feat: a", "Closes #1", RULES)
 
-    code, outputs, err = decide(tmp_path, monkeypatch, capsys, repo)
+    code, outputs, err = decide(
+        tmp_path, monkeypatch, capsys, Repo([review("APPROVE", approved)], diff=diff)
+    )
 
-    assert (code, outputs) == (0, {"fingerprint": PRINT, "skip": "false"})
-    assert "a commit on this PR changes .github/, so it is always reviewed" in err
-
-
-def test_an_approval_of_a_commit_outside_the_prs_history_is_not_trusted(
-    tmp_path, monkeypatch, capsys
-):
-    repo = Repo([review("APPROVE", PRINT)], history=("d" * 40,))
-
-    code, outputs, err = decide(tmp_path, monkeypatch, capsys, repo)
-
-    assert (code, outputs["skip"]) == (0, "false")
-    assert f"the approval names {'c' * 40}, which isn't in this PR's history" in err
+    assert (code, outputs) == (0, {"fingerprint": approved, "skip": "false"})
+    assert "the diff changes .github/, so it is always reviewed" in err
 
 
 def test_when_the_pr_cant_be_read_the_review_runs(tmp_path, monkeypatch, capsys):
