@@ -339,3 +339,54 @@ def test_a_check_whose_command_isnt_a_string_is_refused(repo, capsys):
         "build: its command in .github/local-ci.toml isn't a string. Write it as one shell "
         'command, such as `"build" = "make test"`.\n',
     )
+
+
+def test_a_required_name_a_matrix_caller_job_reports_plans_that_job(repo, capsys):
+    workflow = caller(job="policy").replace(
+        "    uses:", "    strategy:\n      matrix:\n        os: [a]\n    uses:"
+    )
+    repo({".github/workflows/pr.yml": workflow, ".github/required-checks": "policy (a) / size\n"})
+
+    assert plan(capsys) == (0, "policy (a) / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
+
+
+def test_a_name_with_an_expression_in_the_callers_job_name_is_matched_loosely(repo, capsys):
+    workflow = caller(name="Policy ${{ github.event_name }}")
+    repo(
+        {
+            ".github/workflows/pr.yml": workflow,
+            ".github/required-checks": "Policy pull_request / size\n",
+        }
+    )
+
+    assert plan(capsys) == (
+        0,
+        "Policy pull_request / size: pr-size --limit 400 (pr-policy.yml@v2)\n",
+    )
+
+
+@pytest.mark.parametrize("off", ["false", "False", "''"])
+def test_a_job_its_caller_switches_off_isnt_planned_from_that_workflow(repo, capsys, off):
+    repo(
+        {
+            ".github/workflows/pr.yml": caller({"approval-checks": off}),
+            ".github/required-checks": "policy / size\n",
+        }
+    )
+
+    code, out = plan(capsys)
+    assert code == 1
+    assert out.startswith("policy / size: ")
+    assert "pr-size" not in out
+    assert "approval-checks" in out
+
+
+def test_a_quoted_false_is_read_as_required_checks_reads_it(repo, capsys):
+    repo(
+        {
+            ".github/workflows/pr.yml": caller({"approval-checks": "'false'"}),
+            ".github/required-checks": "policy / size\n",
+        }
+    )
+
+    assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")

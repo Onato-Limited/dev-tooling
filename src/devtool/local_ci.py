@@ -6,13 +6,20 @@ import shlex
 import subprocess
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TextIO
 
 import yaml
 
 from devtool.merge_when_green import GitHubError
-from devtool.required_checks import EXPRESSION, job_label, parse_required, runs_on_pull_requests
+from devtool.required_checks import (
+    EXPRESSION,
+    find,
+    job_label,
+    parse_required,
+    runs_on_pull_requests,
+    switched_off,
+)
 
 # The heading of the results comment local-ci posts on a PR; the Ralph loop's local mode
 # reads the app's comments under it.
@@ -29,6 +36,7 @@ class Job:
 
     command: str
     flags: dict[str, str | None]
+    switch: str | None = None  # the boolean input the job runs only when true
 
 
 @dataclass(frozen=True)
@@ -41,13 +49,15 @@ class Workflow:
 
 SIZE = Job("pr-size", {"limit": "--limit", "approver": "--approver"})
 CODEOWNERS = Job("codeowners", {})
+# In pr-policy.yml, these two run only `if: inputs.approval-checks`.
+SWITCHED = "approval-checks"
 APPROVAL_DEFAULTS = {"limit": "400", "approver": ""}
 JOBS = {
     "pr-policy.yml": Workflow(
         {
-            "size": SIZE,
+            "size": replace(SIZE, switch=SWITCHED),
             "protected-paths": Job("protected-paths", {"protected-paths": "--patterns"}),
-            "codeowners": CODEOWNERS,
+            "codeowners": replace(CODEOWNERS, switch=SWITCHED),
             "required-checks": Job("required-checks", {}),
             "pr-shape": Job(
                 "pr-shape",
@@ -223,11 +233,9 @@ def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:
                 continue
             file, called_at = call
             called = JOBS[file]
+            raw = job.get("with") or {}
             # A key with no value is null in YAML, and arrives on GitHub as empty.
-            given = {
-                key: "" if value is None else str(value)
-                for key, value in (job.get("with") or {}).items()
-            }
+            given = {key: "" if value is None else str(value) for key, value in raw.items()}
             for called_job, spec in called.jobs.items():
                 name = f"{job_label(job_id, job)} / {called_job}"
                 computed = [
@@ -239,6 +247,15 @@ def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:
                     planned[name] = Unplannable(
                         f"{path.rsplit('/', 1)[-1]} sets `{computed[0]}` from an expression, "
                         "which local-ci can't work out. Give it a literal value."
+                    )
+                    continue
+                # The table keeps defaults as text; required-checks reads the YAML's values.
+                defaults = {spec.switch: called.defaults.get(spec.switch) == "True"}
+                gate = {"if": f"inputs.{spec.switch}"} if spec.switch else {}
+                if switched_off(gate, defaults, raw):
+                    planned[name] = Unplannable(
+                        f"{path.rsplit('/', 1)[-1]} sets `{spec.switch}` off, so {file} doesn't "
+                        "run it. Take it out of .github/required-checks, or turn it on."
                     )
                     continue
                 inputs = {key: given.get(key, called.defaults[key]) for key in spec.flags}
@@ -267,8 +284,9 @@ def plan(ref: str) -> list[tuple[str, Devtool | Shell | Unplannable]]:
     jobs = dev_tooling_jobs(ref)
     planned: list[tuple[str, Devtool | Shell | Unplannable]] = []
     for name in required:
-        if name in jobs:
-            planned.append((name, jobs[name]))
+        # As required-checks matches: a matrix or an expression in a job's name is a wildcard.
+        if label := name if name in jobs else find(name, jobs):
+            planned.append((name, jobs[label]))
         elif name in own and not isinstance(own[name], str):
             wrong = (
                 f"its command in {TOML} isn't a string. Write it as one shell command, such as "
