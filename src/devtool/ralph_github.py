@@ -176,7 +176,7 @@ query($owner: String!, $repo: String!) {
   repository(owner: $owner, name: $repo) {
     defaultBranchRef { target { ... on Commit { history(first: 20) { nodes {
       statusCheckRollup { contexts(first: 100) { nodes {
-        ... on CheckRun { name conclusion startedAt detailsUrl }
+        ... on CheckRun { name conclusion startedAt detailsUrl steps(first: 1) { totalCount } }
       } } }
       comments(last: 20) { nodes { author { __typename login } body createdAt } }
     } } } } }
@@ -445,7 +445,8 @@ class GitHubAdapter:
         repo without one (its main is protected instead) has nothing to fail. A skipped run
         audited nothing: a tag pushed at main's head can add one after a red run. The app's
         `## Audit run locally` commit comment, from `local-ci --merge`, is a green result: only
-        the app's counts, since PR code never gets its token."""
+        the app's counts, since PR code never gets its token. Beside it, a run refused before
+        any step (Actions out of minutes) audited nothing."""
         data = self._graphql(MAIN_AUDIT_QUERY, owner=self.owner, repo=self.repo)
         for commit in data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]:
             rollup = commit["statusCheckRollup"]
@@ -453,6 +454,8 @@ class GitHubAdapter:
             runs = [n for n in nodes if n.get("name") == self.audit_check]
             done = [run for run in runs if run["conclusion"] not in UNDECIDED]
             local = [c["createdAt"] for c in commit["comments"]["nodes"] if self.audited_here(c)]
+            if local:
+                done = [run for run in done if run["steps"]["totalCount"]]
             newest = max(done, key=lambda run: run["startedAt"], default=None)
             if local and (newest is None or max(local) > newest["startedAt"]):
                 return None
