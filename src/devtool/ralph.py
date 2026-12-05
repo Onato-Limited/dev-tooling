@@ -233,7 +233,8 @@ class _Loop:
     opened: list[int] = field(default_factory=list)
     # This run's open PRs → each one's issue, or None for a session's other PRs.
     pending: dict[int, int | None] = field(default_factory=dict)
-    awaiting: dict[int, int] = field(default_factory=dict)  # PR → its issue, until approved
+    # PR → its issue, or None for an improver PR, until approved
+    awaiting: dict[int, int | None] = field(default_factory=dict)
     unapproved: list[int] = field(default_factory=list)  # PRs whose approval wait ran out
     asked: dict[int, int] = field(default_factory=dict)  # PR → its issue, until answered
     # PR → its issue, for each open PR of an issue In review, whatever run stopped it; checked
@@ -252,7 +253,7 @@ class _Loop:
     held_by_threads: list[str] = field(default_factory=list)  # PRs no issue holds, too
     review_requests_failed: list[str] = field(default_factory=list)
     improver_prs: set[int] = field(default_factory=set)
-    handed_over: list[int] = field(default_factory=list)  # improver PRs left for the owner
+    handed_over: list[int] = field(default_factory=list)  # improver PRs, once each
     waiting_since: float | None = None
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
 
@@ -369,8 +370,9 @@ class _Loop:
     def refresh_pending(self) -> None:
         prs = [self.github.pull_request(n) for n in self.pending]
         for pr in prs:
-            if pr.number in self.improver_prs and only_approval_fails(pr):
+            if not pr.merged and self.needs_approval(pr):
                 self.hand_over(pr)
+                continue
             if not pr.merged:
                 continue
             if pr.number in self.opened:  # the improver's own PRs aren't reviewed again
@@ -381,15 +383,21 @@ class _Loop:
         self.update_behind(prs)
         self.drop_held(prs)
 
+    def needs_approval(self, pr: PullRequest) -> bool:
+        """An improver PR only the owner's approval can pass, not yet handed over: once approved
+        and back on the pending merges, a run still red from before is waited out there."""
+        handed = pr.number in self.handed_over
+        return pr.number in self.improver_prs and not handed and only_approval_fails(pr)
+
     def hand_over(self, pr: PullRequest) -> None:
-        """An improver PR only the owner's approval can pass: its merge is already arranged, so
-        their approval merges it, and the loop needn't wait for that."""
+        """An improver PR only the owner's approval can pass waits for it, as a session's does."""
         del self.pending[pr.number]
         checks = ", ".join(pr.failed_checks)
         reason = f"the improver's PR fails {checks}, which only your approval passes"
         self.ask_for_review((pr.number,))
         url = self.github.explain(pr.number, reason, overwrite=True)
         self.handed_over.append(pr.number)
+        self.awaiting[pr.number] = None
         self.notify(f"Ralph loop: improver PR #{pr.number} needs your approval: {reason}.\n{url}")
 
     def take_back_approved(self) -> bool:
@@ -398,6 +406,9 @@ class _Loop:
         finishes the PR."""
         taken = False
         for pr, issue in list(self.awaiting.items()):
+            if issue is None:
+                self.take_back_improver(pr)
+                continue
             if not self.github.is_open(issue):  # merged or closed by the owner meanwhile
                 del self.awaiting[pr]
                 continue
@@ -419,6 +430,18 @@ class _Loop:
             )
             taken = True
         return taken
+
+    def take_back_improver(self, pr: int) -> None:
+        """Once approved and its re-runs done, the improver PR is a pending merge again."""
+        state = self.github.pull_request(pr)
+        if state.merged:
+            del self.awaiting[pr]
+            return
+        if not self.github.approved(pr) or self.reruns_running(state):
+            return
+        del self.awaiting[pr]
+        self.red_since_approval.pop(pr, None)
+        self.wait_on(pr, None)
 
     def take_back_answered(self) -> bool:
         """A PR the owner has commented on since it stopped for them: its issue goes back to
@@ -710,11 +733,18 @@ class _Loop:
                 "Your review couldn't be requested:",
                 *(f"- {r}" for r in self.review_requests_failed),
             ]
-        if self.unapproved:
-            prs = ", ".join(f"PR #{n}" for n in self.unapproved)
+        sessions = [n for n in self.unapproved if n not in self.handed_over]
+        if sessions:
+            prs = ", ".join(f"PR #{n}" for n in sessions)
             lines.append(
                 f"Still without your approval: {prs}. Once you approve it, move the issue back to "
                 "Todo."
+            )
+        if improver := [n for n in self.unapproved if n in self.handed_over]:
+            prs = ", ".join(f"PR #{n}" for n in improver)
+            lines.append(
+                f"Still without your approval: {prs}, the improver's. Once you approve it, it "
+                "merges."
             )
         if self.unanswered:
             prs = ", ".join(f"PR #{n}" for n in self.unanswered)
@@ -744,9 +774,4 @@ class _Loop:
             for i in self.improvements
             if i.left_in_place
         ]
-        if self.handed_over:
-            prs = ", ".join(f"PR #{n}" for n in self.handed_over)
-            lines.append(
-                f"Improver PRs waiting for your approval: {prs}. Once you approve it, it merges."
-            )
         return lines
