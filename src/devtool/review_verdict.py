@@ -40,7 +40,10 @@ def describe(denial: dict) -> str:
     return f"{denial.get('tool_name', '?')}: {detail}"
 
 
-def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
+FIX = "Fix the hard findings in the review comment and push."
+
+
+def main(argv: list[str], stdin: TextIO = sys.stdin, fix: str = FIX) -> int:
     parser = argparse.ArgumentParser(prog="devtool review-verdict", description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="the review's structured output")
     parser.add_argument("--execution", type=Path, required=True, help="the run's execution file")
@@ -89,5 +92,5 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     if verdict == "APPROVE":
         return 0
     print(str(output.get("summary") or "").strip())
-    print("Review: changes were requested. Fix the hard findings in the review comment and push.")
+    print(f"Review: changes were requested. {fix}")
     return 1
