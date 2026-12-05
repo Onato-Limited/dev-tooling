@@ -457,13 +457,18 @@ class _Loop:
         self, issue: int, reason: str, prs: tuple[int, ...], *, by_session: bool = False
     ) -> None:
         """Puts the issue in In review, and its open PRs in the owner's review requests. Each
-        PR's brief says why; a session that stopped itself has already written that."""
+        PR's brief says why; a session that stopped itself has already written that. When the
+        owner has already commented, during the session, nothing is written or sent: an edit
+        would leave the comment older than the brief, and so unheard. The next pass takes the
+        issue back for it."""
         self.stuck[issue] = reason
         self.ask_for_review(prs)
         self.github.set_status(issue, IN_REVIEW)
         url = self.github.comment(issue, f"Moved to In review by the Ralph loop: {reason}.")
-        briefs = [self.github.explain(pr, reason, overwrite=not by_session) for pr in prs]
         self.asked.update(dict.fromkeys(prs, issue))
+        if any(self.github.owner_comment(pr) is not None for pr in prs):
+            return
+        briefs = [self.github.explain(pr, reason, overwrite=not by_session) for pr in prs]
         url = briefs[0] if briefs else url
         self.notify(f"Ralph loop: #{issue} needs you (moved to In review): {reason}.\n{url}")
 
