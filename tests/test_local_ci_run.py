@@ -1307,3 +1307,26 @@ def test_the_merge_step_alone_runs_only_prs_local_ci_would(caller, tmp_path, cap
     assert merge_posted(7, forge) == 1
     assert forge.merged == []
     assert "PR #7 is by stranger." in capsys.readouterr().out
+
+
+def test_the_merge_step_alone_runs_the_checks_when_the_base_requires_others(caller, tmp_path):
+    files = checks(f'build = "true"\nlint = "touch {tmp_path}/ran"\n', "build\nlint\n")
+    forge = on_github(caller(files | {".ralph/config": "app_slug = loop-app\n"}))
+    forge.posted[forge.pr.head] = [("build", "pass")]
+
+    assert merge_posted(7, forge) == 0
+    assert (tmp_path / "ran").exists()
+    assert len(forge.comments) == 1
+    assert forge.merged == [("o/r", 7, "t (#7)", "b", forge.pr.head)]
+
+
+def test_the_merge_step_alone_checks_the_devtool_version_as_a_full_run_does(
+    caller, tmp_path, capsys
+):
+    files = GREEN | {".github/workflows/pr.yml": calling("v1")}
+    forge = on_github(caller(files | {".ralph/config": "app_slug = loop-app\n"}))
+    forge.posted[forge.pr.head] = [("build", "pass")]
+
+    assert merge_posted(7, forge) == 1
+    assert forge.merged == []
+    assert "pr.yml calls dev-tooling at v1" in capsys.readouterr().out

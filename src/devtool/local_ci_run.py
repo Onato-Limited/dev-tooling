@@ -389,27 +389,37 @@ def merge_posted(number: int, forge: Forge) -> int:
     if not (found := fetched(number, forge)):
         return 1
     pr, base = found
+    if (steps := checks_at(number, base)) is None:
+        return 1
     results = forge.posted_results(pr.repo, number, pr.head, f"{app_slug(base)}[bot]")
     if results is None:
         print(f"PR #{number} has no local-ci results at {pr.head[:7]}: run local-ci --merge on it.")
         return 1
+    if {name for name, _ in results} != {name for name, _ in steps}:
+        print(f"{base} requires other checks than PR #{number}'s results at {pr.head[:7]} hold.")
+        return run(number, forge, merge=True)
     return merge_step(pr, results, forge, base)
+
+
+def checks_at(number: int, base: str) -> list[tuple[str, Devtool | Shell | Unplannable]] | None:
+    """The checks the base requires, if this devtool may run them."""
+    if reason := wrong_version(base, version("devtool")):
+        print(reason)
+        return None
+    try:
+        return sorted(plan(base), key=is_threads)
+    except BadToml as error:
+        print(f"Can't read {TOML} at {base}: {error}")
+    except NoRequiredChecks:
+        print(f"No .github/required-checks at {base}, PR #{number}'s base. Add it there.")
+    return None
 
 
 def run(number: int, forge: Forge, logs: Path = LOGS, merge: bool = False) -> int:
     if not (found := fetched(number, forge)):
         return 1
     pr, base = found
-    if reason := wrong_version(base, version("devtool")):
-        print(reason)
-        return 1
-    try:
-        steps = sorted(plan(base), key=is_threads)
-    except BadToml as error:
-        print(f"Can't read {TOML} at {base}: {error}")
-        return 1
-    except NoRequiredChecks:
-        print(f"No .github/required-checks at {base}, PR #{number}'s base. Add it there.")
+    if (steps := checks_at(number, base)) is None:
         return 1
     try:
         forge.ready_to_comment()
