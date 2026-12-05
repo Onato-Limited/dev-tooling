@@ -105,6 +105,7 @@ class ClaudeSession:
     now: Callable[[], datetime]
     # Issues whose last session the limit ended → that session's resume note, if it had one.
     cut_off: dict[int, str] = field(default_factory=dict)
+    say: Callable[[str], None] = lambda _: None  # a progress line for the terminal
 
     def work(self, issue: Issue, while_running: Callable[[], None]) -> Outcome:
         branch, worktree = self._branch(issue.number), self._worktree(issue.number)
@@ -128,7 +129,8 @@ class ClaudeSession:
             if failed:
                 return Outcome(pr=None, needs_human=failed)
             prompt += note
-        text, log = self._claude(prompt, worktree, str(issue.number), while_running)
+        started = f"#{issue.number} started: {issue.title}"
+        text, log = self._claude(prompt, worktree, str(issue.number), while_running, started)
         if (resets := limit_resets(log, self.now())) is not None:
             self.cut_off[issue.number] = note
             return Outcome(pr=None, limit_resets=resets)
@@ -237,7 +239,7 @@ class ClaudeSession:
             return Improvement(needs_human=failed)
         named = "PRs " + ", ".join(f"#{n}" for n in prs)
         prompt = (self.repo / ".ralph" / "IMPROVE.md").read_text().replace("{prs}", named)
-        text, log = self._claude(prompt, worktree, "improve", while_running)
+        text, log = self._claude(prompt, worktree, "improve", while_running, "Improver started")
         left = self._git(["worktree", "remove", str(worktree)])
         if text is None:
             return Improvement(
@@ -276,12 +278,18 @@ class ClaudeSession:
         return None
 
     def _claude(
-        self, prompt: str, worktree: Path, name: str, while_running: Callable[[], None]
+        self,
+        prompt: str,
+        worktree: Path,
+        name: str,
+        while_running: Callable[[], None],
+        started: str,
     ) -> tuple[str | None, Path]:
         """The session's final result, if it reached one, and its log."""
         logs = self.repo / ".ralph" / "logs"
         logs.mkdir(exist_ok=True)
         log = logs / f"{self.now():%Y%m%d-%H%M%S}-{name}.log"
+        self.say(f"{started}\nlog {log}, worktree {worktree}")
         with tempfile.TemporaryDirectory() as tmp, log.open("w") as out:
             private = Path(tmp)
             token = TokenFile(private / "token", self.tokens.current, self.now)

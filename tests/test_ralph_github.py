@@ -49,10 +49,18 @@ def adapter(
 
 
 def sub_issue(
-    number, state="OPEN", status="Todo", blockers=(), project=2, labels=(), board_owner="owner"
+    number,
+    state="OPEN",
+    status="Todo",
+    blockers=(),
+    project=2,
+    labels=(),
+    board_owner="owner",
+    title="",
 ):
     return {
         "number": number,
+        "title": title,
         "state": state,
         "labels": {"nodes": [{"name": name} for name in labels]},
         "blockedBy": {"nodes": [{"number": n, "state": s} for n, s in blockers]},
@@ -75,7 +83,7 @@ def test_milestone_issues_come_from_the_parents_sub_issues_with_status_and_open_
                     "subIssues": {
                         "nodes": [
                             sub_issue(6, state="CLOSED", status="Done"),
-                            sub_issue(7, blockers=[(6, "CLOSED")]),
+                            sub_issue(7, blockers=[(6, "CLOSED")], title="site skeleton"),
                             sub_issue(8, blockers=[(6, "CLOSED"), (7, "OPEN")]),
                             sub_issue(9, status="Todo", project=5),
                             sub_issue(10, labels=["bug", "draft"]),
@@ -90,7 +98,7 @@ def test_milestone_issues_come_from_the_parents_sub_issues_with_status_and_open_
 
     assert issues == [
         Issue(6, "Done", is_open=False),
-        Issue(7, "Todo"),
+        Issue(7, "Todo", title="site skeleton"),
         Issue(8, "Todo", open_blockers=(7,)),
         Issue(9, "No status"),
         Issue(10, "Todo", draft=True),
