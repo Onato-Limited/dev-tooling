@@ -236,6 +236,13 @@ def run_step(ctx: Context, step: object, log: io.StringIO) -> str:
         return f"not run: {step}"
     if isinstance(step, Shell):
         env = {key: value for key, value in os.environ.items() if key not in TOKENS}
+        # The tree is a worktree of this checkout, so the base's remote ref resolves in it.
+        env |= {
+            "LOCAL_CI_PR": str(ctx.pr.number),
+            "LOCAL_CI_TITLE": ctx.pr.title,
+            "LOCAL_CI_BASE": ctx.base,
+            "LOCAL_CI_HEAD": ctx.pr.head,
+        }
         # One stream, so an error stays next to the output it came after.
         done = subprocess.run(
             step.command,
