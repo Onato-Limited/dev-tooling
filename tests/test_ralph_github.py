@@ -657,9 +657,11 @@ def test_a_merge_is_arranged_the_way_the_projects_merge_mode_says(mode, command)
     assert gh.calls == [(command, None)]
 
 
-def audit_run(conclusion, started_at="2026-11-27T08:00:00Z", run_id=9, name="main-audit / audit"):
+def audit_run(
+    conclusion, started_at="2026-11-27T08:00:00Z", run_id=9, name="main-audit / audit", steps=1
+):
     url = f"https://github.com/owner/repo/actions/runs/{run_id}"
-    return {**run(name, conclusion, started_at), "detailsUrl": url}
+    return {**run(name, conclusion, started_at, steps=steps), "detailsUrl": url}
 
 
 def main_history(*commits):
@@ -855,6 +857,13 @@ RUN_9 = "https://github.com/owner/repo/actions/runs/9"
             commented(main_history([audit_run("FAILURE")]), local_audit(at="2026-11-27T07:00:00Z")),
             RUN_9,
         ),
+        (
+            commented(
+                main_history([audit_run("FAILURE", "2026-11-27T09:00:02Z", steps=0)]),
+                local_audit(),
+            ),
+            None,
+        ),
     ],
     ids=[
         "local audit after a failed run",
@@ -864,6 +873,7 @@ RUN_9 = "https://github.com/owner/repo/actions/runs/9"
         "a user with the app's login",
         "another comment",
         "failed run after the local audit",
+        "a run refused before any step, after the local audit",
     ],
 )
 def test_the_apps_local_audit_comment_counts_as_green_when_it_is_the_newest_result(history, failed):
