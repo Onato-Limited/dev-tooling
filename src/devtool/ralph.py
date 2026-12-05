@@ -3,7 +3,10 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Protocol
+
+from devtool import brief
 
 TODO, IN_PROGRESS, IN_REVIEW, DONE = "Todo", "In progress", "In review", "Done"
 # The owner works these issues themselves; the loop never takes one.
@@ -19,6 +22,8 @@ MERGE_TIMEOUT = 3600
 RERUN_GRACE = 300
 # The shape the session prompt gives a stop that waits on the owner's approving review.
 APPROVAL_STOP = re.compile(r"PR #(\d+) needs your approval:")
+# The checks that pass only on a person's approving review.
+APPROVAL_CHECKS = ("size", "codeowners")
 # The board only stays true while these GitHub Projects built-in workflows move the cards.
 REQUIRED_WORKFLOWS = (
     "Item closed",
@@ -34,6 +39,7 @@ class Issue:
     is_open: bool = True
     open_blockers: tuple[int, ...] = ()
     draft: bool = False  # proposed for the milestone; waits for the owner's plan-approved
+    title: str = ""
 
 
 @dataclass(frozen=True)
@@ -48,6 +54,8 @@ class PullRequest:
     unresolved_threads: int = 0
     blocked_with_checks_passing: bool = False  # every check passed, yet GitHub won't merge it
     checks: str = CHECKS_PASSED
+    failed_checks: tuple[str, ...] = ()  # the head's failed checks, by name, sorted
+    never_started: tuple[int, ...] = ()  # head runs with a job cancelled before any step
 
 
 @dataclass(frozen=True)
@@ -55,6 +63,7 @@ class Outcome:
     pr: int | None
     needs_human: str | None = None
     also: tuple[int, ...] = ()  # other PRs the session opened, such as a checkpoint's fixes
+    limit_resets: float | None = None  # when the usage limit that cut the session off resets
 
 
 @dataclass(frozen=True)
@@ -79,11 +88,13 @@ class ReadsBoard(Protocol):
 class GitHub(ReadsBoard, Protocol):
     def pull_request(self, number: int) -> PullRequest: ...
     def has_open_pr(self, issue: int) -> bool: ...  # one closes it or is on its branch
+    def issue_prs(self, issue: int) -> tuple[int, ...]: ...  # those open PRs, by number
     def is_open(self, issue: int) -> bool: ...
     def set_status(self, issue: int, status: str) -> None: ...
     def comment(self, issue: int, body: str) -> str: ...  # the comment's URL
     def plan_approved(self, parent: int) -> bool: ...  # the owner added plan-approved last
     def approved(self, pr: int) -> bool: ...  # the owner's latest deciding review approves
+    def rerun_failed(self, run: int) -> None: ...  # a workflow run's failed and cancelled jobs
     def undraft(self, issue: int) -> None: ...
     def arrange_merge(self, pr: int) -> None: ...  # per the project's merge mode
     def request_review(self, pr: int) -> None: ...  # the approver's
@@ -134,6 +145,12 @@ def stuck_reason(outcome: Outcome, pr: PullRequest | None) -> str | None:
     return None
 
 
+def only_approval_fails(pr: PullRequest) -> bool:
+    """Every failed check is one only a person's approving review passes."""
+    names = [name.rsplit("/", 1)[-1].strip() for name in pr.failed_checks]
+    return bool(names) and all(name in APPROVAL_CHECKS for name in names)
+
+
 def not_green(pr: PullRequest) -> bool:
     """Red checks, or green ones GitHub still blocks on: the approving review's own passing run
     of a check hides that check's earlier failed run, which keeps blocking the merge."""
@@ -181,12 +198,14 @@ def run(
     *,
     improves: bool,
     devices: Devices,
+    say: Callable[[str], None] = lambda _: None,
 ) -> str:
     loop = _Loop(
-        milestone, github, session, notify, clock, sleep, max_iterations, improves, devices
+        milestone, github, session, notify, clock, sleep, max_iterations, improves, devices, say
     )
     message = loop.run()
     notify(message)
+    say(message)
     return message
 
 
@@ -208,6 +227,7 @@ class _Loop:
     max_iterations: int
     improves: bool  # the project has an improver prompt
     devices: Devices
+    say: Callable[[str], None]  # a progress line for the terminal
     left_running: dict[int, str] = field(default_factory=dict)  # issue → why its device stayed
     iterations: int = 0
     merged: list[int] = field(default_factory=list)  # since the last improver pass
@@ -215,9 +235,13 @@ class _Loop:
     opened: list[int] = field(default_factory=list)
     # This run's open PRs → each one's issue, or None for a session's other PRs.
     pending: dict[int, int | None] = field(default_factory=dict)
-    awaiting: dict[int, int] = field(default_factory=dict)  # PR → its issue, until approved
+    # PR → its issue, or None for an improver PR, until approved
+    awaiting: dict[int, int | None] = field(default_factory=dict)
     unapproved: list[int] = field(default_factory=list)  # PRs whose approval wait ran out
     asked: dict[int, int] = field(default_factory=dict)  # PR → its issue, until answered
+    # PR → its issue, for each open PR of an issue In review, whatever run stopped it; checked
+    # for the owner's comment each pass, but not waited on.
+    watched: dict[int, int] = field(default_factory=dict)
     answered: set[int] = field(default_factory=set)  # the owner's comments, once each
     unanswered: list[int] = field(default_factory=list)  # PRs whose answer wait ran out
     unsettled: list[int] = field(default_factory=list)  # approved, but checks still settling
@@ -230,7 +254,11 @@ class _Loop:
     not_brought_up_to_date: list[str] = field(default_factory=list)  # PRs no issue holds
     held_by_threads: list[str] = field(default_factory=list)  # PRs no issue holds, too
     review_requests_failed: list[str] = field(default_factory=list)
+    improver_prs: set[int] = field(default_factory=set)
+    rerun: set[int] = field(default_factory=set)  # workflow runs re-run for a job never started
+    handed_over: list[int] = field(default_factory=list)  # improver PRs, once each
     waiting_since: float | None = None
+    started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
 
     def run(self) -> str:
         if off := workflows_off(self.github):
@@ -241,6 +269,7 @@ class _Loop:
         if hold := self.audit_hold():
             return f"Ralph loop stopped: NEEDS_HUMAN: {hold}."
         self.approve_drafts()
+        started = False
         while True:
             issues = self.github.milestone_issues(self.milestone)
             self.move_closed_to_done(issues)
@@ -249,10 +278,26 @@ class _Loop:
             # no longer wait for an answer.
             in_review = {i.number for i in issues if i.is_open and i.status == IN_REVIEW}
             self.asked = {pr: n for pr, n in self.asked.items() if n in in_review}
-            stop = self.step(next_issue(issues))
+            # Those an earlier run left there too: the owner may have answered while it was stopped.
+            self.watched = {pr: n for n in sorted(in_review) for pr in self.github.issue_prs(n)}
+            issue = self.next_open(issues)
+            if not started:
+                started = True
+                self.say_start(issues, issue)
+            stop = self.step(issue)
             self.prune_devices()
             if stop is not None:
                 return self.stop_message(stop.headline)
+
+    def done_in(self, issue: int) -> str:
+        minutes = int(self.clock() - self.started_at[issue]) // 60
+        return f"#{issue} done, {minutes} min"
+
+    def say_start(self, issues: list[Issue], issue: Issue | None) -> None:
+        left = sum(i.is_open for i in issues)
+        count = f"{left} issue{'' if left == 1 else 's'} to go"
+        after = f"next #{issue.number}" if issue else "none to take now"
+        self.say(f"Ralph loop on #{self.milestone}: {count}, {after}")
 
     def audit_hold(self) -> str | None:
         """Why `main` can't be trusted: it took a push that bypassed the policy."""
@@ -286,7 +331,7 @@ class _Loop:
         for draft in drafts:
             self.github.undraft(draft.number)
             if draft.status != ATTENDED:
-                self.github.set_status(draft.number, TODO)
+                self.move(draft.number, TODO, "plan approved")
 
     def step(self, issue: Issue | None) -> Stop | None:
         if self.take_back_answered() | self.take_back_approved():
@@ -311,16 +356,21 @@ class _Loop:
         prs, self.merged = tuple(self.merged), []
         improvement = self.session.improve(prs, self.update_behind_pending)
         self.improvements.append(improvement)
+        self.improver_prs.update(improvement.prs)
         for number in improvement.prs:
             if not self.github.pull_request(number).merged:
                 self.wait_on(number, None)
         for proposal in improvement.proposals:
-            self.notify(f"Ralph loop: the improver proposes #{proposal}; it needs your decision.")
+            self.tell(f"the improver proposes #{proposal}; it needs your decision")
         if improvement.needs_human:
-            self.notify(f"Ralph loop: the improver needs you: {improvement.needs_human}.")
+            self.tell(f"the improver needs you: {improvement.needs_human}")
+
+    def tell(self, text: str) -> None:
+        self.say(text)
+        self.notify(f"Ralph loop: {text}.")
 
     def halt(self) -> str | None:
-        if self.iterations == self.max_iterations:
+        if self.max_iterations and self.iterations == self.max_iterations:
             return f"iteration cap ({self.max_iterations}) reached"
         return None
 
@@ -328,13 +378,37 @@ class _Loop:
         prs = [self.github.pull_request(n) for n in self.pending]
         for pr in prs:
             if not pr.merged:
+                self.rerun_never_started(pr)
+            if not pr.merged and self.needs_approval(pr):
+                self.hand_over(pr)
+                continue
+            if not pr.merged:
                 continue
             if pr.number in self.opened:  # the improver's own PRs aren't reviewed again
                 self.merged.append(pr.number)
             if (issue := self.pending.pop(pr.number)) is not None:
+                self.say(f"PR #{pr.number} merged ({self.done_in(issue)})")
                 self.remove_worktree(issue)
-        self.update_behind(prs)
+        self.update_behind([pr for pr in prs if pr.number in self.pending])
         self.drop_held(prs)
+
+    def needs_approval(self, pr: PullRequest) -> bool:
+        """An improver PR only the owner's approval can pass, not yet handed over: once approved
+        and back on the pending merges, a run still red from before is waited out there."""
+        handed = pr.number in self.handed_over
+        return pr.number in self.improver_prs and not handed and only_approval_fails(pr)
+
+    def hand_over(self, pr: PullRequest) -> None:
+        """An improver PR only the owner's approval can pass waits for it, as a session's does."""
+        del self.pending[pr.number]
+        checks = ", ".join(pr.failed_checks)
+        reason = f"the improver's PR fails {checks}, which only your approval passes"
+        self.ask_for_review((pr.number,))
+        url = self.github.explain(pr.number, reason, overwrite=True)
+        self.handed_over.append(pr.number)
+        self.awaiting[pr.number] = None
+        self.say(f"improver PR #{pr.number} needs your approval: {reason}")
+        self.notify(f"Ralph loop: improver PR #{pr.number} needs your approval: {reason}.\n{url}")
 
     def take_back_approved(self) -> bool:
         """A PR that got the approval it stopped for is merged by the loop once its checks pass
@@ -342,6 +416,9 @@ class _Loop:
         finishes the PR."""
         taken = False
         for pr, issue in list(self.awaiting.items()):
+            if issue is None:
+                self.take_back_improver(pr)
+                continue
             if not self.github.is_open(issue):  # merged or closed by the owner meanwhile
                 del self.awaiting[pr]
                 continue
@@ -352,35 +429,52 @@ class _Loop:
                 continue
             del self.awaiting[pr]
             self.red_since_approval.pop(pr, None)
-            if self.merge_approved(state, issue):
+            if (why_not := self.merge_approved(state, issue)) is None:
                 continue
             self.taken_back.add(pr)
             self.no_longer_asked(issue)
             self.stuck.pop(issue, None)
-            self.github.set_status(issue, TODO)
+            self.move(issue, TODO, f"PR #{pr} was approved, but {why_not}")
             self.github.comment(
                 issue, f"Moved back to Todo by the Ralph loop: PR #{pr} was approved."
             )
             taken = True
         return taken
 
+    def take_back_improver(self, pr: int) -> None:
+        """Once approved and its re-runs done, the improver PR is a pending merge again."""
+        state = self.github.pull_request(pr)
+        if state.merged:
+            del self.awaiting[pr]
+            return
+        if not self.github.approved(pr) or self.reruns_running(state):
+            return
+        del self.awaiting[pr]
+        self.red_since_approval.pop(pr, None)
+        self.wait_on(pr, None)
+
     def take_back_answered(self) -> bool:
         """A PR the owner has commented on since it stopped for them: its issue goes back to
-        Todo, so a resumed session reads the comment and answers or changes the PR."""
+        Todo, so a resumed session reads the comment and answers or changes the PR. Its briefs'
+        why becomes `Nothing yet.`, which leaves the comment older than the brief: a later run
+        doesn't resume for it again, while one made during the session still counts. The issue
+        is in Todo before any brief changes: a brief reset that then fails would otherwise leave
+        the comment older than the brief in an In review issue, and never resumed for."""
         taken = False
-        for pr, issue in list(self.asked.items()):
-            if pr not in self.asked:  # another of the issue's PRs settled it this pass
-                continue
+        candidates = {**self.watched, **self.asked}
+        for pr, issue in candidates.items():
             comment = self.github.owner_comment(pr)
             if comment is None or comment in self.answered:
                 continue
             self.answered.add(comment)
             self.no_longer_asked(issue)
             self.stuck.pop(issue, None)
-            self.github.set_status(issue, TODO)
+            self.move(issue, TODO, f"you commented on PR #{pr}")
             self.github.comment(
                 issue, f"Moved back to Todo by the Ralph loop: you commented on PR #{pr}."
             )
+            for each in [p for p, i in candidates.items() if i == issue]:
+                self.github.explain(each, brief.NOTHING_YET, overwrite=True)
             taken = True
         return taken
 
@@ -388,29 +482,51 @@ class _Loop:
         """The issue has left In review, so none of its PRs waits for the owner's answer."""
         self.asked = {pr: i for pr, i in self.asked.items() if i != issue}
 
+    def rerun_never_started(self, pr: PullRequest) -> bool:
+        """Re-runs, once each, a run whose job was cancelled before any step: no runner took it.
+        Whether one was started; a second such cancellation is a failure."""
+        started = []
+        for run in [run for run in pr.never_started if run not in self.rerun]:
+            self.say(f"PR #{pr.number}: run {run} was cancelled before any step ran; re-running it")
+            try:
+                self.github.rerun_failed(run)
+            except GitHubError as error:  # e.g. its other jobs still run: tried again next pass
+                self.say(f"PR #{pr.number}: run {run} can't be re-run yet: {error}")
+                continue
+            self.rerun.add(run)
+            started.append(run)
+        return bool(started)
+
     def reruns_running(self, pr: PullRequest) -> bool:
         """Whether the approval's re-runs may still turn the PR's checks green."""
-        if pr.checks == CHECKS_PENDING:
+        if self.rerun_never_started(pr) or pr.checks == CHECKS_PENDING:
             return True
         if not_green(pr):
             first = self.red_since_approval.setdefault(pr.number, self.clock())
             return self.clock() - first < RERUN_GRACE
         return False
 
-    def merge_approved(self, pr: PullRequest, issue: int) -> bool:
-        """Whether the loop took over the approved PR's merge, with no resumed session."""
-        if not_green(pr) or pr.unresolved_threads:
-            return False
-        if pr.behind and self.session.update(pr):
-            return False  # a resumed session resolves what the update couldn't
+    def merge_approved(self, pr: PullRequest, issue: int) -> str | None:
+        """Takes over the approved PR's merge, with no resumed session; or says why it can't, and
+        a resumed session resolves that."""
+        if pr.failed_checks:
+            return f"{', '.join(pr.failed_checks)} failed"
+        if not_green(pr):
+            return "its checks don't pass"
+        if pr.unresolved_threads:
+            return "a review thread is open"
+        if pr.behind:
+            if failed := self.session.update(pr):
+                return f"it can't be brought up to date with main: {failed}"
+            self.say(f"PR #{pr.number} brought up to date with main")
         self.stuck.pop(issue, None)
         self.no_longer_asked(issue)
         self.github.comment(
             issue,
             f"PR #{pr.number} was approved and its checks pass: the Ralph loop is merging it.",
         )
-        self.wait_on(pr.number, issue)
-        return True
+        self.wait_on(pr.number, issue, f"PR #{pr.number} was approved and its checks pass")
+        return None
 
     def drop_held(self, prs: list[PullRequest]) -> None:
         """Stop waiting for a green PR an unresolved review thread blocks: it never merges."""
@@ -424,15 +540,20 @@ class _Loop:
 
     def update_behind(self, prs: list[PullRequest]) -> None:
         for pr in prs:
-            if not pr.merged and pr.behind and (failed := self.session.update(pr)):
+            if pr.merged or not pr.behind:
+                continue
+            if failed := self.session.update(pr):
                 reason = f"PR #{pr.number} can't be brought up to date with main: {failed}"
                 self.stop_waiting(pr.number, reason, self.not_brought_up_to_date)
+            else:
+                self.say(f"PR #{pr.number} brought up to date with main")
 
     def stop_waiting(self, pr: int, reason: str, unowned: list[str]) -> None:
         """Drops a pending PR; its issue goes to In review, or `unowned` lists a PR without one."""
         issue = self.pending.pop(pr)
         if issue is None:
             unowned.append(reason)
+            self.say(reason)
             self.notify(f"Ralph loop: {reason}.")
             self.ask_for_review((pr,))
             return
@@ -442,15 +563,24 @@ class _Loop:
         self, issue: int, reason: str, prs: tuple[int, ...], *, by_session: bool = False
     ) -> None:
         """Puts the issue in In review, and its open PRs in the owner's review requests. Each
-        PR's brief says why; a session that stopped itself has already written that."""
+        PR's brief says why; a session that stopped itself has already written that. When the
+        owner has already commented, during the session, nothing is written or sent: an edit
+        would leave the comment older than the brief, and so unheard. The next pass takes the
+        issue back for it."""
         self.stuck[issue] = reason
         self.ask_for_review(prs)
-        self.github.set_status(issue, IN_REVIEW)
+        self.move(issue, IN_REVIEW, reason)
         url = self.github.comment(issue, f"Moved to In review by the Ralph loop: {reason}.")
-        briefs = [self.github.explain(pr, reason, overwrite=not by_session) for pr in prs]
         self.asked.update(dict.fromkeys(prs, issue))
+        if any(self.github.owner_comment(pr) is not None for pr in prs):
+            return
+        briefs = [self.github.explain(pr, reason, overwrite=not by_session) for pr in prs]
         url = briefs[0] if briefs else url
         self.notify(f"Ralph loop: #{issue} needs you (moved to In review): {reason}.\n{url}")
+
+    def move(self, issue: int, status: str, why: str | None = None) -> None:
+        self.github.set_status(issue, status)
+        self.say(f"#{issue} → {status}" + (f" ({why})" if why else ""))
 
     def ask_for_review(self, prs: tuple[int, ...]) -> None:
         for pr in prs:
@@ -466,8 +596,11 @@ class _Loop:
         except GitHubError as error:
             self.errors_while_running.append(str(error))
 
-    def wait_on(self, pr: int, issue: int | None) -> None:
-        if issue is not None:
+    def wait_on(self, pr: int, issue: int | None, why: str | None = None) -> None:
+        """`why` says the move to In progress, for an issue that wasn't there already."""
+        if why is not None and issue is not None:
+            self.move(issue, IN_PROGRESS, why)
+        elif issue is not None:
             # In review is kept for the owner. The board's "Pull request linked to issue"
             # workflow, if it is on, has moved the issue there as the PR opened. Set before the
             # merge is arranged: auto-merge on a green PR merges at once, and the board then
@@ -485,15 +618,30 @@ class _Loop:
 
     def move_closed_to_done(self, issues: list[Issue]) -> None:
         for closed in [i for i in issues if not i.is_open and i.status != DONE]:
-            self.github.set_status(closed.number, DONE)
-            self.fixed.append(closed.number)
+            self.done(closed)
+
+    def done(self, closed: Issue) -> Issue:
+        self.move(closed.number, DONE)
+        self.fixed.append(closed.number)
+        return replace(closed, is_open=False, status=DONE)
+
+    def next_open(self, issues: list[Issue]) -> Issue | None:
+        """The next issue to take, asked live: the milestone read can show an issue just closed
+        as still open, and a session on a closed issue is wasted."""
+        while (issue := next_issue(issues)) and not self.github.is_open(issue.number):
+            issues = [self.done(i) if i == issue else i for i in issues]
+        return issue
 
     def release_in_review(self, issues: list[Issue]) -> list[Issue]:
         """Moves back to Todo each In-review issue nothing holds; the ones stuck this run stay."""
         released = []
         for issue in issues:
-            if self.nothing_holds(issue) and self.remove_worktree(issue.number):
-                self.github.set_status(issue.number, TODO)
+            if not self.nothing_holds(issue):
+                pass
+            elif not self.github.is_open(issue.number):  # closed since the milestone was read
+                issue = self.done(issue)
+            elif self.remove_worktree(issue.number):
+                self.move(issue.number, TODO, "nothing holds it any more")
                 self.github.comment(
                     issue.number, "Moved back to Todo by the Ralph loop: nothing holds it any more."
                 )
@@ -538,10 +686,21 @@ class _Loop:
         self.awaiting = {pr: i for pr, i in self.awaiting.items() if i != issue.number}
         self.no_longer_asked(issue.number)
         self.iterations += 1
-        self.github.set_status(issue.number, IN_PROGRESS)
+        self.started_at[issue.number] = self.clock()
+        self.move(issue.number, IN_PROGRESS)
         outcome = self.session.work(issue, self.update_behind_pending)
+        while outcome.limit_resets is not None:  # it stays In progress; no session starts before
+            at = datetime.fromtimestamp(outcome.limit_resets)
+            cut = f"#{issue.number} was cut off by the usage limit"
+            self.say(f"{cut}; it carries on at {at:%H:%M}")
+            self.sleep(max(0.0, outcome.limit_resets - self.clock()))
+            if not self.github.is_open(issue.number):  # the owner closed it during the wait
+                self.done(issue)
+                return
+            outcome = self.session.work(issue, self.update_behind_pending)
         pr = self.github.pull_request(outcome.pr) if outcome.pr is not None else None
         if pr is not None:
+            self.say(f"#{issue.number} opened PR #{pr.number}")
             self.opened.append(pr.number)
         self.opened += outcome.also
         if reason := stuck_reason(outcome, pr):
@@ -559,6 +718,7 @@ class _Loop:
             else:
                 self.wait_on(other, None)
         if pr.merged:  # without a PR, stuck_reason gave a reason
+            self.say(f"PR #{pr.number} merged ({self.done_in(issue.number)})")
             self.merged.append(pr.number)
             self.remove_worktree(issue.number)
         else:
@@ -616,23 +776,36 @@ class _Loop:
                 "Your review couldn't be requested:",
                 *(f"- {r}" for r in self.review_requests_failed),
             ]
-        if self.unapproved:
-            prs = ", ".join(f"PR #{n}" for n in self.unapproved)
+        sessions = [n for n in self.unapproved if n not in self.handed_over]
+        if sessions:
+            prs = ", ".join(f"PR #{n}" for n in sessions)
             lines.append(
                 f"Still without your approval: {prs}. Once you approve it, move the issue back to "
                 "Todo."
             )
+        if improver := [n for n in self.unapproved if n in self.handed_over]:
+            prs = ", ".join(f"PR #{n}" for n in improver)
+            lines.append(
+                f"Still without your approval: {prs}, the improver's. Once you approve it, it "
+                "merges."
+            )
         if self.unanswered:
             prs = ", ".join(f"PR #{n}" for n in self.unanswered)
             lines.append(
-                f"Still without your answer: {prs}. Once you've commented on it, move the issue "
-                "back to Todo."
+                f"Still without your answer: {prs}. Comment on it, and the loop's next start "
+                "resumes its session."
             )
-        if self.unsettled:
-            prs = ", ".join(f"PR #{n}" for n in self.unsettled)
+        if sessions := [n for n in self.unsettled if n not in self.handed_over]:
+            prs = ", ".join(f"PR #{n}" for n in sessions)
             lines.append(
                 f"Approved, but its checks hadn't settled when the wait ran out: {prs}. Once they "
                 "pass, move the issue back to Todo."
+            )
+        if improver := [n for n in self.unsettled if n in self.handed_over]:
+            prs = ", ".join(f"PR #{n}" for n in improver)
+            lines.append(
+                f"Approved, but its checks hadn't settled when the wait ran out: {prs}, the "
+                "improver's. Once they pass, it merges."
             )
         return "\n".join(lines + self.improver_lines())
 

@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from devtool.brief import NOTHING_YET
 from devtool.ralph import REQUIRED_WORKFLOWS, GitHubError, Improvement, PullRequest
 
 
@@ -28,8 +29,20 @@ class FakeGitHub:
         self.review_asks = []
         self.owner_comments = {}  # PR → the owner's newest comment since its brief
         self.explained = []  # (PR, reason, whether the loop wrote it) for each brief given a why
+        self.whys = {}  # PR → its brief's why; one not listed has a why its session wrote
+        self.prs_of = {}  # issue → the open PRs that close it or are on its branch
         self.review_requested = []  # PRs the owner's review was requested on, in order
         self.review_request_fails = {}  # PR → why requesting the owner's review failed
+        self.closed_since_read = set()  # issues closed after the milestone was read: stale there
+        self.live_checks = []  # issues whose live state was asked, in order
+        self.explain_fails = {}  # PR → why writing its brief's why failed
+        self.reran = []  # workflow runs whose failed jobs were re-run, in order
+        self.rerun_refusals = []  # errors the next re-runs raise, one each
+
+    def rerun_failed(self, run):
+        if self.rerun_refusals:
+            raise GitHubError(self.rerun_refusals.pop(0))
+        self.reran.append(run)
 
     def board_workflows(self):
         return self.workflows
@@ -56,7 +69,8 @@ class FakeGitHub:
         return issue in self.open_prs
 
     def is_open(self, issue):
-        return self.issues[issue].is_open
+        self.live_checks.append(issue)
+        return self.issues[issue].is_open and issue not in self.closed_since_read
 
     def failed_audit(self):
         return self.audit_failed
@@ -86,8 +100,16 @@ class FakeGitHub:
         return f"https://github.com/owner/repo/issues/{issue}#issuecomment-1"
 
     def explain(self, pr, reason, *, overwrite):
+        if failed := self.explain_fails.get(pr):
+            raise GitHubError(failed)
         self.explained.append((pr, reason, overwrite))
+        if overwrite or self.whys.get(pr) == NOTHING_YET:
+            self.whys[pr] = reason
+            self.owner_comments.pop(pr, None)  # the brief is now newer than the comment
         return f"https://github.com/owner/repo/pull/{pr}#issuecomment-9"
+
+    def issue_prs(self, issue):
+        return self.prs_of.get(issue, ())
 
     def owner_comment(self, pr):
         return self.owner_comments.get(pr)
@@ -119,6 +141,7 @@ class FakeSession:
         self.improved = []  # (the PRs it was given, how many issues had been worked by then)
         self.improvement = Improvement()
         self.improver_merges = True  # whether the improver's PRs merge at once
+        self.improver_pr = {}  # the rest of each improver PR's state, such as its failed checks
 
     def remove(self, issue):
         self.removed.append(issue)
@@ -137,7 +160,9 @@ class FakeSession:
         while_running()
         self.updates_at_end.setdefault("improve", []).append(list(self.github.updates))
         for number in self.improvement.prs:
-            self.github.prs[number] = PullRequest(number=number, merged=self.improver_merges)
+            self.github.prs[number] = PullRequest(
+                number=number, merged=self.improver_merges, **self.improver_pr
+            )
         return self.improvement
 
     def work(self, issue, while_running):
@@ -146,7 +171,9 @@ class FakeSession:
         self.while_running.get(issue.number, lambda: None)()
         while_running()
         self.updates_at_end[issue.number] = list(self.github.updates)
-        outcome, pr, pending = self.runs[issue.number]
+        run = self.runs[issue.number]
+        # A list is one run per session on the issue, in order.
+        outcome, pr, pending = run.pop(0) if isinstance(run, list) else run
         if pr is not None:
             self.github.prs[pr.number] = pr
             if not pending:

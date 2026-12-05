@@ -9,6 +9,8 @@ PR_COMMENTS = ["api", "--paginate", "repos/owner/repo/issues/40/comments", "--jq
 
 
 by_bot = {"id": 12, "body": BRIEF, "html_url": BRIEF_URL, "user": {"login": "the-app[bot]"}}
+# A brief whose session wrote its own why, which the loop leaves alone.
+kept = {**by_bot, "body": BRIEF.replace("Nothing yet.", "Pick a DB.")}
 
 
 def comment_lines(*comments):
@@ -34,12 +36,27 @@ def test_explain_writes_the_reason_into_the_prs_brief_and_gives_its_url():
 
 
 def test_explain_leaves_a_brief_alone_when_its_session_wrote_the_reason():
-    gh = FakeGh(comment_lines(by_bot))
+    gh = FakeGh(comment_lines(kept))
 
     url = adapter(gh).explain(40, "needs a human: choose a database", overwrite=False)
 
     assert url == BRIEF_URL
     assert gh.calls == [(PR_COMMENTS, None)]
+
+
+def test_explain_writes_the_reason_into_a_brief_whose_session_left_its_why_nothing_yet():
+    gh = FakeGh(comment_lines(by_bot), BRIEF_URL)
+
+    adapter(gh).explain(40, "needs a human: choose a database", overwrite=False)
+
+    assert gh.calls[1] == (
+        [
+            *["api", "-X", "PATCH", "repos/owner/repo/issues/comments/12"],
+            *["-F", "body=@-", "--jq", ".html_url"],
+        ],
+        "<!-- devtool:brief -->\n## Why this needs you\nneeds a human: choose a database\n\n"
+        "## Summary\nAdds a cache.\n",
+    )
 
 
 @pytest.mark.parametrize("overwrite", [True, False])
@@ -55,6 +72,32 @@ def test_explain_gives_a_pr_without_a_brief_one_holding_the_reason(overwrite):
     )
 
 
+PAGE = "https://mac.tail1234.ts.net/owner/repo/pull/40"
+
+
+@pytest.mark.parametrize(
+    "inbox_url", ["https://mac.tail1234.ts.net", "https://mac.tail1234.ts.net/"]
+)
+@pytest.mark.parametrize("comments", [comment_lines(by_bot), ""])
+def test_with_an_inbox_url_explain_still_writes_the_brief_and_gives_the_prs_page(
+    inbox_url, comments
+):
+    gh = FakeGh(comments, "u\n")
+
+    url = adapter(gh, inbox_url=inbox_url).explain(40, "needs a human: x", overwrite=True)
+
+    assert url == PAGE
+    assert gh.calls[1][1].startswith("<!-- devtool:brief -->\n## Why this needs you\nneeds a")
+
+
+def test_with_an_inbox_url_a_brief_its_session_wrote_is_linked_by_its_page():
+    gh = FakeGh(comment_lines(kept))
+
+    url = adapter(gh, inbox_url="https://mac.tail1234.ts.net").explain(40, "x", overwrite=False)
+
+    assert url == PAGE
+
+
 def test_a_marker_comment_from_someone_else_is_not_the_brief():
     ghost = {**by_bot, "user": None}  # a deleted account's comment
     gh = FakeGh(comment_lines(ghost, {**by_bot, "user": {"login": "a-stranger"}}), "u\n")
@@ -65,13 +108,13 @@ def test_a_marker_comment_from_someone_else_is_not_the_brief():
 
 
 def test_a_brief_the_owner_posted_is_the_brief():
-    gh = FakeGh(comment_lines({**by_bot, "user": {"login": "the-owner"}}))
+    gh = FakeGh(comment_lines({**kept, "user": {"login": "the-owner"}}))
 
     assert adapter(gh).explain(40, "needs a human: x", overwrite=False) == BRIEF_URL
 
 
 def test_a_brief_counts_whatever_case_its_authors_login_is_written_in():
-    gh = FakeGh(comment_lines({**by_bot, "user": {"login": "The-App[bot]"}}))
+    gh = FakeGh(comment_lines({**kept, "user": {"login": "The-App[bot]"}}))
 
     assert adapter(gh).explain(40, "needs a human: x", overwrite=False) == BRIEF_URL
 
@@ -108,7 +151,7 @@ def test_owner_comment_is_none_when_the_owner_has_said_nothing_since_the_brief()
     assert adapter(FakeGh(comment_lines(older, EDITED, own))).owner_comment(40) is None
 
 
-def test_owner_comment_on_a_pr_without_a_brief_is_the_owners_newest():
+def test_owner_comment_on_a_pr_without_a_brief_is_none_so_a_pr_worked_by_hand_isnt_taken():
     comments = [said(1, "the-owner", "Why did this stop?", "2026-12-03T09:00:00Z")]
 
-    assert adapter(FakeGh(comment_lines(*comments))).owner_comment(40) == 1
+    assert adapter(FakeGh(comment_lines(*comments))).owner_comment(40) is None

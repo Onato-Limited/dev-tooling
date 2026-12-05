@@ -1,7 +1,8 @@
 import contextlib
 import json
 import subprocess
-from datetime import datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -152,6 +153,106 @@ def test_an_issue_whose_worktree_is_still_there_is_resumed_in_it_without_adding_
     args, kwargs = processes.claude()
     assert kwargs["cwd"] == worktree
     assert "\nResuming: an earlier session left branch `someone/7-ralph`" in args[2]
+
+
+LIMIT = "You've hit your 5-hour limit · resets 6:30pm (Pacific/Auckland)"
+
+
+def limited(text=LIMIT):
+    return {"type": "result", "is_error": True, "result": text}
+
+
+def rate_limit(status, resets_at, kind="five_hour"):
+    info = {"status": status, "resetsAt": resets_at, "rateLimitType": kind}
+    return {"type": "rate_limit_event", "rate_limit_info": info}
+
+
+def test_a_session_the_usage_limit_cut_off_says_when_the_limit_resets(tmp_path):
+    events = rate_limit("allowed", 1), rate_limit("rejected", 1796275800), limited()
+    _, claude = session(tmp_path, FakeProcesses(*events))
+
+    outcome = claude.work(Issue(7, "In progress"), nothing)
+
+    assert outcome == Outcome(pr=None, limit_resets=1796275800.0)
+
+
+def test_without_a_rejected_event_the_reset_comes_from_the_messages_time_and_zone(tmp_path):
+    _, claude = session(tmp_path, FakeProcesses(rate_limit("allowed", 1), limited()))
+    # 01:02 UTC is 14:02 in Auckland, so 6:30pm is later that day and 1pm is the next.
+    claude = replace(claude, now=lambda: datetime(2026, 11, 23, 1, 2, 3, tzinfo=UTC))
+
+    later = claude.work(Issue(7, "In progress"), nothing)
+    claude.start.__self__.events = (limited(LIMIT.replace("6:30pm", "1pm")),)
+    tomorrow = claude.work(Issue(8, "In progress"), nothing)
+
+    assert later.limit_resets == datetime(2026, 11, 23, 5, 30, tzinfo=UTC).timestamp()
+    assert tomorrow.limit_resets == datetime(2026, 11, 24, 0, 0, tzinfo=UTC).timestamp()
+
+
+def test_a_rejected_five_hour_window_alone_counts_as_cut_off(tmp_path):
+    events = rate_limit("rejected", 1796275800), result("Stopping here.")
+    _, claude = session(tmp_path, FakeProcesses(*events))
+
+    assert claude.work(Issue(7, "In progress"), nothing).limit_resets == 1796275800.0
+
+
+def test_any_other_error_result_is_an_ordinary_end_without_a_pr(tmp_path):
+    events = rate_limit("rejected", 1796275800, kind="seven_day"), limited("API Error: 500")
+    _, claude = session(tmp_path, FakeProcesses(*events))
+
+    assert claude.work(Issue(7, "In progress"), nothing) == Outcome(pr=None)
+
+
+def test_a_finished_session_quoting_the_limit_message_was_not_cut_off(tmp_path):
+    quoted = result(f"The review's last run died on the usage limit ({LIMIT}).\nPR: #52")
+    _, claude = session(tmp_path, FakeProcesses(quoted))
+
+    assert claude.work(Issue(7, "In progress"), nothing) == Outcome(pr=52)
+
+
+def test_the_session_after_a_cut_off_one_is_told_to_continue_not_to_look_for_a_ruling(tmp_path):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    _, claude = session(tmp_path, processes)
+    claude.work(Issue(7, "In progress"), nothing)
+    assert "\nResuming:" not in processes.claude()[0][2]
+    (tmp_path / "checkout-7").mkdir()
+    processes.events, processes.calls = (result("PR: #52"),), []
+
+    assert claude.work(Issue(7, "In progress"), nothing) == Outcome(pr=52)
+
+    assert processes.claude()[0][2] == (
+        "Work on issue #7 on branch someone/7-ralph.\n"
+        "\nContinuing: the last session was cut off by the usage limit; there is no owner ruling."
+        " Commit or carry forward what the worktree holds.\n"
+    )
+    assert not [args for args, _ in processes.calls if args[0] == "gh"]
+    processes.calls = []
+    claude.work(Issue(7, "In progress"), nothing)
+    assert "\nResuming:" in processes.claude()[0][2]  # only the run right after the cut-off
+
+
+def test_a_resumed_session_the_limit_cuts_off_keeps_pointing_its_successors_at_the_ruling(
+    tmp_path,
+):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    processes.outputs = {"for-each-ref": "refs/heads/someone/7-ralph\n", "gh pr": "52\n"}
+    _, claude = session(tmp_path, processes)
+    (tmp_path / "checkout-7").mkdir()
+    claude.work(Issue(7, "In progress"), nothing)
+    processes.calls = []
+
+    claude.work(Issue(7, "In progress"), nothing)  # cut off again
+    processes.events, processes.calls = (result("PR: #52"),), []
+    claude.work(Issue(7, "In progress"), nothing)
+
+    assert processes.claude()[0][2] == (
+        "Work on issue #7 on branch someone/7-ralph.\n"
+        "\nContinuing: the last session was cut off by the usage limit. Commit or carry forward"
+        " what the worktree holds.\n"
+        "\nResuming: an earlier session left branch `someone/7-ralph` with open PR #52. Before"
+        " anything else, read the latest comments on the issue and on the PR: the owner's"
+        " ruling is there.\n"
+    )
 
 
 def test_a_session_on_a_branch_still_there_is_told_it_resumes_and_where_the_ruling_is(tmp_path):
@@ -623,3 +724,30 @@ def test_without_a_project_prompt_the_default_one_is_filled_in(tmp_path):
     assert "branch `someone/7-ralph`" in prompt
     assert "{issue}" not in prompt and "{branch}" not in prompt
     assert "--add-reviewer the-owner" in prompt and "{approver}" not in prompt
+
+
+def test_a_sessions_start_line_names_its_issue_log_and_worktree(tmp_path):
+    repo, claude = session(tmp_path, FakeProcesses(result("PR: #52")))
+    said = []
+    claude = replace(claude, say=said.append)
+
+    claude.work(Issue(7, "Todo", title="snarkdoc: site skeleton"), nothing)
+
+    assert said == [
+        "#7 started: snarkdoc: site skeleton\n"
+        f"log {repo}/.ralph/logs/20261123-010203-7.log, worktree {tmp_path}/checkout-7"
+    ]
+
+
+def test_the_improvers_start_line_names_its_log_and_worktree(tmp_path):
+    repo, claude = session(tmp_path, FakeProcesses(result("Nothing to fix.")))
+    said = []
+    claude = replace(claude, say=said.append)
+
+    claude.improve((40, 41), nothing)
+
+    assert said == [
+        "Improver started\n"
+        f"log {repo}/.ralph/logs/20261123-010203-improve.log,"
+        f" worktree {tmp_path}/checkout-improve-20261123-010203"
+    ]

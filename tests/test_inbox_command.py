@@ -1,22 +1,28 @@
 import io
 import json
+import subprocess
 
 import pytest
 from test_ralph_github import FakeGh
 
 from devtool import inbox_command
-from devtool.inbox import Pull, Response
+from devtool.inbox import Check, Listed, Pull, Response
 from devtool.inbox_command import GhGitHub, handler, server
 from devtool.ralph import GitHubError
 
 BRIEF = "<!-- devtool:brief -->\n## Why this needs you\nNothing yet.\n"
 URL = "https://github.com/owner/repo/pull/40"
-VIEW = json.dumps({"title": "Sessions per device", "url": URL})
+VIEW = json.dumps({"title": "Sessions per device", "url": URL, "statusCheckRollup": []})
 COMMENTS = ["api", "--paginate", "repos/owner/repo/issues/40/comments", "--jq", ".[]"]
 
 
 def said(login, body=BRIEF):
     return json.dumps({"id": 1, "body": body, "user": {"login": login}}) + "\n"
+
+
+def at(gh):
+    """The same `gh` whichever checkout it runs in."""
+    return lambda checkout: gh
 
 
 def github(gh):
@@ -28,7 +34,7 @@ def test_a_prs_title_url_and_brief_are_read_through_gh():
 
     assert github(gh).pull(40) == Pull("Sessions per device", URL, BRIEF)
     assert gh.calls == [
-        (["pr", "view", "40", "-R", "owner/repo", "--json", "title,url"], None),
+        (["pr", "view", "40", "-R", "owner/repo", "--json", "title,url,statusCheckRollup"], None),
         (COMMENTS, None),
     ]
 
@@ -43,6 +49,63 @@ def test_the_owners_marker_comment_is_a_brief():
     gh = FakeGh(VIEW, said("the-owner"))
 
     assert github(gh).pull(40).brief == BRIEF
+
+
+def test_a_prs_checks_are_read_from_its_status_rollup():
+    rollup = [
+        {"__typename": "CheckRun", "name": "lint", "status": "COMPLETED",
+         "conclusion": "SUCCESS", "detailsUrl": "https://ci.example/1"},
+        {"__typename": "CheckRun", "name": "claude / review", "status": "IN_PROGRESS",
+         "conclusion": "", "detailsUrl": "https://ci.example/2"},
+        {"__typename": "StatusContext", "context": "deploy", "state": "PENDING",
+         "targetUrl": None},
+    ]  # fmt: skip
+    view = json.dumps({"title": "T", "url": URL, "statusCheckRollup": rollup})
+    gh = FakeGh(view, said("the-app[bot]"))
+
+    assert github(gh).pull(40).checks == (
+        Check("lint", "success", "https://ci.example/1"),
+        Check("claude / review", "in_progress", "https://ci.example/2"),
+        Check("deploy", "pending", ""),
+    )
+    assert gh.calls[0][0][-1] == "title,url,statusCheckRollup"
+
+
+def node(number, *comments):
+    return {
+        "number": number,
+        "title": f"PR {number}",
+        "comments": {"nodes": [{"body": body, "author": author} for author, body in comments]},
+    }
+
+
+BOT = {"__typename": "Bot", "login": "the-app"}
+OWNER = {"__typename": "User", "login": "the-owner"}
+STRANGER = {"__typename": "User", "login": "a-stranger"}
+
+
+def test_open_prs_and_their_briefs_come_from_one_graphql_call():
+    nodes = [
+        node(40, (STRANGER, "Hi"), (BOT, BRIEF)),
+        node(41, (OWNER, BRIEF + "Mine.")),
+        node(42, (STRANGER, BRIEF), (None, BRIEF)),
+        node(43),
+    ]
+    gh = FakeGh(json.dumps(nodes))
+
+    assert github(gh).open_pulls() == [
+        Listed(40, "PR 40", BRIEF),
+        Listed(41, "PR 41", BRIEF + "Mine."),
+        Listed(42, "PR 42", None),
+        Listed(43, "PR 43", None),
+    ]
+    (args, stdin), = gh.calls  # fmt: skip
+    assert args[:2] == ["api", "graphql"] and stdin is None
+    assert {"-f", "owner=owner", "name=repo"} <= set(args)
+    assert args[-2:] == ["--jq", ".data.repository.pullRequests.nodes"]
+    query = next(arg for arg in args if arg.startswith("query="))
+    assert "pullRequests(states: OPEN, first: 100, " in query
+    assert "comments(first: 100)" in query
 
 
 def test_approve_and_comment_go_through_gh_as_the_owner():
@@ -229,7 +292,7 @@ def test_the_command_serves_the_repos_page_through_gh_and_says_where(repo, capsy
         serving.RequestHandlerClass(socket, ("127.0.0.1", 50000), serving)
         answers.append((serving.server_address[0], socket.sent.decode()))
 
-    assert inbox_command.main(["--port", "0"], gh=gh, root=repo, serve=one_request) == 0
+    assert inbox_command.main(["--port", "0"], gh_at=at(gh), root=repo, serve=one_request) == 0
 
     bound, answer = answers[0]
     assert bound == "127.0.0.1"
@@ -243,6 +306,88 @@ def test_the_command_serves_the_repos_page_through_gh_and_says_where(repo, capsy
     assert out.rstrip().endswith("/owner/repo/pull/<number>")
 
 
+ANSWERED = BRIEF.replace("Nothing", "A")
+
+
+def checkout(tmp_path, name, slug):
+    (tmp_path / name / ".ralph").mkdir(parents=True)
+    (tmp_path / name / ".ralph" / "config").write_text(CONFIG.replace("the-app", slug))
+    return tmp_path / name
+
+
+def test_each_checkout_given_is_served_with_its_own_repo_and_app(tmp_path, capsys):
+    first, second = checkout(tmp_path, "a", "the-app"), checkout(tmp_path, "b", "other-app")
+    ghs = {
+        first: FakeGh("owner/repo\n", "the-owner\n"),
+        second: FakeGh("owner/other\n", VIEW, said("other-app[bot]", ANSWERED)),
+    }
+    answers = []
+
+    def one_request(serving):
+        socket = FakeSocket(b"GET /owner/other/pull/40 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        serving.RequestHandlerClass(socket, ("127.0.0.1", 50000), serving)
+        answers.append(socket.sent.decode())
+
+    code = inbox_command.main(
+        ["--port", "0", str(first), str(second)], gh_at=ghs.get, serve=one_request
+    )
+
+    assert code == 0
+    assert "<pre>A yet.</pre>" in answers[0]  # the brief by other-app[bot], read in b
+    assert ghs[second].calls[1][0][:3] == ["pr", "view", "40"]
+    out = capsys.readouterr().out
+    assert "/owner/repo/pull/<number>" in out and "/owner/other/pull/<number>" in out
+
+
+def test_the_apps_slug_may_come_from_config_local(tmp_path):
+    served = checkout(tmp_path, "a", "the-app")
+    config = (served / ".ralph" / "config").read_text()
+    (served / ".ralph" / "config").write_text(config.replace("app_slug=the-app\n", ""))
+    (served / ".ralph" / "config.local").write_text("app_slug=local-app\n")
+    gh = FakeGh("owner/repo\n", "the-owner\n", VIEW, said("local-app[bot]", ANSWERED))
+    answers = []
+
+    def one_request(serving):
+        socket = FakeSocket(b"GET /owner/repo/pull/40 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        serving.RequestHandlerClass(socket, ("127.0.0.1", 50000), serving)
+        answers.append(socket.sent.decode())
+
+    assert inbox_command.main(["--port", "0", str(served)], gh_at=at(gh), serve=one_request) == 0
+    assert "<pre>A yet.</pre>" in answers[0]  # the brief by local-app[bot]
+
+
+def test_a_checkout_given_without_ralph_config_stops_it_naming_that_checkout(tmp_path, capsys):
+    first = checkout(tmp_path, "a", "the-app")
+    (tmp_path / "b").mkdir()
+
+    code = inbox_command.main(
+        [str(first), str(tmp_path / "b")], gh_at=at(FakeGh("owner/repo\n")), serve=None
+    )
+
+    assert code == 1
+    assert f"{tmp_path / 'b' / '.ralph' / 'config'} is missing" in capsys.readouterr().out
+
+
+def test_without_a_gh_given_each_checkouts_gh_runs_in_that_checkout(tmp_path, monkeypatch):
+    first, second = checkout(tmp_path, "a", "the-app"), checkout(tmp_path, "b", "other-app")
+    ran = []
+    names = {first: "owner/repo\n", second: "owner/other\n"}
+
+    def run(args, *, cwd, **kwargs):
+        ran.append((args[1:3], cwd))
+        out = names[cwd] if args[1:3] == ["repo", "view"] else "the-owner\n"
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    monkeypatch.setattr(inbox_command.subprocess, "run", run)
+
+    assert inbox_command.main(["--port", "0", str(first), str(second)], serve=lambda _: None) == 0
+    assert ran == [
+        (["repo", "view"], first),
+        (["repo", "view"], second),
+        (["api", "user"], first),
+    ]
+
+
 def test_each_start_makes_a_new_token(repo):
     tokens = []
 
@@ -253,13 +398,13 @@ def test_each_start_makes_a_new_token(repo):
 
     for _ in range(2):
         gh = FakeGh("owner/repo\n", "the-owner\n", VIEW, said("the-app[bot]"))
-        inbox_command.main(["--port", "0"], gh=gh, root=repo, serve=read_token)
+        inbox_command.main(["--port", "0"], gh_at=at(gh), root=repo, serve=read_token)
 
     assert tokens[0] != tokens[1] and len(tokens[0]) >= 32
 
 
 def test_without_ralph_config_it_says_what_to_add(tmp_path, capsys):
-    assert inbox_command.main([], gh=FakeGh(), root=tmp_path, serve=None) == 1
+    assert inbox_command.main([], gh_at=at(FakeGh()), root=tmp_path, serve=None) == 1
 
     out = capsys.readouterr().out
     assert out.startswith("devtool inbox can't start:") and ".ralph/config is missing" in out
@@ -268,7 +413,7 @@ def test_without_ralph_config_it_says_what_to_add(tmp_path, capsys):
 def test_a_gh_that_cant_name_the_repo_stops_it_with_ghs_error(repo, capsys):
     gh = FakeGh(GitHubError("gh repo view: not logged in"))
 
-    assert inbox_command.main([], gh=gh, root=repo, serve=None) == 1
+    assert inbox_command.main([], gh_at=at(gh), root=repo, serve=None) == 1
 
     assert capsys.readouterr().out == "devtool inbox can't start: gh repo view: not logged in\n"
 
@@ -276,7 +421,7 @@ def test_a_gh_that_cant_name_the_repo_stops_it_with_ghs_error(repo, capsys):
 def test_a_missing_gh_is_named_and_not_blamed_on_the_port(repo, capsys):
     gh = FakeGh(FileNotFoundError(2, "No such file or directory", "gh"))
 
-    assert inbox_command.main([], gh=gh, root=repo, serve=None) == 1
+    assert inbox_command.main([], gh_at=at(gh), root=repo, serve=None) == 1
 
     out = capsys.readouterr().out
     assert out.startswith("devtool inbox can't start:") and "'gh'" in out
@@ -288,7 +433,7 @@ def test_a_port_out_of_range_is_refused_before_anything_runs(repo, port, capsys)
     gh = FakeGh()
 
     with pytest.raises(SystemExit):
-        inbox_command.main(["--port", port], gh=gh, root=repo, serve=None)
+        inbox_command.main(["--port", port], gh_at=at(gh), root=repo, serve=None)
 
     assert "0 to 65535" in capsys.readouterr().err
     assert gh.calls == []
@@ -297,7 +442,7 @@ def test_a_port_out_of_range_is_refused_before_anything_runs(repo, port, capsys)
 def test_outside_a_git_repo_it_says_where_to_run_it(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
 
-    assert inbox_command.main([], gh=FakeGh(), serve=None) == 1
+    assert inbox_command.main([], gh_at=at(FakeGh()), serve=None) == 1
 
     out = capsys.readouterr().out
     assert out.startswith("devtool inbox can't start:") and "isn't in a git repo" in out
@@ -314,7 +459,7 @@ def test_a_port_already_in_use_says_to_pass_another(repo, capsys):
         port = taken.server_address[1]
         gh = FakeGh("owner/repo\n", "the-owner\n")
 
-        assert inbox_command.main(["--port", str(port)], gh=gh, root=repo, serve=None) == 1
+        assert inbox_command.main(["--port", str(port)], gh_at=at(gh), root=repo, serve=None) == 1
 
     out = capsys.readouterr().out
     assert out.startswith(f"devtool inbox can't start: port {port} can't be used (")

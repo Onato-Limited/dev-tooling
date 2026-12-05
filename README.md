@@ -217,17 +217,32 @@ The rules come from the PR's **base branch**, so a PR can't loosen the rules it 
 against: `standards` (required), `CLAUDE.md`, `spec` and `REVIEW.md` when present, and any file
 `REVIEW.md` includes with a line that is only `@<path>`. The review makes a Standards pass over
 the diff and PR body, and a Spec pass against the issue the PR closes and the spec. Every inline
-finding starts with a label, `[Standards]` or `[Spec]` then `hard:` or `judgement:`. A hard
-finding must be fixed. A judgement finding can be taken or left, with a reply saying which and
-why. Either way the thread is then resolved. If your rules define a format for findings, the
+finding starts with a label, `[Standards]` or `[Spec]` then `hard:` or `judgement:`. Hard is for
+what is wrong: a bug, a broken rule, a claim in the PR body the diff contradicts. A hard finding
+must be fixed, and the review requests changes only when it leaves one. A judgement finding, such
+as wording or clarity, can be fixed, or declined with a reply saying why, which needs no push.
+Either way the thread is then resolved. If your rules define a format for findings, the
 review uses it after the label.
 Each review is given its earlier findings on the PR and the replies to them. It doesn't raise
 again a finding that was answered, taken or left with a reason, unless the diff as it stands still
 has what either pass calls hard.
 
+A review that is sure to say the same is skipped, as when a PR is only brought up to date with
+`main`. The summary comment ends with a hidden marker of its verdict and a hash of the diff against
+the merge base, the PR's title and body, and the rules, with the head commit it judged. When the
+newest marker is an approval of the same hash, the next run doesn't call the model, and the check
+passes with `Review: skipped`, naming the commit whose approval stands.
+Any change to those, including one a merge from `main` brings into the diff, or a last verdict of
+REQUEST_CHANGES, runs the full review, and so does a diff that touches `.github/`. The risks
+taken: a merge can change what the diff means without changing its text; and a workflow that
+anyone who can push a branch adds, in this PR's history or another's, can post a forged marker.
+That is no new trust: such a workflow can already post a passing `claude / review` check, or read
+the review's token.
+
 | Input | Default | |
 |---|---|---|
 | `model` | the action's | Model the review runs on; the summary comment names the model that ran |
+| `fallback-model` | none | Model that reviews when `model` gives no verdict, e.g. because its usage is used up. A verdict from `model`, REQUEST_CHANGES included, stands. `local-ci` reviews on `model` only |
 | `effort` | `high` | `low`, `medium`, `high`, `xhigh` or `max` |
 | `standards` | `CODING_STANDARDS.md` | The check fails, naming the file, when the base branch has none |
 | `spec` | `SPEC.md` | Skipped when the base branch has none |
@@ -249,7 +264,10 @@ so give them a person's review instead.
 ## Review threads
 
 Fails while the PR has an unresolved review thread, outdated ones included, and lists each one.
-Every thread blocks until it's resolved, a judgement finding that has been answered included. It
+Every thread blocks until it's resolved, a judgement finding that has been answered included. A
+hard finding also blocks once resolved until a commit follows it: only a thread whose first line
+is labelled `[…] judgement:` can be resolved by a reply alone. A comment without that label, a
+person's included, counts as hard. It
 needs no secret and runs no Claude. Shown on the PR as `<your job> / threads`.
 
 Call it from its own workflow, not the Claude review's: review events there would create skipped
@@ -270,14 +288,15 @@ jobs:
 ```
 
 A push, a review or a reply re-runs it, and a newer run on the same PR cancels an older one.
-Resolving a thread starts no run. So don't make it a
-required check, in branch protection or in `.github/required-checks`. A run that failed while a
-thread was open would keep blocking the merge after the thread is resolved, until someone re-runs
-it. The check still runs, and its log lists what is left. Gate the merge on the threads
-themselves instead:
-- Where `main` can be protected, turn on "Require conversation resolution before merging".
-  GitHub reads the threads as the PR merges, the same rule as this check's.
-- Where it can't, merge-when-green reads the threads itself each time it runs.
+Resolving a thread starts no run, so a run that failed while a thread was open stays red until
+it's re-run (`gh run rerun <run-id>`) or the next push runs it again. The Ralph loop's sessions
+re-run it after resolving threads.
+
+Make it a required check, in branch protection and in `.github/required-checks`, alongside
+"Require conversation resolution before merging". Conversation resolution only asks that every
+thread is resolved. This check also blocks a hard finding resolved with no commit after it,
+whether a reply or a person resolved it. Where `main` can't be protected, merge-when-green reads
+the threads itself each time it runs, by the same rule.
 
 ## Merge when green
 
@@ -423,7 +442,7 @@ uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool ralph --m
 
 - `--milestone N` is the parent issue; its sub-issues are the milestone.
 - `--dry-run` prints the issue it would take next, and changes nothing.
-- `--max-iterations N` caps the sessions it starts (3 by default).
+- `--max-iterations N` caps the sessions it starts (3 by default); `0` means no cap.
 
 Each pass takes the lowest-numbered open Todo issue with no open blocker, moves it to In
 progress, and starts `claude` in a worktree of its own on `<prefix>/<issue>-ralph`. The session
@@ -434,7 +453,21 @@ PR, or when its PR has had changes requested 3 times, has failed CI 3 runs in a 
 brought up to date with `main` (a conflict, or `update_hook` failed), or is green but held by an
 unresolved review thread. Your review is then requested on each of the issue's open PRs, so
 everything that needs you is in your review requests. After 5 merged PRs, and before it
-stops, an improver session reviews them if the project has `.ralph/IMPROVE.md`.
+stops, an improver session reviews them if the project has `.ralph/IMPROVE.md`. The loop
+arranges the merge of each PR the improver opens and waits for it. When an improver PR fails
+only `size` or `codeowners`, which pass only on your approval, the loop watches it for your
+approval instead, as it does a session's PR: it requests your review, writes why in its brief and
+tells you. Once you approve and its checks pass, the loop merges it. If the wait runs out first,
+the stop lists it under "Still without your approval".
+
+A session Claude's usage limit cuts off doesn't need you. Its issue stays In progress, the loop
+prints when the limit resets and starts nothing before then, and the same issue runs again in its
+worktree, told to carry on from what the worktree holds.
+
+Nor does a job GitHub cancelled before any step ran, as when no runner picked it up. When a PR
+the loop waits on has one on its head commit, the loop re-runs that run's failed jobs once
+(`gh run rerun <id> --failed`) and keeps waiting. A second such cancellation of the same run is a
+failure, as any other is.
 
 A session whose PR can only pass `size` or `codeowners` on your approval requests your review,
 says why in its [brief](#the-brief), and stops with `NEEDS_HUMAN: PR #<n>
@@ -454,14 +487,35 @@ review, the loop watches each of its PRs for a comment from you made since the P
 session answers in a PR comment, makes the change you asked for, or both, then updates the brief;
 you're told again if it still needs you. Only your comments on the PR itself count, not replies
 on review threads, nor a comment one of your own Claude sessions posted for you under the
-`> 🤖 Agent comment` marker. Each comment resumes one session. The loop waits an hour for your
-answer, as it does for an approval. After that its stop message lists the PR, and you move the
-issue back to Todo once you've commented.
+`> 🤖 Agent comment` marker. Each comment resumes one session: as the loop moves the issue back,
+it sets each of the issue's briefs' why to `Nothing yet.`, which leaves your comment older than
+the brief, and a session that then stops without a why gets its stop's reason written in. If you
+commented while that session ran, the loop writes nothing and doesn't ping you: the edit would
+bury your comment, and the next pass resumes the session for it instead. The
+loop waits an hour for your answer, as it does for an approval, and its stop message lists the
+PR. A comment you make while the loop is stopped is picked up when it next starts: each pass, it
+checks every In review issue's open PRs, whichever run stopped them, but waits only on this
+run's. A PR with no brief was never stopped for you, so your comments there never move its issue:
+an In review issue you're working on by hand stays yours.
 
 The loop stops, and says why, when nothing is left to take, at the iteration cap, or when its
 PRs still haven't merged, been approved, or had your answer, after it has waited an hour.
+A `gh` call that fails with an HTTP 5xx, or on the network (a timeout, a reset or refused
+connection, a DNS lookup, a TLS handshake or a cut-off response), is retried after 30 s, 1, 2, 4
+and 8 minutes, with a line printed for each retry; the loop stops only if the fifth retry fails too, and says it gave
+up after 5 retries. Any other `gh` error, and any failure to mint the app's token, stops it at
+once.
 It won't start while `main`'s latest `audit_check` run is red or a `policy-violation` issue is
 open (see [Main audit](#main-audit)); that stop reads `Ralph loop stopped: NEEDS_HUMAN: …`.
+
+While it runs, the loop prints a line to its terminal for each step, starting with the time:
+its start (how many issues are left, and the next), each session's start (the issue's title,
+its log and its worktree), each PR opened and merged (with the minutes since its session
+started), each board move it makes and why (`#7 → Todo (PR #12 was approved, but policy / size
+failed)`), each PR it brings up to date with `main` or stops waiting on, the improver's proposals
+and needs, a usage-limit wait (with the time it carries on), each retry of a failed `gh` call,
+and every stop, with the same text you're sent. They're plain lines, so they read the same piped
+or through `tee`. `--dry-run` prints only the next issue.
 
 Every message to you starts `Ralph loop`. A `notify` command that should only page for what
 needs you can match `needs you`, `NEEDS_HUMAN:`, `needs your decision` and `can't start`; every
@@ -506,6 +560,12 @@ they are.
 One `name=value` per line. A line starting with `#` is a comment; a `#` later in a line is part
 of the value.
 
+Settings for one machine go in `.ralph/config.local`, in the same form, read on top of
+`.ralph/config`: a key there wins. Keep it out of git, with `.gitignore` or, to leave the repo
+unchanged, `.git/info/exclude`. It is the place for `inbox_url`, which names your machine on your
+private network and shouldn't be committed, and for `session_path` or `notify` when they differ
+from machine to machine. The loop, `devtool pr create` and `devtool inbox` all read it.
+
 | Key | |
 |---|---|
 | `app_id`, `installation_id`, `app_slug` | The GitHub App, and the installation on this repo. Required. |
@@ -517,6 +577,7 @@ of the value.
 | `cleanup_list`, `cleanup_prune` | Set both or neither. The first prints the issue numbers that have a device of their own (a simulator, say), one per line; the second, given an issue, removes its device. The loop prunes each closed issue's device after every pass. |
 | `update_hook` | A shell command run as the bot after `main` is merged into a PR's branch. It runs in a fresh worktree, `<checkout>-update-<pr>`, with a detached `HEAD` at `origin/<branch>`, so it holds nothing a session built or installed and has no current branch. The worktree is removed afterwards, and `session_path` isn't on its `PATH`. The hook may resolve conflicts and commit; it must commit whatever it changes, or stage it during a conflicted merge. The update fails if the hook exits non-zero, or leaves a conflict or anything `git status` lists, untracked files included. |
 | `session_path` | Directories put first on the session's `PATH`, separated by `:`. A leading `~/` (or `~` alone) is your home directory, and other entries that aren't absolute are from the checkout, `~name/…` included. |
+| `inbox_url` | Usually in `config.local`. Where you reach [`devtool inbox`](#the-inbox), such as `https://<machine>.<tailnet>.ts.net`. When set, a message that needs you links to the PR's page there, `<inbox_url>/<owner>/<repo>/pull/<n>`, instead of its brief. The brief is still written. |
 
 `notify` and the cleanup commands run in the checkout.
 
@@ -571,16 +632,23 @@ unless that bot is listed, so without it the PR's `review` check fails.
 A page to decide a PR from, served from your own machine:
 
 ```sh
-devtool inbox [--port 8377] [--host <name>]
+devtool inbox [<checkout> ...] [--port 8377] [--host <name>]
 ```
 
-Run it from the project's checkout, then open `http://127.0.0.1:8377/<owner>/<repo>/pull/<n>`.
-The page shows the PR's [brief](#the-brief) as plain text, with an **Approve** button and a text
-field. Approve posts your approving review; the field posts a PR comment, which the
+Give it the checkout of each repo whose Ralph loop it serves, or run it with none from inside one
+checkout to serve just that one. Each checkout needs its `.ralph/config`, and its repo is the one
+`gh` names there. Then open `http://127.0.0.1:8377/`: under each repo's name, it lists the open PRs
+whose brief says they need you, each with why. A repo with none waiting isn't shown, and one
+GitHub refused shows what GitHub said, while the others still list. A brief whose `## Why this needs you` is
+`Nothing yet.` isn't listed, and one without that section is, so it isn't missed. The list reads
+the 100 most recently updated open PRs, and each one's first 100 comments.
+
+A PR's page, `/<owner>/<repo>/pull/<n>`, shows the PR's [brief](#the-brief) as plain text, its
+checks' states, each linked to its run, an **Approve** button and a text field. Approve posts your approving review; the field posts a PR comment, which the
 [Ralph loop](#ralph-loop) hands to a resumed session. Both go through `gh`, so they are yours,
 exactly as if made on GitHub, and the page holds nothing itself: every view is read from GitHub.
-It reads the app's slug from `.ralph/config`, since only the app's bot's comment, or yours,
-counts as the brief.
+It reads each repo's app slug from that checkout's `.ralph/config`, since only the app's bot's
+comment, or yours, counts as the brief.
 
 **Who can reach it.** It listens on `127.0.0.1` only, and has no login of its own: whoever can
 reach the page can approve as you. It answers only under a name it knows, which stops another
@@ -592,12 +660,15 @@ public address or a network you share. With Tailscale, that is two steps, becaus
 `tailscale serve` passes on the name your phone asked for:
 
 ```sh
-devtool inbox --host <machine>.<tailnet>.ts.net
+devtool inbox ~/code/app ~/code/site --host <machine>.<tailnet>.ts.net
 tailscale serve 8377
 ```
 
-Then open `https://<machine>.<tailnet>.ts.net/<owner>/<repo>/pull/<n>` on your phone. If the
-page says it isn't served under that name, start it again with that name as `--host`.
+Then open `https://<machine>.<tailnet>.ts.net/` on your phone. If the page says it isn't served
+under that name, start it again with that name as `--host`. Set `inbox_url` in each loop's
+`.ralph/config.local` to that one address, and the loop's message links to the PR's page instead
+of its brief. `config.local` is never committed, so your private network's name stays out of the
+repo.
 
 ## Develop
 

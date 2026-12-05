@@ -1,12 +1,15 @@
+import io
+import re
 import subprocess
 from dataclasses import replace
+from datetime import datetime
 
 import pytest
 from ralph_fakes import FakeGitHub, FakeSession
 
 from devtool import cli, ralph_command
 from devtool.ralph import TODO, GitHubError, Issue, Outcome, PullRequest
-from devtool.ralph_command import NoDevices, Parts, assemble, branch_prefix, main
+from devtool.ralph_command import NoDevices, Parts, assemble, branch_prefix, main, progress
 from devtool.ralph_config import Config, ConfigError
 from devtool.ralph_session import Bot
 from devtool.ralph_token import TokenError
@@ -15,7 +18,7 @@ from devtool.ralph_wiring import CommandDevices, DevicesError
 CONFIG = Config(
     app_id="1", installation_id="2", app_slug="some-app", board_owner="someone", board_number=3,
     merge_mode="label", review_check="review / claude", audit_check="audit / main",
-    update_hook="scripts/after-merge",
+    update_hook="scripts/after-merge", inbox_url="https://mac.tail1234.ts.net",
 )  # fmt: skip
 REQUIRED = (
     "app_id=1\ninstallation_id=2\napp_slug=some-app\nboard_owner=someone\nboard_number=3\n"
@@ -57,6 +60,7 @@ def test_the_adapter_and_session_are_built_from_the_config_and_what_github_says(
     assert github.branch_prefix == session.branch_prefix == "someone"
     assert github.approver == session.approver == "The-Owner"
     assert github.bot == "some-app[bot]"
+    assert github.inbox_url == "https://mac.tail1234.ts.net"
 
 
 def test_the_check_before_the_loop_mints_a_token(tmp_path):
@@ -247,10 +251,13 @@ def test_an_error_stops_the_loop_through_notify_only_and_exits_1(
     notes = []
     github = FakeGitHub([] if where == "devices" else [Issue(7, TODO)])
     fail = Failing(error)
-    built = Parts(github, fail, fail, notes.append, False, fail if where == "start" else nothing)
+    said = []
+    preflight = fail if where == "start" else nothing
+    built = Parts(github, fail, fail, notes.append, False, preflight, said.append)
 
     assert main(["--milestone", "2"], repo=tmp_path, connect=Connect(built)) == 1
     assert notes == [stop]  # a TokenError already says "Ralph loop can't …"
+    assert said[-1:] == [stop]
     assert capsys.readouterr().out == ""
     if where == "start":  # nothing was taken, so no issue is left in In progress
         assert github.moves == []
@@ -295,3 +302,65 @@ def test_a_live_run_mints_as_the_configured_app_reading_its_key_only_to_sign(tmp
     tokens = built["tokens"]
     assert (tokens.app_id, tokens.installation_id, read) == ("1", "2", [])
     assert (tokens.sign(b"claims"), read) == (b"key signed claims", ["some-app"])
+
+
+def test_a_progress_line_starts_with_the_time_and_indents_what_follows():
+    out = io.StringIO()
+
+    progress(lambda: datetime(2026, 12, 3, 16, 9, 59), out)(
+        "#17 started: a title\nlog x, worktree y"
+    )
+
+    assert out.getvalue() == "16:09 #17 started: a title\n      log x, worktree y\n"
+
+
+def test_a_run_says_its_progress_through_the_parts(tmp_path):
+    config_file(tmp_path)
+    said = []
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: (Outcome(pr=40), PullRequest(40), False)})
+    built = Parts(github, session, NoDevices(), [].append, improves=False, say=said.append)
+
+    assert main(["--milestone", "2"], repo=tmp_path, connect=Connect(built)) == 0
+    assert (said[:1], said[-1:]) == (
+        ["Ralph loop on #2: 1 issue to go, next #7"],
+        ["Ralph loop stopped: milestone complete."],
+    )
+
+
+def test_the_loop_and_its_sessions_print_progress_to_the_same_terminal(tmp_path, capsys):
+    built = parts(tmp_path)
+
+    built.say("a line")
+
+    assert built.session.say is built.say
+    assert re.fullmatch(r"\d\d:\d\d a line\n", capsys.readouterr().out)
+
+
+def test_the_iteration_cap_is_3_unless_given(tmp_path):
+    config_file(tmp_path)
+    notes = []
+    issues = [7, 8, 9, 10]
+    github = FakeGitHub([Issue(n, TODO) for n in issues])
+    runs = {n: (Outcome(pr=n + 33), PullRequest(n + 33), False) for n in issues}
+    built = Parts(github, FakeSession(github, runs), NoDevices(), notes.append, improves=False)
+
+    assert main(["--milestone", "2"], repo=tmp_path, connect=Connect(built)) == 0
+    assert notes[-1].startswith("Ralph loop stopped: iteration cap (3) reached.")
+
+
+def test_a_live_run_retries_githubs_5xx_answers_with_a_real_sleep_and_says_each(
+    tmp_path, monkeypatch, capsys
+):
+    given = []
+    monkeypatch.setattr(ralph_command, "assemble", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        ralph_command, "gh_runner", lambda run, sleep=None, say=None: given.append((sleep, say))
+    )
+
+    ralph_command.live(CONFIG, tmp_path)
+    [(sleep, say)] = given
+    say("gh api graphql failed with HTTP 504")
+
+    assert sleep == ralph_command.time.sleep
+    assert re.fullmatch(r"\d\d:\d\d gh api graphql failed with HTTP 504\n", capsys.readouterr().out)

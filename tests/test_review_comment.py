@@ -89,3 +89,20 @@ def test_a_missing_or_empty_comment_fails_naming_the_rule_and_the_fix(tmp_path, 
             f"Review: no comment to post in {output}. The review's structured output needs a "
             "non-empty `comment`; re-run the review job.\n"
         ), output
+
+
+def test_with_a_fingerprint_the_comment_ends_with_a_hidden_marker_of_the_verdict(tmp_path, capsys):
+    output = write_output(tmp_path, {"verdict": "REQUEST_CHANGES", "comment": "## Spec"})
+    execution = write_run(tmp_path, INIT)
+    fp = "a" * 64
+
+    code = main(
+        ["--output", str(output), "--execution", str(execution), "--effort", "high"]
+        + ["--fingerprint", fp, "--head", "b" * 40],
+        stdin=io.StringIO(),
+    )
+
+    assert code == 0
+    assert capsys.readouterr().out.endswith(
+        f"at effort `high`.\n\n<!-- devtool-review: REQUEST_CHANGES {fp} on {'b' * 40} -->\n"
+    )

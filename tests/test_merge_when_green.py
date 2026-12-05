@@ -46,11 +46,15 @@ def person(login):
     return {"__typename": "Bot" if login == "claude" else "User", "login": login}
 
 
-def review_thread(author, body, *replies):
-    """An unresolved review thread: its first comment and any replies, as (login, body) pairs."""
+def review_thread(author, body, *replies, resolved=False):
+    """A review thread, unresolved unless `resolved`, posted after the head commit: its first
+    comment and any replies, as (login, body) pairs."""
     comments = [(author, body), *replies]
-    nodes = [{"author": person(who), "body": text, "url": "u"} for who, text in comments]
-    return {"isResolved": False, "comments": {"nodes": nodes}}
+    nodes = [
+        {"author": person(who), "body": text, "url": "u", "createdAt": "2026-12-05T01:00:00Z"}
+        for who, text in comments
+    ]
+    return {"isResolved": resolved, "comments": {"nodes": nodes}}
 
 
 def check_run(name, conclusion="success", status="completed", started="2026-11-27T01:00:00Z"):
@@ -88,7 +92,14 @@ def pr_node(number=12, checks=None, rollup=(), comments=(), mergeable="MERGEABLE
         "labels": {"nodes": [{"name": "merge-when-green"}]},
         "comments": {"nodes": [{"body": body} for body in comments]},
         "commits": {
-            "nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": list(rollup)}}}}]
+            "nodes": [
+                {
+                    "commit": {
+                        "committedDate": "2026-12-05T00:00:00Z",
+                        "statusCheckRollup": {"contexts": {"nodes": list(rollup)}},
+                    }
+                }
+            ]
         },
     }
 
@@ -207,6 +218,37 @@ def test_an_answered_judgement_thread_holds_up_the_merge(capsys, tmp_path):
     run(github, tmp_path=tmp_path)
 
     assert capsys.readouterr().out == "#12 waits: 1 blocking review threads\n"
+
+
+def test_a_resolved_hard_thread_with_no_commit_after_it_holds_up_the_merge(capsys, tmp_path):
+    hard = review_thread("claude", "[Spec] hard: missing", ("onato", "Done"), resolved=True)
+    github = FakeGitHub([pr_node()], threads={12: [hard]})
+
+    run(github, tmp_path=tmp_path)
+
+    assert capsys.readouterr().out == "#12 waits: 1 blocking review threads\n"
+
+
+def test_a_head_committed_with_an_offset_is_compared_as_a_time(capsys, tmp_path):
+    hard = review_thread("claude", "[Spec] hard: missing", ("onato", "Done"), resolved=True)
+    node = pr_node()
+    # 13:30+13:00 is 00:30Z, before the 01:00Z finding, though it sorts after it as text.
+    node["commits"]["nodes"][0]["commit"]["committedDate"] = "2026-12-05T13:30:00+13:00"
+    github = FakeGitHub([node], threads={12: [hard]})
+
+    run(github, tmp_path=tmp_path)
+
+    assert capsys.readouterr().out == "#12 waits: 1 blocking review threads\n"
+
+
+def test_a_resolved_judgement_thread_declined_by_a_reply_doesnt(capsys, tmp_path):
+    reply = ("onato", "Not applying it: the issue names it so.")
+    declined = review_thread("claude", "[Spec] judgement: rename", reply, resolved=True)
+    github = FakeGitHub([pr_node()], threads={12: [declined]})
+
+    run(github, tmp_path=tmp_path)
+
+    assert capsys.readouterr().out == "#12 merged: feat: a thing (#12)\n"
 
 
 def test_a_head_with_no_checks_at_all_waits_for_them(capsys, tmp_path):

@@ -30,7 +30,9 @@ class FakeGh:
         return reply if isinstance(reply, str) else json.dumps({"data": reply})
 
 
-def adapter(gh, board_owner="owner", review_check="claude-review", merge_mode="auto"):
+def adapter(
+    gh, board_owner="owner", review_check="claude-review", merge_mode="auto", inbox_url=None
+):
     return GitHubAdapter(
         "owner/repo",
         board_owner,
@@ -42,14 +44,23 @@ def adapter(gh, board_owner="owner", review_check="claude-review", merge_mode="a
         bot="the-app[bot]",
         merge_mode=merge_mode,
         audit_check="main-audit / audit",
+        inbox_url=inbox_url,
     )
 
 
 def sub_issue(
-    number, state="OPEN", status="Todo", blockers=(), project=2, labels=(), board_owner="owner"
+    number,
+    state="OPEN",
+    status="Todo",
+    blockers=(),
+    project=2,
+    labels=(),
+    board_owner="owner",
+    title="",
 ):
     return {
         "number": number,
+        "title": title,
         "state": state,
         "labels": {"nodes": [{"name": name} for name in labels]},
         "blockedBy": {"nodes": [{"number": n, "state": s} for n, s in blockers]},
@@ -72,7 +83,7 @@ def test_milestone_issues_come_from_the_parents_sub_issues_with_status_and_open_
                     "subIssues": {
                         "nodes": [
                             sub_issue(6, state="CLOSED", status="Done"),
-                            sub_issue(7, blockers=[(6, "CLOSED")]),
+                            sub_issue(7, blockers=[(6, "CLOSED")], title="site skeleton"),
                             sub_issue(8, blockers=[(6, "CLOSED"), (7, "OPEN")]),
                             sub_issue(9, status="Todo", project=5),
                             sub_issue(10, labels=["bug", "draft"]),
@@ -87,7 +98,7 @@ def test_milestone_issues_come_from_the_parents_sub_issues_with_status_and_open_
 
     assert issues == [
         Issue(6, "Done", is_open=False),
-        Issue(7, "Todo"),
+        Issue(7, "Todo", title="site skeleton"),
         Issue(8, "Todo", open_blockers=(7,)),
         Issue(9, "No status"),
         Issue(10, "Todo", draft=True),
@@ -253,8 +264,16 @@ def commit(**checks):
     return runs_commit(*runs)
 
 
-def run(name, conclusion, started_at):
-    return {"name": name, "conclusion": conclusion, "startedAt": started_at}
+def run(name, conclusion, started_at, steps=1, run_id=1):
+    """A check run, with its step count and its workflow run; no `run_id` for a check that no
+    Actions run made."""
+    return {
+        "name": name,
+        "conclusion": conclusion,
+        "startedAt": started_at,
+        "steps": {"totalCount": steps},
+        "checkSuite": {"workflowRun": {"databaseId": run_id} if run_id else None},
+    }
 
 
 def runs_commit(*runs):
@@ -293,7 +312,12 @@ def test_pull_request_counts_review_change_requests_and_the_trailing_ci_failures
     pr = adapter(gh).pull_request(41)
 
     assert pr == PullRequest(
-        41, changes_requested=3, ci_failure_streak=2, has_retro_notes=False, checks=CHECKS_FAILED
+        41,
+        changes_requested=3,
+        ci_failure_streak=2,
+        has_retro_notes=False,
+        checks=CHECKS_FAILED,
+        failed_checks=("ci", "claude-review"),
     )
     assert "number=41" in sent_variables(gh.calls[0])
 
@@ -321,6 +345,16 @@ def test_pull_request_says_whether_it_is_behind_main(state, behind):
 
     assert adapter(gh).pull_request(54).behind is behind
     assert "mergeStateStatus" in sent_query(gh.calls[0])
+
+
+def test_pull_request_names_the_checks_that_failed_on_its_head():
+    commits = [
+        commit(lint="FAILURE"),
+        commit(lint="SUCCESS", policy_size="FAILURE", policy_codeowners="FAILURE", ci="SKIPPED"),
+    ]
+    gh = FakeGh(pr_reply(commits=commits))
+
+    assert adapter(gh).pull_request(54).failed_checks == ("policy-codeowners", "policy-size")
 
 
 def test_pull_request_names_its_branch():
@@ -489,11 +523,14 @@ def test_set_status_to_a_status_the_board_lacks_fails_before_touching_the_board(
     assert len(gh.calls) == 1
 
 
-def open_pr_reply(closing=(), on_branch=0):
+def open_pr_reply(closing=(), on_branch=()):
+    """`closing`: (number, state) of each PR that closes the issue; `on_branch`: the numbers of
+    the open PRs on its branch."""
+    nodes = [{"number": n, "state": s} for n, s in closing]
     return {
         "repository": {
-            "issue": {"closedByPullRequestsReferences": {"nodes": [{"state": s} for s in closing]}},
-            "pullRequests": {"totalCount": on_branch},
+            "issue": {"closedByPullRequestsReferences": {"nodes": nodes}},
+            "pullRequests": {"nodes": [{"number": n} for n in on_branch]},
         }
     }
 
@@ -502,9 +539,9 @@ def open_pr_reply(closing=(), on_branch=0):
     ("reply", "held"),
     [
         (open_pr_reply(), False),
-        (open_pr_reply(closing=["MERGED", "CLOSED"]), False),
-        (open_pr_reply(closing=["MERGED", "OPEN"]), True),
-        (open_pr_reply(on_branch=1), True),
+        (open_pr_reply(closing=[(40, "MERGED"), (41, "CLOSED")]), False),
+        (open_pr_reply(closing=[(40, "MERGED"), (41, "OPEN")]), True),
+        (open_pr_reply(on_branch=[42]), True),
     ],
     ids=["none", "only merged or closed", "an open one closes it", "one is on its branch"],
 )
@@ -512,6 +549,15 @@ def test_an_issue_has_an_open_pr_when_one_closes_it_or_is_on_its_branch(reply, h
     gh = FakeGh(reply)
 
     assert adapter(gh).has_open_pr(119) is held
+    assert {"number=119", "branch=someone/119-ralph"} <= set(sent_variables(gh.calls[0]))
+
+
+def test_an_issues_open_prs_are_those_that_close_it_and_those_on_its_branch_once_each():
+    gh = FakeGh(
+        open_pr_reply(closing=[(40, "MERGED"), (41, "OPEN"), (43, "OPEN")], on_branch=[43, 42])
+    )
+
+    assert adapter(gh).issue_prs(119) == (41, 42, 43)
     assert {"number=119", "branch=someone/119-ralph"} <= set(sent_variables(gh.calls[0]))
 
 
@@ -723,3 +769,39 @@ def test_a_pull_requests_checks_are_its_newest_commits(commits, checks):
     gh = FakeGh(pr_reply(commits=commits))
 
     assert adapter(gh).pull_request(201).checks == checks
+
+
+def job(name, conclusion, steps, run_id, started_at="2026-11-27T08:00:00Z"):
+    return run(name, conclusion, started_at, steps, run_id)
+
+
+def test_pull_request_lists_the_runs_whose_head_job_was_cancelled_before_any_step():
+    head = runs_commit(
+        job("ci-ios", "CANCELLED", 0, 900),
+        job("ci-android", "CANCELLED", 0, 900),  # one run, listed once
+        job("lint", "CANCELLED", 2, 901),  # a step ran: cancelled for real
+        job("build", "FAILURE", 0, 902),
+        job("other-app", "CANCELLED", 0, None),  # not an Actions run
+        job("ci-mac", "CANCELLED", 0, 903, started_at="2026-11-27T07:00:00Z"),
+        job("ci-mac", "SUCCESS", 4, 903),  # its re-run passed
+        job("matrix-a", "FAILURE", 3, 904),  # fail-fast: a real failure...
+        job("matrix-b", "CANCELLED", 0, 904),  # ...cancelled the rest, so --failed would rerun it
+        job("suite-a", "CANCELLED", 1, 905),  # cancelled after a step...
+        job("suite-b", "CANCELLED", 0, 905),  # ...so the run holds a real cancellation
+    )
+    earlier = runs_commit(job("ci-ios", "CANCELLED", 0, 800))
+    gh = FakeGh(pr_reply(commits=[earlier, head]))
+
+    pr = adapter(gh).pull_request(54)
+
+    assert pr.never_started == (900,)
+    assert "steps(first: 1) { totalCount }" in sent_query(gh.calls[0])
+    assert "workflowRun { databaseId }" in sent_query(gh.calls[0])
+
+
+def test_rerun_failed_reruns_the_runs_failed_and_cancelled_jobs():
+    gh = FakeGh("")
+
+    adapter(gh).rerun_failed(900)
+
+    assert gh.calls == [(["run", "rerun", "900", "--failed", "--repo", "owner/repo"], None)]

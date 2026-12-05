@@ -1,6 +1,7 @@
 """The Ralph loop's GitHub, through `gh`: the board, a milestone's issues and PRs."""
 
 import json
+import re
 import subprocess
 from collections.abc import Callable
 
@@ -22,15 +23,43 @@ Run = Callable[[list[str], str | None], str]
 DRAFT, PLAN_APPROVED = "draft", "plan-approved"
 AGENT_MARKER = "> 🤖 Agent comment — written by Claude Code"
 FAILURE, SUCCESS = "FAILURE", "SUCCESS"
+BACKOFFS = (30, 60, 120, 240, 480)  # seconds before each retry of a passing failure
+# What `gh` says when GitHub, or the network on the way to it, fails in a way that passes.
+PASSING = re.compile(
+    r"\bHTTP 5\d\d\b|operation timed out|i/o timeout|connection reset by peer"
+    r"|connection refused|no such host|TLS handshake timeout|unexpected EOF"
+)
 
 
-def gh_runner(subprocess_run: Callable[..., subprocess.CompletedProcess]) -> Run:
+def gh_runner(
+    subprocess_run: Callable[..., subprocess.CompletedProcess],
+    sleep: Callable[[float], None] | None = None,
+    say: Callable[[str], None] = print,
+) -> Run:
+    """With `sleep`, a call that fails with a 5xx or a network failure is tried again after
+    each backoff."""
+    backoffs = BACKOFFS if sleep else ()
+
     def run(args: list[str], stdin: str | None) -> str:
-        result = subprocess_run(["gh", *args], input=stdin, capture_output=True, text=True)
-        if result.returncode != 0:
-            command = " ".join(arg.partition("\n")[0] + "…" if "\n" in arg else arg for arg in args)
-            raise GitHubError(f"gh {command}: {result.stderr.strip()}")
-        return result.stdout
+        command = " ".join(arg.partition("\n")[0] + "…" if "\n" in arg else arg for arg in args)
+        retries = enumerate(backoffs, 1)
+        while True:
+            result = subprocess_run(["gh", *args], input=stdin, capture_output=True, text=True)
+            if result.returncode == 0:
+                return result.stdout
+            error = result.stderr.strip()
+            passing = PASSING.search(error)
+            retry = next(retries, None) if passing else None
+            if retry is None:
+                gave_up = passing and backoffs
+                after = f" (gave up after {len(backoffs)} retries)" if gave_up else ""
+                raise GitHubError(f"gh {command}: {error}{after}")
+            number, wait = retry
+            say(
+                f"gh {command} failed with {passing[0]}; "
+                f"retrying in {wait} s ({number} of {len(backoffs)})"
+            )
+            sleep(wait)
 
     return run
 
@@ -42,6 +71,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
       subIssues(first: 100) {
         nodes {
           number
+          title
           state
           labels(first: 20) { nodes { name } }
           blockedBy(first: 20) { nodes { number state } }
@@ -85,7 +115,11 @@ query($owner: String!, $repo: String!, $number: Int!) {
         nodes {
           commit {
             statusCheckRollup {
-              contexts(first: 100) { nodes { ... on CheckRun { name conclusion startedAt } } }
+              contexts(first: 100) { nodes { ... on CheckRun {
+                name conclusion startedAt
+                steps(first: 1) { totalCount }
+                checkSuite { workflowRun { databaseId } }
+              } } }
             }
           }
         }
@@ -151,9 +185,11 @@ OPEN_PRS_QUERY = """
 query($owner: String!, $repo: String!, $number: Int!, $branch: String!) {
   repository(owner: $owner, name: $repo) {
     issue(number: $number) {
-      closedByPullRequestsReferences(first: 20, includeClosedPrs: false) { nodes { state } }
+      closedByPullRequestsReferences(first: 20, includeClosedPrs: false) {
+        nodes { number state }
+      }
     }
-    pullRequests(headRefName: $branch, states: OPEN) { totalCount }
+    pullRequests(headRefName: $branch, states: OPEN, first: 20) { nodes { number } }
   }
 }
 """
@@ -176,8 +212,10 @@ class GitHubAdapter:
         bot: str,
         merge_mode: str,
         audit_check: str,
+        inbox_url: str | None = None,
     ):
         self.owner, self.repo = repo.split("/")
+        self.inbox_url = inbox_url
         self.board_owner = board_owner
         self.board_number = board_number
         self.review_check = review_check
@@ -211,6 +249,7 @@ class GitHubAdapter:
                 b["number"] for b in node["blockedBy"]["nodes"] if b["state"] == "OPEN"
             ),
             draft=any(label["name"] == DRAFT for label in node["labels"]["nodes"]),
+            title=node["title"],
         )
 
     def _status(self, items: list[dict]) -> str:
@@ -250,9 +289,17 @@ class GitHubAdapter:
             blocked_with_checks_passing=pr["mergeStateStatus"] == "BLOCKED"
             and all_passed(commits[-1]),
             checks=checks_state(commits[-1]),
+            failed_checks=tuple(sorted(n for n, c in commits[-1].items() if c == FAILURE)),
+            never_started=never_started(pr["commits"]["nodes"][-1]["commit"]),
         )
 
+    def rerun_failed(self, run: int) -> None:
+        self.run(["run", "rerun", str(run), "--failed", "--repo", self._repo()], None)
+
     def has_open_pr(self, issue: int) -> bool:
+        return bool(self.issue_prs(issue))
+
+    def issue_prs(self, issue: int) -> tuple[int, ...]:
         """`includeClosedPrs: false` still lists merged PRs, so their state is checked here."""
         data = self._graphql(
             OPEN_PRS_QUERY,
@@ -262,9 +309,9 @@ class GitHubAdapter:
             branch=branch_name(self.branch_prefix, issue),
         )["repository"]
         closing = data["issue"]["closedByPullRequestsReferences"]["nodes"]
-        return data["pullRequests"]["totalCount"] > 0 or any(
-            pr["state"] == "OPEN" for pr in closing
-        )
+        numbers = {pr["number"] for pr in closing if pr["state"] == "OPEN"}
+        numbers |= {pr["number"] for pr in data["pullRequests"]["nodes"]}
+        return tuple(sorted(numbers))
 
     def is_open(self, issue: int) -> bool:
         args = [
@@ -312,17 +359,24 @@ class GitHubAdapter:
         return self.run(args, f"{AGENT_MARKER}\n\n{body}").strip()
 
     def explain(self, pr: int, reason: str, *, overwrite: bool) -> str:
+        """Writes `reason` into the PR's brief, and gives what the owner opens to decide: the
+        PR's page in `devtool inbox` if `inbox_url` is set, else the brief. Without `overwrite`,
+        a why the session wrote is kept, but not `Nothing yet.`: the owner is needed now."""
         comments = self._each(f"issues/{pr}/comments")
         found = brief.find(comments, self.bot, self.approver)
         if found is None:
             args = ["api", f"repos/{self._repo()}/issues/{pr}/comments"]
             body = brief.with_why(None, reason)
-        elif overwrite:
+        elif overwrite or not brief.needs_owner(found["body"]):
             args = ["api", "-X", "PATCH", f"repos/{self._repo()}/issues/comments/{found['id']}"]
             body = brief.with_why(found["body"], reason)
         else:
-            return found["html_url"]
-        return self.run([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
+            return self._page(pr) or found["html_url"]
+        url = self.run([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
+        return self._page(pr) or url
+
+    def _page(self, pr: int) -> str | None:
+        return self.inbox_url and f"{self.inbox_url.rstrip('/')}/{self._repo()}/pull/{pr}"
 
     def _is_brief(self, comment: dict) -> bool:
         """Anyone can comment on a public repo's PR, so only the bot's or the owner's counts."""
@@ -330,9 +384,12 @@ class GitHubAdapter:
 
     def owner_comment(self, pr: int) -> int | None:
         """A comment under the agent marker was posted for the owner by a Claude session of
-        theirs, not written by them: Ralph's own sessions comment as the bot."""
+        theirs, not written by them: Ralph's own sessions comment as the bot. A PR without a
+        brief was never stopped for the owner, so their comments there are left alone."""
         comments = self._each(f"issues/{pr}/comments")
-        edited = max((c["updated_at"] for c in comments if self._is_brief(c)), default="")
+        edited = max((c["updated_at"] for c in comments if self._is_brief(c)), default=None)
+        if edited is None:
+            return None
         said = [
             c["id"]
             for c in comments
@@ -403,14 +460,35 @@ class GitHubAdapter:
 UNDECIDED = {None, "SKIPPED"}
 
 
-def check_runs(commit: dict) -> dict[str, str]:
-    """Each check's newest conclusion; a commit pushed with others may have no runs (a null
-    rollup). GitHub lists a re-run check's runs in no time order, and a queued run has no
-    start yet, which makes it the newest."""
+def newest_runs(commit: dict) -> dict[str, dict]:
+    """Each check's newest run; a commit pushed with others may have no runs (a null rollup).
+    GitHub lists a re-run check's runs in no time order, and a queued run has no start yet,
+    which makes it the newest."""
     rollup = commit["statusCheckRollup"]
     nodes = rollup["contexts"]["nodes"] if rollup else []
     runs = sorted((run for run in nodes if "name" in run), key=lambda run: run["startedAt"] or "~")
-    return {run["name"]: run["conclusion"] for run in runs}
+    return {run["name"]: run for run in runs}
+
+
+def check_runs(commit: dict) -> dict[str, str]:
+    """Each check's newest conclusion."""
+    return {name: run["conclusion"] for name, run in newest_runs(commit).items()}
+
+
+def never_started(commit: dict) -> tuple[int, ...]:
+    """The workflow runs with a job whose newest check run was cancelled before any step ran:
+    no runner took it, so nothing failed. Not a run that also holds a real failure or
+    cancellation: `gh run rerun --failed` would re-run that too, as after a fail-fast matrix."""
+    unstarted, failed = set(), set()
+    for run in newest_runs(commit).values():
+        if not run["checkSuite"]["workflowRun"]:
+            continue
+        number = run["checkSuite"]["workflowRun"]["databaseId"]
+        if run["conclusion"] == "CANCELLED" and run["steps"]["totalCount"] == 0:
+            unstarted.add(number)
+        elif run["conclusion"] in ("CANCELLED", FAILURE):
+            failed.add(number)
+    return tuple(sorted(unstarted - failed))
 
 
 def all_passed(runs: dict[str, str]) -> bool:

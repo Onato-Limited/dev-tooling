@@ -1,3 +1,4 @@
+import inspect
 import io
 import json
 import tomllib
@@ -5,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from devtool.cli import main
+from devtool.cli import COMMANDS, main
 
 PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
 
@@ -30,7 +31,8 @@ def test_an_unknown_command_exits_2_and_lists_the_commands(capsys):
     assert (
         "choose from pr-size, pr-shape, protected-paths, codeowners, required-checks, "
         "secrets-report, "
-        "review-verdict, review-comment, review-prompt, review-threads, merge-when-green, "
+        "review-verdict, review-comment, review-prompt, review-threads, review-skip, "
+        "merge-when-green, "
         "main-audit, main-alarm, ralph, local-ci, approval-rerun, pr" in err
     )
 
@@ -53,3 +55,9 @@ def test_pr_size_runs_on_the_numstat_from_stdin_and_returns_its_exit_code(monkey
 
     assert code == 1
     assert capsys.readouterr().out.startswith("11 changed lines, limit 10\n")
+
+
+@pytest.mark.parametrize("name", sorted(COMMANDS))
+def test_every_command_takes_the_stdin_the_cli_passes(name):
+    # The CLI calls each command's main(rest, stdin=sys.stdin).
+    inspect.signature(COMMANDS[name].main).bind([], stdin=io.StringIO())

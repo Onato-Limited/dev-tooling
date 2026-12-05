@@ -32,6 +32,7 @@ class Parts:
     improves: bool  # the project has an improver prompt
     # Mints a token before the loop: a missing key then stops it before an issue moves.
     preflight: Callable[[], object] = lambda: None
+    say: Callable[[str], None] = lambda _: None  # a progress line for the terminal
 
 
 class NoDevices:
@@ -73,7 +74,9 @@ def assemble(
         bot=f"{config.app_slug}[bot]",
         merge_mode=config.merge_mode,
         audit_check=config.audit_check,
+        inbox_url=config.inbox_url,
     )
+    say = progress(datetime.now, sys.stdout)
     session_path = config.session_path and ":".join(
         str(from_home(entry) or repo / entry) for entry in config.session_path.split(":")
     )
@@ -89,13 +92,26 @@ def assemble(
         start=start,
         environ=environ,
         now=datetime.now,
+        say=say,
     )
     devices: Devices = NoDevices()
     if config.cleanup_list and config.cleanup_prune:
         devices = CommandDevices(config.cleanup_list, config.cleanup_prune, repo, run)
     improves = (repo / ".ralph" / "IMPROVE.md").exists()
     notify = notifier(config.notify, repo, run)
-    return Parts(github, session, devices, notify, improves, lambda: tokens.current())
+    return Parts(github, session, devices, notify, improves, lambda: tokens.current(), say)
+
+
+def progress(now: Callable[[], datetime], out: TextIO) -> Callable[[str], None]:
+    """Prints a progress line as `HH:MM text`, with any further lines indented under the text;
+    plain lines, so they read the same piped or through `tee`."""
+
+    def say(text: str) -> None:
+        first, *rest = text.splitlines()
+        out.write("".join([f"{now():%H:%M} {first}\n", *(f"      {line}\n" for line in rest)]))
+        out.flush()
+
+    return say
 
 
 def branch_prefix(run: Runner, repo: Path) -> str:
@@ -117,7 +133,7 @@ def live(config: Config, repo: Path) -> Parts:
 
     post = github_post(urllib.request.urlopen)
     tokens = Tokens(config.app_id, config.installation_id, sign, post, time.time)
-    gh = gh_runner(subprocess.run)
+    gh = gh_runner(subprocess.run, time.sleep, progress(datetime.now, sys.stdout))
     return assemble(
         config, repo, gh, subprocess.run, subprocess.Popen, dict(os.environ), tokens=tokens
     )
@@ -133,7 +149,9 @@ def main(
     parser = argparse.ArgumentParser(prog="devtool ralph", description=__doc__)
     parser.add_argument("--milestone", type=int, required=True, help="the parent issue")
     parser.add_argument("--dry-run", action="store_true", help="print the next issue and stop")
-    parser.add_argument("--max-iterations", type=int, default=3, help="sessions to start at most")
+    parser.add_argument(
+        "--max-iterations", type=int, default=3, help="sessions to start at most; 0 for no cap"
+    )
     args = parser.parse_args(argv)
     repo = repo or Path.cwd()
     parts = None
@@ -154,6 +172,7 @@ def main(
             args.max_iterations,
             improves=parts.improves,
             devices=parts.devices,
+            say=parts.say,
         )
     except ConfigError as error:
         print(error)
@@ -161,6 +180,10 @@ def main(
     except (GitHubError, TokenError, DevicesError) as error:
         said = str(error)  # a TokenError already says "Ralph loop can't …"
         stop = said if said.startswith("Ralph loop") else f"Ralph loop stopped: {said}"
-        (parts.notify if parts and not args.dry_run else print)(stop)
+        if parts and not args.dry_run:
+            parts.notify(stop)
+            parts.say(stop)
+        else:
+            print(stop)
         return 1
     return 0
