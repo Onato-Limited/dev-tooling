@@ -877,7 +877,10 @@ RUN_9 = "https://github.com/owner/repo/actions/runs/9"
     ],
 )
 def test_the_apps_local_audit_comment_counts_as_green_when_it_is_the_newest_result(history, failed):
-    assert adapter(FakeGh(history)).failed_audit() == failed
+    gh = FakeGh(history)
+
+    assert adapter(gh).failed_audit() == failed
+    assert "steps(first: 1) { totalCount }" in sent_query(gh.calls[0])
 
 
 def results(head, *rows, login="the-app", kind="Bot"):
