@@ -261,6 +261,27 @@ Before the first review:
 Fork PRs are skipped, since they must never get the token, and a skipped job counts as passing,
 so give them a person's review instead.
 
+### Before the first push
+
+`devtool review --local` runs the same review on your branch before it has a PR, and prints the
+findings, hard ones first. It posts nothing and counts for nothing; the PR's own review still
+decides. It exits 1 when the review asks for changes.
+
+```bash
+uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool review --local \
+  [--base origin/main] [--title "feat: …"] [--body-file pr.md]
+```
+
+The title defaults to the last commit's subject. The reviewer is kept apart from the author:
+- a fresh `claude -p`, started in an empty directory, with no session persistence, no auto memory
+  and no MCP servers or settings but the machine's own;
+- it reads HEAD's commit from a temporary worktree, never your working directory;
+- the model, effort and rule files are the base branch's, from its call to `claude-review.yml`,
+  so the branch under review can't change them.
+
+It needs `claude` on the PATH, `gh` signed in, and a base that has the review job and the
+standards file. When one is missing, it says which and how to fix it.
+
 ## Review threads
 
 Fails while the PR has an unresolved review thread, outdated ones included, and lists each one.

@@ -14,6 +14,7 @@ from typing import TextIO
 from devtool import local_ci, review_prompt, review_verdict
 from devtool.local_ci import Devtool
 from devtool.local_ci_review import command, messages, without_inline_denials
+from devtool.ralph import GitHubError
 from devtool.ralph_github import Run, gh_runner
 
 INPUT_DIR = ".review-pr"
@@ -34,18 +35,67 @@ There is no tool for inline comments. Return each in the structured output's `in
 FIX = "Fix the hard findings, commit, and run devtool review --local again."
 
 
+class Stop(Exception):
+    """What stops the review before it gives a verdict, and how to fix it."""
+
+
 def git(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
-def review_inputs(base: str) -> dict[str, str]:
+def review_inputs(base: str) -> dict[str, str] | None:
     """The inputs the base's workflows call claude-review.yml with, so the author can't pick
     the model, effort or rules the review runs on."""
     return next(
-        step.inputs
-        for step in local_ci.dev_tooling_jobs(base).values()
-        if isinstance(step, Devtool) and step.workflow == "claude-review.yml"
+        (
+            step.inputs
+            for step in local_ci.dev_tooling_jobs(base).values()
+            if isinstance(step, Devtool) and step.workflow == "claude-review.yml"
+        ),
+        None,
     )
+
+
+def checked(base: str, gh: Run | None) -> tuple[dict[str, str], str]:
+    """The review's inputs and the repository's name, once nothing stands in the review's way."""
+    if git("rev-parse", "--is-inside-work-tree").returncode != 0:
+        raise Stop(
+            "Review: this isn't a git repository. Run devtool review --local from your checkout "
+            "of the branch."
+        )
+    if git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
+        raise Stop(
+            f"Review: there is no {base}. Fetch it with `git fetch origin`, or name the base "
+            "with --base."
+        )
+    if git("rev-list", "--count", f"{base}..HEAD").stdout.strip() == "0":
+        raise Stop(f"Review: HEAD has no commits that {base} lacks. Commit the change first.")
+    inputs = review_inputs(base)
+    if inputs is None:
+        raise Stop(
+            f"Review: no workflow on {base} calls claude-review.yml, so there is no review to "
+            "run here."
+        )
+    missing = review_prompt.missing_standards(base, inputs["standards"])
+    if missing:
+        raise Stop(missing)
+    if not shutil.which("claude"):
+        raise Stop("Review: no `claude` on the PATH. Install Claude Code, or put it on the PATH.")
+    if gh is None:
+        if not shutil.which("gh"):
+            raise Stop(
+                "Review: no `gh` on the PATH. Install the GitHub CLI, and sign in with "
+                "`gh auth login`."
+            )
+        gh = gh_runner(subprocess.run)
+    try:
+        repo = gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], None)
+    except GitHubError as error:
+        raise Stop(
+            f"Review: gh can't name this repository: {error}. Check `gh auth status`, and that "
+            "the checkout has a GitHub remote."
+        ) from None
+    return inputs, repo.strip()
 
 
 def print_findings(output: dict) -> None:
@@ -90,8 +140,16 @@ def review(args, inputs: dict[str, str], repo: str, work: Path) -> int:
         )
     finally:
         git("worktree", "remove", "--force", str(tree))
+    if done.returncode != 0:
+        raise Stop(
+            f"Review: claude exited {done.returncode}. {done.stderr.strip()}\n"
+            "Check that `claude` is signed in (`claude -p hi`), then run devtool review --local "
+            "again."
+        )
     found = without_inline_denials(messages(done.stdout))
     result = next((m for m in reversed(found) if m.get("type") == "result"), {})
+    if not isinstance(result.get("structured_output"), dict):
+        raise Stop("Review: the run ended without a review. Run devtool review --local again.")
     output, execution = work / "output.json", work / "execution.json"
     output.write_text(json.dumps(result.get("structured_output")))
     execution.write_text(json.dumps(found))
@@ -107,10 +165,12 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, gh: Run | None = None) -> i
     parser.add_argument("--body-file", type=Path, help="the PR's body")
     args = parser.parse_args(argv)
 
-    gh = gh or gh_runner(subprocess.run)
-    repo = gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], None)
     work = Path(tempfile.mkdtemp())
     try:
-        return review(args, review_inputs(args.base), repo.strip(), work)
+        inputs, repo = checked(args.base, gh)
+        return review(args, inputs, repo, work)
+    except Stop as stop:
+        print(stop, file=sys.stderr)
+        return 1
     finally:
         shutil.rmtree(work, ignore_errors=True)
