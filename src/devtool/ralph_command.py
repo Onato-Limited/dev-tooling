@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TextIO
 
 from devtool import local_ci_run, ralph
+from devtool.merge_when_green import GitHubError as LocalCiGitHubError
 from devtool.ralph import Devices, GitHub, GitHubError, Session, dry_run
 from devtool.ralph_config import Config, ConfigError, load
 from devtool.ralph_github import GitHubAdapter, Run, gh_runner
@@ -118,7 +119,7 @@ def local_runner(repo: Path, say: Callable[[str], None]) -> Callable[[int, bool]
                 local_ci_run.merge_posted(pr, forge)
             else:
                 local_ci_run.run(pr, forge, merge=True)
-        except (GitHubError, QueryError, TokenError, ConfigError) as error:
+        except (GitHubError, LocalCiGitHubError, QueryError, TokenError, ConfigError) as error:
             say(f"PR #{pr}: local-ci couldn't run: {error}")
 
     return runner
