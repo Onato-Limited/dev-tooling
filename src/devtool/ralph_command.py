@@ -133,7 +133,7 @@ def live(config: Config, repo: Path) -> Parts:
 
     post = github_post(urllib.request.urlopen)
     tokens = Tokens(config.app_id, config.installation_id, sign, post, time.time)
-    gh = gh_runner(subprocess.run, time.sleep)
+    gh = gh_runner(subprocess.run, time.sleep, progress(datetime.now, sys.stdout))
     return assemble(
         config, repo, gh, subprocess.run, subprocess.Popen, dict(os.environ), tokens=tokens
     )

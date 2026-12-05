@@ -494,8 +494,11 @@ open (see [Main audit](#main-audit)); that stop reads `Ralph loop stopped: NEEDS
 While it runs, the loop prints a line to its terminal for each step, starting with the time:
 its start (how many issues are left, and the next), each session's start (the issue's title,
 its log and its worktree), each PR opened and merged (with the minutes since its session
-started), each issue that needs you, and every stop, with the same text you're sent. They're plain lines, so they read the same piped or through `tee`. `--dry-run` prints only
-the next issue.
+started), each board move it makes and why (`#7 → Todo (PR #12 was approved, but policy / size
+failed)`), each PR it brings up to date with `main` or stops waiting on, the improver's proposals
+and needs, a usage-limit wait (with the time it carries on), each retry of a failed `gh` call,
+and every stop, with the same text you're sent. They're plain lines, so they read the same piped
+or through `tee`. `--dry-run` prints only the next issue.
 
 Every message to you starts `Ralph loop`. A `notify` command that should only page for what
 needs you can match `needs you`, `NEEDS_HUMAN:`, `needs your decision` and `can't start`; every

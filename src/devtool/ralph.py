@@ -328,7 +328,7 @@ class _Loop:
         for draft in drafts:
             self.github.undraft(draft.number)
             if draft.status != ATTENDED:
-                self.github.set_status(draft.number, TODO)
+                self.move(draft.number, TODO, "plan approved")
 
     def step(self, issue: Issue | None) -> Stop | None:
         if self.take_back_answered() | self.take_back_approved():
@@ -358,9 +358,13 @@ class _Loop:
             if not self.github.pull_request(number).merged:
                 self.wait_on(number, None)
         for proposal in improvement.proposals:
-            self.notify(f"Ralph loop: the improver proposes #{proposal}; it needs your decision.")
+            self.tell(f"the improver proposes #{proposal}; it needs your decision")
         if improvement.needs_human:
-            self.notify(f"Ralph loop: the improver needs you: {improvement.needs_human}.")
+            self.tell(f"the improver needs you: {improvement.needs_human}")
+
+    def tell(self, text: str) -> None:
+        self.say(text)
+        self.notify(f"Ralph loop: {text}.")
 
     def halt(self) -> str | None:
         if self.max_iterations and self.iterations == self.max_iterations:
@@ -424,7 +428,10 @@ class _Loop:
             self.taken_back.add(pr)
             self.no_longer_asked(issue)
             self.stuck.pop(issue, None)
-            self.github.set_status(issue, TODO)
+            why = f"PR #{pr} was approved"
+            if state.failed_checks:
+                why += f", but {', '.join(state.failed_checks)} failed"
+            self.move(issue, TODO, why)
             self.github.comment(
                 issue, f"Moved back to Todo by the Ralph loop: PR #{pr} was approved."
             )
@@ -459,7 +466,7 @@ class _Loop:
             self.answered.add(comment)
             self.no_longer_asked(issue)
             self.stuck.pop(issue, None)
-            self.github.set_status(issue, TODO)
+            self.move(issue, TODO, f"you commented on PR #{pr}")
             self.github.comment(
                 issue, f"Moved back to Todo by the Ralph loop: you commented on PR #{pr}."
             )
@@ -508,15 +515,20 @@ class _Loop:
 
     def update_behind(self, prs: list[PullRequest]) -> None:
         for pr in prs:
-            if not pr.merged and pr.behind and (failed := self.session.update(pr)):
+            if pr.merged or not pr.behind:
+                continue
+            if failed := self.session.update(pr):
                 reason = f"PR #{pr.number} can't be brought up to date with main: {failed}"
                 self.stop_waiting(pr.number, reason, self.not_brought_up_to_date)
+            else:
+                self.say(f"PR #{pr.number} brought up to date with main")
 
     def stop_waiting(self, pr: int, reason: str, unowned: list[str]) -> None:
         """Drops a pending PR; its issue goes to In review, or `unowned` lists a PR without one."""
         issue = self.pending.pop(pr)
         if issue is None:
             unowned.append(reason)
+            self.say(reason)
             self.notify(f"Ralph loop: {reason}.")
             self.ask_for_review((pr,))
             return
@@ -532,15 +544,18 @@ class _Loop:
         issue back for it."""
         self.stuck[issue] = reason
         self.ask_for_review(prs)
-        self.github.set_status(issue, IN_REVIEW)
+        self.move(issue, IN_REVIEW, reason)
         url = self.github.comment(issue, f"Moved to In review by the Ralph loop: {reason}.")
         self.asked.update(dict.fromkeys(prs, issue))
         if any(self.github.owner_comment(pr) is not None for pr in prs):
             return
         briefs = [self.github.explain(pr, reason, overwrite=not by_session) for pr in prs]
         url = briefs[0] if briefs else url
-        self.say(f"#{issue} needs you (moved to In review): {reason}")
         self.notify(f"Ralph loop: #{issue} needs you (moved to In review): {reason}.\n{url}")
+
+    def move(self, issue: int, status: str, why: str | None = None) -> None:
+        self.github.set_status(issue, status)
+        self.say(f"#{issue} → {status}" + (f" ({why})" if why else ""))
 
     def ask_for_review(self, prs: tuple[int, ...]) -> None:
         for pr in prs:
@@ -578,7 +593,7 @@ class _Loop:
             self.done(closed)
 
     def done(self, closed: Issue) -> Issue:
-        self.github.set_status(closed.number, DONE)
+        self.move(closed.number, DONE)
         self.fixed.append(closed.number)
         return replace(closed, is_open=False, status=DONE)
 
@@ -598,7 +613,7 @@ class _Loop:
             elif not self.github.is_open(issue.number):  # closed since the milestone was read
                 issue = self.done(issue)
             elif self.remove_worktree(issue.number):
-                self.github.set_status(issue.number, TODO)
+                self.move(issue.number, TODO, "nothing holds it any more")
                 self.github.comment(
                     issue.number, "Moved back to Todo by the Ralph loop: nothing holds it any more."
                 )
@@ -644,12 +659,12 @@ class _Loop:
         self.no_longer_asked(issue.number)
         self.iterations += 1
         self.started_at[issue.number] = self.clock()
-        self.github.set_status(issue.number, IN_PROGRESS)
+        self.move(issue.number, IN_PROGRESS)
         outcome = self.session.work(issue, self.update_behind_pending)
         while outcome.limit_resets is not None:  # it stays In progress; no session starts before
             at = datetime.fromtimestamp(outcome.limit_resets)
-            cut = f"Ralph loop: #{issue.number} was cut off by the usage limit"
-            print(f"{cut}; it carries on at {at:%H:%M}.")
+            cut = f"#{issue.number} was cut off by the usage limit"
+            self.say(f"{cut}; it carries on at {at:%H:%M}")
             self.sleep(max(0.0, outcome.limit_resets - self.clock()))
             if not self.github.is_open(issue.number):  # the owner closed it during the wait
                 self.done(issue)

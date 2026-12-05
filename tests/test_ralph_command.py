@@ -349,11 +349,18 @@ def test_the_iteration_cap_is_3_unless_given(tmp_path):
     assert notes[-1].startswith("Ralph loop stopped: iteration cap (3) reached.")
 
 
-def test_a_live_run_retries_githubs_5xx_answers_with_a_real_sleep(tmp_path, monkeypatch):
+def test_a_live_run_retries_githubs_5xx_answers_with_a_real_sleep_and_says_each(
+    tmp_path, monkeypatch, capsys
+):
     given = []
     monkeypatch.setattr(ralph_command, "assemble", lambda *args, **kwargs: None)
-    monkeypatch.setattr(ralph_command, "gh_runner", lambda run, sleep=None: given.append(sleep))
+    monkeypatch.setattr(
+        ralph_command, "gh_runner", lambda run, sleep=None, say=None: given.append((sleep, say))
+    )
 
     ralph_command.live(CONFIG, tmp_path)
+    [(sleep, say)] = given
+    say("gh api graphql failed with HTTP 504")
 
-    assert given == [ralph_command.time.sleep]
+    assert sleep == ralph_command.time.sleep
+    assert re.fullmatch(r"\d\d:\d\d gh api graphql failed with HTTP 504\n", capsys.readouterr().out)
