@@ -443,8 +443,13 @@ def test_an_in_review_issue_closed_since_the_read_goes_to_done_not_todo():
 
     stop = loop(github, session)
 
-    assert (github.moves, github.comments, session.worked) == ([(6, DONE)], [], [])
-    assert "#6" in stop
+    assert (github.moves, github.comments, session.worked, session.removed) == (
+        [(6, DONE)],
+        [],
+        [],
+        [],
+    )
+    assert "Moved to Done (closed, but the board had not moved them): #6" in stop
 
 
 def test_a_todo_issue_closed_since_the_read_gets_no_session_and_the_next_is_taken():
