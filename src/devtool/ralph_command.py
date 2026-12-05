@@ -98,6 +98,8 @@ def assemble(
         environ=environ,
         now=datetime.now,
         say=say,
+        # The session runs local-ci with the devtool running this loop, so their versions match.
+        local_ci=sys.argv[0] if local_ci else None,
     )
     devices: Devices = NoDevices()
     if config.cleanup_list and config.cleanup_prune:

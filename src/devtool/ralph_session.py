@@ -25,6 +25,14 @@ CONTINUING = (
     "\nContinuing: the last session was cut off by the usage limit; there is no owner ruling."
     " Commit or carry forward what the worktree holds.\n"
 )
+# With `devtool ralph --local-ci`, Actions can't run the PR's checks; `{devtool}` is this devtool.
+LOCAL_CI = (
+    "\nThis project's Actions can't run, so no check or review runs on GitHub. In step 6, don't"
+    " wait for `gh pr checks`: run `{devtool} local-ci <number>` from the worktree. It runs the"
+    " required checks and the review here, and posts their results and the review's threads on"
+    " the PR. Fix what it reports, threads included, by step 6's rules, then run it again; after"
+    " three failed rounds, stop. Don't pass `--merge`: the loop merges the PR once it passes.\n"
+)
 # When the session cut off was itself resumed for a ruling, its resume note follows this.
 CONTINUED_RESUME = (
     "\nContinuing: the last session was cut off by the usage limit. Commit or carry forward what"
@@ -106,6 +114,7 @@ class ClaudeSession:
     # Issues whose last session the limit ended → that session's resume note, if it had one.
     cut_off: dict[int, str] = field(default_factory=dict)
     say: Callable[[str], None] = lambda _: None  # a progress line for the terminal
+    local_ci: str | None = None  # with --local-ci: the devtool the session runs it with
 
     def work(self, issue: Issue, while_running: Callable[[], None]) -> Outcome:
         branch, worktree = self._branch(issue.number), self._worktree(issue.number)
@@ -120,6 +129,8 @@ class ClaudeSession:
             ("approver", self.approver),
         ):
             prompt = prompt.replace("{" + name + "}", value)
+        if self.local_ci:
+            prompt += LOCAL_CI.replace("{devtool}", self.local_ci)
         note = ""
         if issue.number in self.cut_off:
             note = self.cut_off.pop(issue.number)

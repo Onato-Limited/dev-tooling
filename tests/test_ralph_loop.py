@@ -2021,3 +2021,28 @@ def test_a_closed_issue_with_no_status_goes_to_done():
     loop(github, FakeSession(github, {}))
 
     assert github.moves == [(7, DONE)]
+
+
+def test_a_waited_on_pr_whose_head_failed_locally_sends_its_issue_back_to_todo():
+    github = FakeGitHub([Issue(18, TODO)])
+    failed = PullRequest(130, head="a" * 40, local_passed=False)
+    fixed = Outcome(pr=130), PullRequest(130, head="b" * 40), True
+    session = FakeSession(github, {18: [(Outcome(pr=130), failed, True), fixed]})
+    runs = LocalRuns(github, Clock(), then=lambda pr, merge_only: {"merged": True})
+    said = []
+
+    loop(github, session, local_ci=runs, said=said)
+
+    assert session.worked == [18, 18]
+    assert (18, TODO) in github.moves
+    assert "#18 → Todo (PR #130's local run failed at aaaaaaa; a session fixes it)" in said
+
+
+def test_without_local_ci_a_failed_head_isnt_sent_back():
+    github = FakeGitHub([Issue(18, TODO)])
+    failed = PullRequest(130, head="a" * 40, local_passed=False)
+    session = FakeSession(github, {18: (Outcome(pr=130), failed, True)})
+
+    loop(github, session)
+
+    assert session.worked == [18]

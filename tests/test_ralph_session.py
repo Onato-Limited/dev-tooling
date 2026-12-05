@@ -751,3 +751,24 @@ def test_the_improvers_start_line_names_its_log_and_worktree(tmp_path):
         f"log {repo}/.ralph/logs/20261123-010203-improve.log,"
         f" worktree {tmp_path}/checkout-improve-20261123-010203"
     ]
+
+
+def test_in_local_mode_the_session_is_told_to_run_local_ci_itself(tmp_path):
+    processes = FakeProcesses(result("PR: #52"))
+    repo, claude = session(tmp_path, processes)
+    claude = replace(claude, local_ci="/opt/devtool/bin/devtool")
+
+    claude.work(Issue(7, "In progress"), nothing)
+
+    prompt = processes.claude()[0][2]
+    assert prompt.startswith("Work on issue #7 on branch someone/7-ralph.\n")
+    assert "`/opt/devtool/bin/devtool local-ci <number>`" in prompt
+
+
+def test_outside_local_mode_the_prompt_says_nothing_of_local_ci(tmp_path):
+    processes = FakeProcesses(result("PR: #52"))
+    _, claude = session(tmp_path, processes)
+
+    claude.work(Issue(7, "In progress"), nothing)
+
+    assert "local-ci" not in processes.claude()[0][2]

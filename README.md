@@ -465,8 +465,11 @@ uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool ralph --m
 - `--milestone N` is the parent issue; its sub-issues are the milestone.
 - `--dry-run` prints the issue it would take next, and changes nothing.
 - `--max-iterations N` caps the sessions it starts (3 by default); `0` means no cap.
-- `--local-ci` is for when Actions can't run, e.g. a private repo's minutes are used up. The
-  loop then runs `local-ci --merge` itself, one PR at a time, on each PR it waits on whose head
+- `--local-ci` is for when Actions can't run, e.g. a private repo's minutes are used up. Each
+  session then runs `devtool local-ci <pr>` itself, with the loop's devtool, and fixes what it
+  reports, review threads included, as it would CI's. If a PR's head still fails locally once
+  its session has ended, its issue goes back to Todo and a resumed session fixes it. The
+  loop runs `local-ci --merge` itself, one PR at a time, on each PR it waits on whose head
   has no local results yet. A head that passed but hasn't merged (open threads, missing retro
   notes) gets only the merge step again, with the results already posted, every 10 minutes. A
   failed head waits for a fix. A PR's failure streak counts its failed `local-ci` runs (the

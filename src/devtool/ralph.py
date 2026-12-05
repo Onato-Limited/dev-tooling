@@ -356,7 +356,7 @@ class _Loop:
                 self.move(draft.number, TODO, "plan approved")
 
     def step(self, issue: Issue | None) -> Stop | None:
-        if self.take_back_answered() | self.take_back_approved():
+        if self.take_back_answered() | self.take_back_approved() | self.send_back_failed():
             return None  # the issue is Todo again; the next pass reads the board afresh
         self.refresh_pending()
         halt = None if issue is None else self.halt()
@@ -431,6 +431,20 @@ class _Loop:
         local_ci(pr.number, bool(pr.local_passed))
         # A full run tries the merge too.
         self.last_local_run[pr.number] = (pr.head, self.clock())
+
+    def send_back_failed(self) -> bool:
+        """In local mode, a PR whose head failed locally has no session left to fix it, as one
+        waiting for CI had: its issue goes back to Todo, and a resumed session fixes the PR. One
+        no issue holds waits. Whether any went back."""
+        sent = False
+        held = [n for n, issue in self.pending.items() if issue is not None]
+        for pr in map(self.github.pull_request, held if self.local_ci else []):
+            if not pr.merged and pr.local_passed is False:
+                issue = self.pending.pop(pr.number)
+                why = f"PR #{pr.number}'s local run failed at {pr.head[:7]}; a session fixes it"
+                self.move(issue, TODO, why)
+                sent = True
+        return sent
 
     def needs_approval(self, pr: PullRequest) -> bool:
         """An improver PR only the owner's approval can pass, not yet handed over: once approved
