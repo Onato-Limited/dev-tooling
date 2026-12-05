@@ -357,8 +357,8 @@ def test_the_stop_message_lists_stuck_issues_and_prs_without_retro_notes():
         "- #7: PR #40: CI failed on 3 runs in a row\n"
         "- #8: needs a human: a secret: the API key\n"
         "Missing retro notes: PR #42\n"
-        "Still without your answer: PR #40. Once you've commented on it, move the issue back "
-        "to Todo."
+        "Still without your answer: PR #40. Comment on it, and the loop's next start resumes "
+        "its session."
     )
 
 

@@ -49,8 +49,11 @@ What to do:
    second one. Keep all this out of the PR body: it becomes the commit on `main`.
 6. Wait for CI and the review (`gh pr checks <n> --watch`). Fix what they report with new commits,
    never force pushes. After three failed rounds of either, stop.
-   For each inline finding you fix, reply on its thread saying what changed and where, then
-   resolve it. If you disagree with a finding, leave its thread open and stop with NEEDS_HUMAN.
+   Fix every hard finding with a commit; reply on its thread saying what changed and where, then
+   resolve it. Never decline a hard finding: if you disagree with one, leave its thread open and
+   stop with NEEDS_HUMAN. Fix a judgement finding when that's cheap. Otherwise decline it: reply
+   that you won't apply it and why, then resolve the thread. That needs no push, and a round of
+   only judgement findings isn't one of the three.
    Two checks pass only on a person's approving review: `size` and `codeowners`. When one fails
    and the change can't avoid it, don't try to make it pass with more commits. When either fails,
    request {approver}'s review (`gh pr edit <number> --add-reviewer {approver}`); GitHub doesn't

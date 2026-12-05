@@ -70,6 +70,7 @@ JOBS = {
                 "review-prompt + claude -p",
                 {
                     "model": "--model",
+                    "fallback-model": None,
                     "effort": "--effort",
                     "standards": "--standards",
                     "spec": "--spec",
@@ -79,6 +80,7 @@ JOBS = {
         },
         {
             "model": "",
+            "fallback-model": "",
             "effort": "high",
             "standards": "CODING_STANDARDS.md",
             "spec": "SPEC.md",
