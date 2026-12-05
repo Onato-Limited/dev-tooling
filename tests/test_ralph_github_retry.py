@@ -23,16 +23,14 @@ class Replies:
 GATEWAY_TIMEOUT = (1, "HTTP 504: Gateway Timeout (https://api.github.com/graphql)\n")
 
 
-def test_a_5xx_is_retried_after_the_backoff_and_the_call_carries_on(capsys):
+def test_a_5xx_is_retried_after_the_backoff_and_the_call_carries_on():
     process = Replies(GATEWAY_TIMEOUT, (0, "ok\n"))
-    sleeps = []
+    sleeps, said = [], []
 
-    output = gh_runner(process, sleeps.append)(["api", "graphql"], None)
+    output = gh_runner(process, sleeps.append, said.append)(["api", "graphql"], None)
 
     assert (output, process.calls, sleeps) == ("ok\n", 2, [30])
-    assert capsys.readouterr().out == (
-        "Ralph loop: gh api graphql failed with HTTP 504; retrying in 30 s (1 of 5).\n"
-    )
+    assert said == ["gh api graphql failed with HTTP 504; retrying in 30 s (1 of 5)"]
 
 
 def test_a_5xx_six_times_gives_up_after_five_retries():
@@ -76,16 +74,14 @@ TIMED_OUT = (
 )
 
 
-def test_a_transport_failure_is_retried_after_the_backoff_and_the_call_carries_on(capsys):
+def test_a_transport_failure_is_retried_after_the_backoff_and_the_call_carries_on():
     process = Replies(TIMED_OUT, (0, "ok\n"))
-    sleeps = []
+    sleeps, said = [], []
 
-    output = gh_runner(process, sleeps.append)(["api", "graphql"], None)
+    output = gh_runner(process, sleeps.append, said.append)(["api", "graphql"], None)
 
     assert (output, process.calls, sleeps) == ("ok\n", 2, [30])
-    assert capsys.readouterr().out == (
-        "Ralph loop: gh api graphql failed with operation timed out; retrying in 30 s (1 of 5).\n"
-    )
+    assert said == ["gh api graphql failed with operation timed out; retrying in 30 s (1 of 5)"]
 
 
 @pytest.mark.parametrize(

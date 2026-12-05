@@ -34,6 +34,7 @@ PASSING = re.compile(
 def gh_runner(
     subprocess_run: Callable[..., subprocess.CompletedProcess],
     sleep: Callable[[float], None] | None = None,
+    say: Callable[[str], None] = print,
 ) -> Run:
     """With `sleep`, a call that fails with a 5xx or a network failure is tried again after
     each backoff."""
@@ -54,9 +55,9 @@ def gh_runner(
                 after = f" (gave up after {len(backoffs)} retries)" if gave_up else ""
                 raise GitHubError(f"gh {command}: {error}{after}")
             number, wait = retry
-            print(
-                f"Ralph loop: gh {command} failed with {passing[0]}; "
-                f"retrying in {wait} s ({number} of {len(backoffs)})."
+            say(
+                f"gh {command} failed with {passing[0]}; "
+                f"retrying in {wait} s ({number} of {len(backoffs)})"
             )
             sleep(wait)
 

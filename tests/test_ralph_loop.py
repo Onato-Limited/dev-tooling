@@ -23,8 +23,18 @@ from devtool.ralph import (
 )
 
 
-def loop(github, session, notes=None, clock=None, max_iterations=10, improves=False, devices=None):
+def loop(
+    github,
+    session,
+    notes=None,
+    clock=None,
+    max_iterations=10,
+    improves=False,
+    devices=None,
+    said=None,
+):
     notes = [] if notes is None else notes
+    said = [] if said is None else said
     clock = clock or Clock()
     return run(
         2,
@@ -36,6 +46,7 @@ def loop(github, session, notes=None, clock=None, max_iterations=10, improves=Fa
         max_iterations,
         improves=improves,
         devices=devices or FakeDevices(),
+        say=said.append,
     )
 
 
@@ -477,7 +488,7 @@ def utc(monkeypatch):
     time.tzset()
 
 
-def test_a_session_the_usage_limit_cut_off_waits_for_the_reset_and_runs_again(capsys, utc):
+def test_a_session_the_usage_limit_cut_off_waits_for_the_reset_and_runs_again(utc):
     github = FakeGitHub([Issue(7, TODO), Issue(8, TODO)])
     session = FakeSession(github, {7: [cut_off(5000.0), merged_run(40)], 8: merged_run(41)})
     clock = Clock()
@@ -489,9 +500,6 @@ def test_a_session_the_usage_limit_cut_off_waits_for_the_reset_and_runs_again(ca
     assert clock.sleeps == [4000.0]
     assert (7, IN_REVIEW) not in github.moves
     assert github.comments == []
-    assert capsys.readouterr().out == (
-        "Ralph loop: #7 was cut off by the usage limit; it carries on at 01:23.\n"
-    )
     assert stop == "Ralph loop stopped: milestone complete."
 
 
@@ -1447,34 +1455,14 @@ def test_a_run_says_its_start_each_pr_opened_and_merged_and_its_stop_in_order():
 
     assert said == [
         "Ralph loop on #2: 2 issues to go, next #7",
+        "#7 → In progress",
         "#7 opened PR #40",
         "PR #40 merged (#7 done, 0 min)",
+        "#8 → In progress",
         "#8 opened PR #41",
         "PR #41 merged (#8 done, 1 min)",  # the loop's one 60 s poll merged it
         stop,
     ]
-
-
-def test_a_session_that_needs_the_owner_says_so_after_its_start():
-    github = FakeGitHub([Issue(7, TODO)])
-    session = FakeSession(github, {7: (Outcome(pr=None), None, False)})
-    clock = Clock()
-    said = []
-
-    run(
-        2,
-        github,
-        session,
-        [].append,
-        clock,
-        clock.sleep,
-        10,
-        improves=False,
-        devices=FakeDevices(),
-        say=said.append,
-    )
-
-    assert said[1] == "#7 needs you (moved to In review): no PR opened"
 
 
 def test_a_cap_of_0_starts_sessions_until_the_milestone_is_complete():
@@ -1644,3 +1632,170 @@ def test_an_improver_pr_failing_another_check_is_still_waited_on():
 
     assert github.review_requested == []
     assert stop.startswith("Ralph loop stopped: auto-merge still pending after 60 minutes: PR #50")
+
+
+def test_each_board_move_the_loop_makes_says_one_line_with_why():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: (Outcome(pr=None), None, False)})
+    said = []
+
+    loop(github, session, said=said)
+
+    assert said[1:3] == ["#7 → In progress", "#7 → In review (no PR opened)"]
+
+
+def test_an_issue_closed_without_the_board_moving_it_says_its_move_to_done():
+    github = FakeGitHub([Issue(7, IN_PROGRESS, is_open=False)])
+    said = []
+
+    loop(github, FakeSession(github, {}), said=said)
+
+    assert "#7 → Done" in said
+
+
+def test_an_approved_pr_still_red_says_which_checks_failed_as_its_issue_goes_back_to_todo():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: [approval_stop(12), merged_run(12)]})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, {"failed_checks": ("policy / size",)})
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    assert "#7 → Todo (PR #12 was approved, but policy / size failed)" in said
+
+
+def test_an_owner_comment_says_its_issue_goes_back_to_todo():
+    github = FakeGitHub([Issue(7, TODO)])
+    asks = (Outcome(pr=40, needs_human="a question"), PullRequest(40), True)
+    session = FakeSession(github, {7: [asks, merged_run(40)]})
+    clock = Clock()
+    clock.on_sleep = lambda: github.owner_comments.setdefault(40, 1)
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    assert "#7 → Todo (you commented on PR #40)" in said
+
+
+def test_a_pr_brought_up_to_date_with_main_says_so():
+    github = FakeGitHub([Issue(18, TODO)])
+    github.prs[127] = PullRequest(number=127, behind=True)
+    session = FakeSession(github, {18: (Outcome(pr=130, also=(127,)), PullRequest(130), False)})
+    said = []
+
+    loop(github, session, said=said)
+
+    assert "PR #127 brought up to date with main" in said
+
+
+@pytest.mark.parametrize(
+    ("held", "line"),
+    [
+        (
+            {"behind": True},
+            "PR #127 can't be brought up to date with main: merging main conflicts in b.txt",
+        ),
+        ({"blocked_with_checks_passing": True, "unresolved_threads": 1}, None),
+    ],
+    ids=["not brought up to date", "held by a thread"],
+)
+def test_a_pr_with_no_issue_of_its_own_that_stops_being_waited_on_says_why(held, line):
+    github = FakeGitHub([Issue(18, TODO)])
+    github.prs[127] = PullRequest(number=127, **held)
+    session = FakeSession(github, {18: (Outcome(pr=130, also=(127,)), PullRequest(130), False)})
+    session.update_fails = {127: "merging main conflicts in b.txt"}
+    said = []
+
+    loop(github, session, said=said)
+
+    assert (line or "PR #127 is held by 1 unresolved review thread") in said
+
+
+def test_the_improvers_proposals_and_needs_are_said():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: merged_run(40)})
+    session.improvement = Improvement(proposals=(51,), needs_human="offline")
+    said = []
+
+    loop(github, session, improves=True, said=said)
+
+    assert "the improver proposes #51; it needs your decision" in said
+    assert "the improver needs you: offline" in said
+
+
+def test_the_usage_limit_wait_is_said_with_its_reset_time(utc):
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: [cut_off(5000.0), merged_run(40)]})
+    clock = Clock()
+    clock.now = 1000.0
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    assert "#7 was cut off by the usage limit; it carries on at 01:23" in said
+
+
+@pytest.mark.parametrize(
+    ("state", "line"),
+    [
+        (
+            {"checks": CHECKS_PASSED, "behind": True},
+            "#7 → Todo (PR #12 was approved, but it can't be brought up to date with main: "
+            "merging main conflicts in b.txt)",
+        ),
+        (
+            {"checks": CHECKS_PASSED, "unresolved_threads": 1},
+            "#7 → Todo (PR #12 was approved, but a review thread is open)",
+        ),
+    ],
+    ids=["a conflict", "an open thread"],
+)
+def test_an_approved_pr_the_loop_cannot_merge_says_why_as_its_issue_goes_back_to_todo(state, line):
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: [approval_stop(12), merged_run(12)]})
+    session.update_fails = {12: "merging main conflicts in b.txt"}
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, state)
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    assert line in said
+
+
+def test_an_approved_green_pr_brought_up_to_date_before_its_merge_says_so():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, {"checks": CHECKS_PASSED, "behind": True})
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    assert "PR #12 brought up to date with main" in said
+
+
+def test_an_improver_pr_handed_over_says_which_checks_failed():
+    github = FakeGitHub([Issue(7, TODO)])
+    said = []
+
+    loop(github, improver_needing_approval(github), improves=True, said=said)
+
+    assert (
+        "improver PR #50 needs your approval: the improver's PR fails policy / codeowners, "
+        "which only your approval passes" in said
+    )
+
+
+def test_an_approved_green_pr_says_its_issue_moves_back_to_in_progress_for_the_merge():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, {"checks": CHECKS_PASSED})
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    in_review = next(i for i, line in enumerate(said) if line.startswith("#7 → In review"))
+    assert said[in_review + 1] == "#7 → In progress (PR #12 was approved and its checks pass)"
