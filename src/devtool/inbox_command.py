@@ -2,6 +2,7 @@
 a text field that post through `gh`, as the owner."""
 
 import argparse
+import functools
 import json
 import re
 import secrets
@@ -160,11 +161,17 @@ def main(
     argv: list[str],
     stdin: TextIO = sys.stdin,
     *,
-    gh: Run | None = None,
+    gh_at: Callable[[Path], Run] | None = None,
     root: Path | None = None,
     serve: Callable[[ThreadingHTTPServer], None] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(prog=WHO, description=__doc__)
+    parser.add_argument(
+        "checkouts",
+        nargs="*",
+        type=Path,
+        help="each repo's checkout to serve, with its .ralph/config (this checkout)",
+    )
     parser.add_argument(
         "--port", type=port_number, default=8377, help="the port on 127.0.0.1 (8377)"
     )
@@ -176,12 +183,18 @@ def main(
         "network; repeat for more",
     )
     args = parser.parse_args(argv)
-    gh = gh or gh_runner(subprocess.run)
+    gh_at = gh_at or (lambda checkout: gh_runner(functools.partial(subprocess.run, cwd=checkout)))
     try:
-        settings = app_settings((root or repo_root(WHO)) / ".ralph" / "config", WHO)
-        repo = gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], None)
-        repo = repo.strip()
-        github = GhGitHub(repo, gh, bot=f"{settings['app_slug']}[bot]", owner=approver(gh))
+        named = {}  # repo → its gh, and its app's bot
+        for checkout in args.checkouts or [root or repo_root(WHO)]:
+            settings = app_settings(checkout / ".ralph" / "config", WHO)
+            gh = gh_at(checkout)  # `gh repo view` names the repo of the directory it runs in
+            repo = gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], None)
+            named[repo.strip()] = (gh, f"{settings['app_slug']}[bot]")
+        owner = approver(next(iter(named.values()))[0])
+        githubs = {
+            repo: GhGitHub(repo, gh, bot=bot, owner=owner) for repo, (gh, bot) in named.items()
+        }
     except ConfigError as error:
         print(error)
         return 1
@@ -189,12 +202,15 @@ def main(
         print(f"{WHO} can't start: {error}")
         return 1
     try:
-        serving = server(Inbox(repo, github, secrets.token_urlsafe(32)), args.port, args.host)
+        serving = server(Inbox(githubs, secrets.token_urlsafe(32)), args.port, args.host)
     except OSError as error:
         print(f"{WHO} can't start: port {args.port} can't be used ({error}). Pass --port <other>.")
         return 1
     with serving:
         port = serving.server_address[1]
-        print(f"{WHO}: a PR's page is http://{LOCALHOST}:{port}/{repo}/pull/<number>", flush=True)
+        print(f"{WHO}: what needs you is http://{LOCALHOST}:{port}/")
+        for repo in githubs:
+            print(f"{WHO}: a PR's page is http://{LOCALHOST}:{port}/{repo}/pull/<number>")
+        sys.stdout.flush()
         (serve or forever)(serving)
     return 0

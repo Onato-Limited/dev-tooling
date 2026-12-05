@@ -52,7 +52,7 @@ class FakeGitHub:
 
 
 def inbox(github=None):
-    return Inbox("owner/repo", github or FakeGitHub(), TOKEN)
+    return Inbox({"owner/repo": github or FakeGitHub()}, TOKEN)
 
 
 def test_a_prs_page_shows_its_title_its_link_and_each_section_of_its_brief_escaped():
@@ -238,7 +238,6 @@ def test_a_github_error_is_shown_not_raised():
 
     for answer in (
         inbox(github).get(PATH),
-        inbox(github).get("/"),
         inbox(github).post(PATH, {"token": TOKEN, "action": "approve"}),
     ):
         assert answer.status == 502
@@ -247,4 +246,62 @@ def test_a_github_error_is_shown_not_raised():
 
 def test_an_inbox_is_not_built_with_an_empty_token():
     with pytest.raises(ValueError, match="the page's token is empty"):
-        Inbox("owner/repo", FakeGitHub(), "")
+        Inbox({"owner/repo": FakeGitHub()}, "")
+
+
+def two_repos(first=None, second=None):
+    first, second = first or FakeGitHub(), second or FakeGitHub()
+    return Inbox({"owner/repo": first, "owner/other": second}, TOKEN), first, second
+
+
+def test_each_served_repos_page_acts_through_that_repos_github():
+    page, first, second = two_repos()
+
+    assert page.get("/owner/other/pull/41").status == 200
+    page.post("/owner/other/pull/41", {"token": TOKEN, "action": "approve"})
+    page.post(PATH, {"token": TOKEN, "comment": "Use Postgres."})
+
+    assert (first.approved, second.approved) == ([], [41])
+    assert (first.comments, second.comments) == ([(40, "Use Postgres.")], [])
+    assert page.get("/someone/else/pull/40").status == 404
+
+
+def test_the_list_shows_each_served_repos_waiting_prs_under_its_name():
+    page, _, _ = two_repos(
+        FakeGitHub(listed=[Listed(40, "Sessions", BRIEF)]),
+        FakeGitHub(listed=[Listed(7, "Tokens", why("Which store?"))]),
+    )
+
+    body = page.get("/").body
+
+    assert (
+        "<h2>owner/repo</h2>\n<ul>\n"
+        '<li><a href="/owner/repo/pull/40">Sessions</a>: `size` fails: 520 lines.</li>\n</ul>\n'
+        "<h2>owner/other</h2>\n<ul>\n"
+        '<li><a href="/owner/other/pull/7">Tokens</a>: Which store?</li>\n</ul>'
+    ) in body
+    assert "Nothing needs you." not in body
+
+
+def test_a_repo_with_nothing_waiting_has_no_section():
+    page, _, _ = two_repos(FakeGitHub(listed=[Listed(40, "Sessions", BRIEF)]))
+
+    body = page.get("/").body
+
+    assert "<h2>owner/repo</h2>" in body and "owner/other" not in body
+
+
+def test_one_repos_github_error_shows_in_its_section_and_the_others_still_list():
+    page, _, _ = two_repos(
+        FakeGitHub(fails="gh api graphql: <rate limited>"),
+        FakeGitHub(listed=[Listed(7, "Tokens", why("Which store?"))]),
+    )
+
+    answer = page.get("/")
+
+    assert answer.status == 200
+    assert (
+        "<h2>owner/repo</h2>\n<p>GitHub said no: gh api graphql: &lt;rate limited&gt;</p>"
+        in answer.body
+    )
+    assert '<a href="/owner/other/pull/7">Tokens</a>' in answer.body
