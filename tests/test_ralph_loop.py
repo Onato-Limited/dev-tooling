@@ -1596,6 +1596,17 @@ def test_an_approved_improver_pr_whose_checks_never_settle_is_told_apart_from_a_
     assert "move the issue back to Todo" not in stop
 
 
+def test_an_improver_pr_handed_over_is_not_brought_up_to_date_with_main():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = improver_needing_approval(github, behind=True)
+    session.update_fails = {50: "merge conflict"}
+
+    stop = loop(github, session, improves=True)
+
+    assert github.review_requested == [50]
+    assert "Not brought up to date" not in stop
+
+
 def test_an_improver_pr_that_merged_with_a_failed_size_run_is_not_handed_over():
     github = FakeGitHub([Issue(7, TODO)])
     session = improver_needing_approval(github, failed_checks=("policy / size",))

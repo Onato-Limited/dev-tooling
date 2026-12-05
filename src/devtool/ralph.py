@@ -380,7 +380,7 @@ class _Loop:
             if (issue := self.pending.pop(pr.number)) is not None:
                 self.say(f"PR #{pr.number} merged ({self.done_in(issue)})")
                 self.remove_worktree(issue)
-        self.update_behind(prs)
+        self.update_behind([pr for pr in prs if pr.number in self.pending])
         self.drop_held(prs)
 
     def needs_approval(self, pr: PullRequest) -> bool:
