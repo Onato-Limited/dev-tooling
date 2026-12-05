@@ -5,7 +5,8 @@ import sys
 from pathlib import Path
 from typing import TextIO
 
-from devtool.review_verdict import read_json
+from devtool.review_skip import marker
+from devtool.review_verdict import VERDICTS, read_json
 
 
 def model_that_ran(execution: Path) -> str | None:
@@ -21,6 +22,9 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     parser.add_argument("--output", type=Path, required=True, help="the review's structured output")
     parser.add_argument("--execution", type=Path, required=True, help="the run's execution file")
     parser.add_argument("--effort", required=True, help="the effort the review ran at")
+    parser.add_argument(
+        "--fingerprint", help="what was reviewed, from review-skip; recorded in a hidden marker"
+    )
     args = parser.parse_args(argv)
 
     output = read_json(args.output)
@@ -34,5 +38,9 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
         return 1
     model = model_that_ran(args.execution)
     by = f"`{model}`" if model else "an unknown model (the run has no init message naming one)"
-    print(f"{comment}\n\n---\nReviewed by {by} at effort `{args.effort}`.")
+    footer = f"Reviewed by {by} at effort `{args.effort}`."
+    verdict = output.get("verdict")
+    if args.fingerprint and verdict in VERDICTS:
+        footer += f"\n\n{marker(verdict, args.fingerprint)}"
+    print(f"{comment}\n\n---\n{footer}")
     return 0

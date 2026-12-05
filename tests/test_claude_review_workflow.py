@@ -157,3 +157,57 @@ def test_the_comment_is_posted_only_when_a_review_gave_a_verdict():
     assert evaluate(condition, context(review=ran, fallback_run={**ran, "structured_output": "{}"}))
     assert not evaluate(condition, context(review=ran))
     assert not evaluate(condition, context(review=ran, fallback_run=ran))
+
+
+def skipping(skip, fallback="claude-opus-5-5"):
+    given = context(fallback)
+    given["steps"]["unchanged"] = {"outputs": {"skip": skip}}
+    return given
+
+
+def runs(step_id, given):
+    """A step with no `if:` runs once the steps before it succeeded."""
+    condition = step(step_id).get("if")
+    return bool(evaluate(expr(condition), given)) if condition else True
+
+
+@pytest.mark.parametrize("step_id", ["review", "fallback"])
+def test_neither_review_runs_when_review_skip_says_skip(step_id):
+    assert not runs(step_id, skipping("true"))
+    assert runs(step_id, skipping("false"))
+
+
+def test_review_skip_runs_after_the_prompt_and_writes_its_outputs(tmp_path):
+    unchanged = step("unchanged")
+    stub = tmp_path / "uv"
+    stub.write_text('#!/bin/sh\necho "$*" > "$RUNNER_TEMP/args"\necho skip=true\n')
+    stub.chmod(0o755)
+    output = tmp_path / "output"
+    env = {"RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(output), "PATH": f"{tmp_path}:/bin"}
+    env |= {"BASE_REF": "main", "PR": "7"}
+
+    subprocess.run(["bash", "-c", unchanged["run"]], env=env, check=True)
+
+    steps = [s.get("id") for s in workflow()["jobs"]["review"]["steps"]]
+    assert steps.index("prompt") < steps.index("unchanged") < steps.index("review")
+    assert "devtool review-skip --base origin/main --pr 7" in (tmp_path / "args").read_text()
+    assert output.read_text() == "skip=true\n"
+    assert unchanged["env"]["GH_TOKEN"] == "${{ github.token }}"
+
+
+def test_a_skipped_review_passes_the_verdict_step_without_reading_a_verdict(tmp_path):
+    verdict = step("Fail unless the review approves")
+    assert evaluate(expr(verdict["env"]["SKIP"]), skipping("true")) == "true"
+    env = {"SKIP": "true", "EXECUTION_FILE": "", "PATH": "/usr/bin:/bin"}
+
+    done = subprocess.run(["bash", "-c", verdict["run"]], env=env, capture_output=True, text=True)
+
+    assert done.returncode == 0
+    assert done.stdout == "Review: skipped, as review-skip's step says.\n"
+
+
+def test_the_comment_records_what_was_reviewed():
+    comment = step("Post the review comment")
+
+    assert expr(comment["env"]["FINGERPRINT"]).strip() == "steps.unchanged.outputs.fingerprint"
+    assert '--fingerprint "$FINGERPRINT"' in comment["run"]
