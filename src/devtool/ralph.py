@@ -55,6 +55,7 @@ class PullRequest:
     blocked_with_checks_passing: bool = False  # every check passed, yet GitHub won't merge it
     checks: str = CHECKS_PASSED
     failed_checks: tuple[str, ...] = ()  # the head's failed checks, by name, sorted
+    never_started: tuple[int, ...] = ()  # head runs with a job cancelled before any step
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class GitHub(ReadsBoard, Protocol):
     def comment(self, issue: int, body: str) -> str: ...  # the comment's URL
     def plan_approved(self, parent: int) -> bool: ...  # the owner added plan-approved last
     def approved(self, pr: int) -> bool: ...  # the owner's latest deciding review approves
+    def rerun_failed(self, run: int) -> None: ...  # a workflow run's failed and cancelled jobs
     def undraft(self, issue: int) -> None: ...
     def arrange_merge(self, pr: int) -> None: ...  # per the project's merge mode
     def request_review(self, pr: int) -> None: ...  # the approver's
@@ -253,6 +255,7 @@ class _Loop:
     held_by_threads: list[str] = field(default_factory=list)  # PRs no issue holds, too
     review_requests_failed: list[str] = field(default_factory=list)
     improver_prs: set[int] = field(default_factory=set)
+    rerun: set[int] = field(default_factory=set)  # workflow runs re-run for a job never started
     handed_over: list[int] = field(default_factory=list)  # improver PRs, once each
     waiting_since: float | None = None
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
@@ -374,6 +377,8 @@ class _Loop:
     def refresh_pending(self) -> None:
         prs = [self.github.pull_request(n) for n in self.pending]
         for pr in prs:
+            if not pr.merged:
+                self.rerun_never_started(pr)
             if not pr.merged and self.needs_approval(pr):
                 self.hand_over(pr)
                 continue
@@ -477,9 +482,24 @@ class _Loop:
         """The issue has left In review, so none of its PRs waits for the owner's answer."""
         self.asked = {pr: i for pr, i in self.asked.items() if i != issue}
 
+    def rerun_never_started(self, pr: PullRequest) -> bool:
+        """Re-runs, once each, a run whose job was cancelled before any step: no runner took it.
+        Whether one was started; a second such cancellation is a failure."""
+        started = []
+        for run in [run for run in pr.never_started if run not in self.rerun]:
+            self.say(f"PR #{pr.number}: run {run} was cancelled before any step ran; re-running it")
+            try:
+                self.github.rerun_failed(run)
+            except GitHubError as error:  # e.g. its other jobs still run: tried again next pass
+                self.say(f"PR #{pr.number}: run {run} can't be re-run yet: {error}")
+                continue
+            self.rerun.add(run)
+            started.append(run)
+        return bool(started)
+
     def reruns_running(self, pr: PullRequest) -> bool:
         """Whether the approval's re-runs may still turn the PR's checks green."""
-        if pr.checks == CHECKS_PENDING:
+        if self.rerun_never_started(pr) or pr.checks == CHECKS_PENDING:
             return True
         if not_green(pr):
             first = self.red_since_approval.setdefault(pr.number, self.clock())
