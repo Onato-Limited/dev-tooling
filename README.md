@@ -601,11 +601,14 @@ unless that bot is listed, so without it the PR's `review` check fails.
 A page to decide a PR from, served from your own machine:
 
 ```sh
-devtool inbox [--port 8377] [--host <name>]
+devtool inbox [<checkout> ...] [--port 8377] [--host <name>]
 ```
 
-Run it from the project's checkout, then open `http://127.0.0.1:8377/`: it lists the open PRs
-whose brief says they need you, each with why. A brief whose `## Why this needs you` is
+Give it the checkout of each repo whose Ralph loop it serves, or run it with none from inside one
+checkout to serve just that one. Each checkout needs its `.ralph/config`, and its repo is the one
+`gh` names there. Then open `http://127.0.0.1:8377/`: under each repo's name, it lists the open PRs
+whose brief says they need you, each with why. A repo with none waiting isn't shown, and one
+GitHub refused shows what GitHub said, while the others still list. A brief whose `## Why this needs you` is
 `Nothing yet.` isn't listed, and one without that section is, so it isn't missed. The list reads
 the 100 most recently updated open PRs, and each one's first 100 comments.
 
@@ -613,8 +616,8 @@ A PR's page, `/<owner>/<repo>/pull/<n>`, shows the PR's [brief](#the-brief) as p
 checks' states, each linked to its run, an **Approve** button and a text field. Approve posts your approving review; the field posts a PR comment, which the
 [Ralph loop](#ralph-loop) hands to a resumed session. Both go through `gh`, so they are yours,
 exactly as if made on GitHub, and the page holds nothing itself: every view is read from GitHub.
-It reads the app's slug from `.ralph/config`, since only the app's bot's comment, or yours,
-counts as the brief.
+It reads each repo's app slug from that checkout's `.ralph/config`, since only the app's bot's
+comment, or yours, counts as the brief.
 
 **Who can reach it.** It listens on `127.0.0.1` only, and has no login of its own: whoever can
 reach the page can approve as you. It answers only under a name it knows, which stops another
@@ -626,13 +629,14 @@ public address or a network you share. With Tailscale, that is two steps, becaus
 `tailscale serve` passes on the name your phone asked for:
 
 ```sh
-devtool inbox --host <machine>.<tailnet>.ts.net
+devtool inbox ~/code/app ~/code/site --host <machine>.<tailnet>.ts.net
 tailscale serve 8377
 ```
 
 Then open `https://<machine>.<tailnet>.ts.net/` on your phone. If the page says it isn't served
-under that name, start it again with that name as `--host`. Set `inbox_url` in `.ralph/config` to
-that address, and the loop's message links to the PR's page instead of its brief.
+under that name, start it again with that name as `--host`. Set `inbox_url` in each loop's
+`.ralph/config` to that one address, and the loop's message links to the PR's page instead of its
+brief.
 
 ## Develop
 
