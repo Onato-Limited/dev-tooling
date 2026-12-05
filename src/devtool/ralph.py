@@ -130,10 +130,13 @@ def branch_name(prefix: str, issue: int) -> str:
 
 
 def next_issue(issues: list[Issue]) -> Issue | None:
-    """The lowest-numbered open Todo issue with no open blocker that isn't a draft. Only Todo is
-    taken, so an Attended issue never is."""
+    """The lowest-numbered open Todo issue with no open blocker that isn't a draft. One with no
+    board status counts as Todo, as the loop moves it there. Only those are taken, so an Attended
+    issue never is."""
     ready = [
-        i for i in issues if i.is_open and i.status == TODO and not i.open_blockers and not i.draft
+        i
+        for i in issues
+        if i.is_open and i.status in (TODO, NO_STATUS) and not i.open_blockers and not i.draft
     ]
     return min(ready, key=lambda i: i.number, default=None)
 
