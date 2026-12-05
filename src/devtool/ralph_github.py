@@ -1,6 +1,7 @@
 """The Ralph loop's GitHub, through `gh`: the board, a milestone's issues and PRs."""
 
 import json
+import re
 import subprocess
 from collections.abc import Callable
 
@@ -22,15 +23,36 @@ Run = Callable[[list[str], str | None], str]
 DRAFT, PLAN_APPROVED = "draft", "plan-approved"
 AGENT_MARKER = "> 🤖 Agent comment — written by Claude Code"
 FAILURE, SUCCESS = "FAILURE", "SUCCESS"
+BACKOFFS = (30, 60, 120, 240, 480)  # seconds before each retry of a 5xx
+SERVER_ERROR = re.compile(r"\bHTTP 5\d\d\b")
 
 
-def gh_runner(subprocess_run: Callable[..., subprocess.CompletedProcess]) -> Run:
+def gh_runner(
+    subprocess_run: Callable[..., subprocess.CompletedProcess],
+    sleep: Callable[[float], None] | None = None,
+) -> Run:
+    """With `sleep`, a call GitHub answers with a 5xx is tried again after each backoff."""
+    backoffs = BACKOFFS if sleep else ()
+
     def run(args: list[str], stdin: str | None) -> str:
-        result = subprocess_run(["gh", *args], input=stdin, capture_output=True, text=True)
-        if result.returncode != 0:
-            command = " ".join(arg.partition("\n")[0] + "…" if "\n" in arg else arg for arg in args)
-            raise GitHubError(f"gh {command}: {result.stderr.strip()}")
-        return result.stdout
+        command = " ".join(arg.partition("\n")[0] + "…" if "\n" in arg else arg for arg in args)
+        retries = enumerate(backoffs, 1)
+        while True:
+            result = subprocess_run(["gh", *args], input=stdin, capture_output=True, text=True)
+            if result.returncode == 0:
+                return result.stdout
+            error = result.stderr.strip()
+            server = SERVER_ERROR.search(error)
+            retry = next(retries, None) if server else None
+            if retry is None:
+                gave_up = f" (gave up after {len(backoffs)} retries)" if server and backoffs else ""
+                raise GitHubError(f"gh {command}: {error}{gave_up}")
+            number, wait = retry
+            print(
+                f"Ralph loop: gh {command} answered {server[0]}; "
+                f"retrying in {wait} s ({number} of {len(backoffs)})."
+            )
+            sleep(wait)
 
     return run
 

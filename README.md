@@ -429,7 +429,7 @@ uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool ralph --m
 
 - `--milestone N` is the parent issue; its sub-issues are the milestone.
 - `--dry-run` prints the issue it would take next, and changes nothing.
-- `--max-iterations N` caps the sessions it starts (3 by default).
+- `--max-iterations N` caps the sessions it starts (3 by default); `0` means no cap.
 
 Each pass takes the lowest-numbered open Todo issue with no open blocker, moves it to In
 progress, and starts `claude` in a worktree of its own on `<prefix>/<issue>-ralph`. The session
@@ -466,7 +466,9 @@ you're told again if it still needs you. Only your comments on the PR itself cou
 on review threads, nor a comment one of your own Claude sessions posted for you under the
 `> 🤖 Agent comment` marker. Each comment resumes one session: as the loop moves the issue back,
 it sets each of the issue's briefs' why to `Nothing yet.`, which leaves your comment older than
-the brief, and a session that then stops without a why gets its stop's reason written in. The
+the brief, and a session that then stops without a why gets its stop's reason written in. If you
+commented while that session ran, the loop writes nothing and doesn't ping you: the edit would
+bury your comment, and the next pass resumes the session for it instead. The
 loop waits an hour for your answer, as it does for an approval, and its stop message lists the
 PR. A comment you make while the loop is stopped is picked up when it next starts: each pass, it
 checks every In review issue's open PRs, whichever run stopped them, but waits only on this
@@ -475,6 +477,10 @@ an In review issue you're working on by hand stays yours.
 
 The loop stops, and says why, when nothing is left to take, at the iteration cap, or when its
 PRs still haven't merged, been approved, or had your answer, after it has waited an hour.
+A `gh` call that fails with an HTTP 5xx is retried after 30 s, 1, 2, 4 and 8 minutes, with a
+line printed for each retry; the loop stops only if the fifth retry fails too, and says it gave
+up after 5 retries. Any other `gh` error, and any failure to mint the app's token, stops it at
+once.
 It won't start while `main`'s latest `audit_check` run is red or a `policy-violation` issue is
 open (see [Main audit](#main-audit)); that stop reads `Ralph loop stopped: NEEDS_HUMAN: …`.
 

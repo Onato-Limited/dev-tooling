@@ -1453,3 +1453,14 @@ def test_a_run_says_its_start_each_pr_opened_and_merged_and_its_stop_in_order():
         "PR #41 merged (#8 done)",
         stop,
     ]
+
+
+def test_a_cap_of_0_starts_sessions_until_the_milestone_is_complete():
+    issues = list(range(7, 12))
+    github = FakeGitHub([Issue(n, TODO) for n in issues])
+    session = FakeSession(github, {n: merged_run(n + 33) for n in issues})
+
+    stop = loop(github, session, max_iterations=0)
+
+    assert session.worked == issues
+    assert stop.startswith("Ralph loop stopped: milestone complete.")
