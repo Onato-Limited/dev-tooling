@@ -448,3 +448,10 @@ def test_the_loop_is_given_the_runner_it_was_built_with(tmp_path, monkeypatch):
     main(["--milestone", "2", "--local-ci"], repo=tmp_path, connect=Connect(built))
 
     assert given["local_ci"] is runner
+
+
+def test_in_local_mode_the_session_runs_local_ci_with_this_devtool(tmp_path, monkeypatch):
+    monkeypatch.setattr(ralph_command.sys, "argv", ["/opt/uv/devtool/bin/devtool", "ralph"])
+
+    assert local_parts(tmp_path).session.local_ci == "/opt/uv/devtool/bin/devtool"
+    assert parts(tmp_path).session.local_ci is None

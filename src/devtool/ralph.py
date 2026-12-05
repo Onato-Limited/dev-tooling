@@ -280,6 +280,7 @@ class _Loop:
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
     last_local_run: dict[int, tuple[str, float]] = field(default_factory=dict)  # PR → head, when
+    sent_back: dict[int, str] = field(default_factory=dict)  # PR → the failed head sent back
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
 
     def run(self) -> str:
@@ -356,7 +357,7 @@ class _Loop:
                 self.move(draft.number, TODO, "plan approved")
 
     def step(self, issue: Issue | None) -> Stop | None:
-        if self.take_back_answered() | self.take_back_approved():
+        if self.take_back_answered() | self.take_back_approved() | self.send_back_failed():
             return None  # the issue is Todo again; the next pass reads the board afresh
         self.refresh_pending()
         halt = None if issue is None else self.halt()
@@ -431,6 +432,29 @@ class _Loop:
         local_ci(pr.number, bool(pr.local_passed))
         # A full run tries the merge too.
         self.last_local_run[pr.number] = (pr.head, self.clock())
+
+    def send_back_failed(self) -> bool:
+        """In local mode, a PR whose head failed locally has no session left to fix it, as one
+        waiting for CI had: its issue goes back to Todo, and a resumed session fixes the PR. One
+        no issue holds waits. Whether any went back."""
+        sent = False
+        held = [n for n, issue in self.pending.items() if issue is not None]
+        for pr in map(self.github.pull_request, held if self.local_ci else []):
+            if pr.merged or pr.local_passed is not False:
+                continue
+            sent = True
+            at = pr.head[:7]
+            if self.sent_back.get(pr.number) == pr.head:  # its session pushed nothing new
+                why = "the session it was sent back to pushed no fix"
+                reason = f"PR #{pr.number}'s local run still fails at {at}, and {why}"
+                self.stop_waiting(pr.number, reason, [])
+                continue
+            self.sent_back[pr.number] = pr.head
+            issue = self.pending.pop(pr.number)
+            self.move(
+                issue, TODO, f"PR #{pr.number}'s local run failed at {at}; a session fixes it"
+            )
+        return sent
 
     def needs_approval(self, pr: PullRequest) -> bool:
         """An improver PR only the owner's approval can pass, not yet handed over: once approved
