@@ -477,18 +477,18 @@ def check_runs(commit: dict) -> dict[str, str]:
 
 def never_started(commit: dict) -> tuple[int, ...]:
     """The workflow runs with a job whose newest check run was cancelled before any step ran:
-    no runner took it, so nothing failed."""
-    return tuple(
-        sorted(
-            {
-                run["checkSuite"]["workflowRun"]["databaseId"]
-                for run in newest_runs(commit).values()
-                if run["conclusion"] == "CANCELLED"
-                and run["steps"]["totalCount"] == 0
-                and run["checkSuite"]["workflowRun"]
-            }
-        )
-    )
+    no runner took it, so nothing failed. Not a run that also holds a real failure or
+    cancellation: `gh run rerun --failed` would re-run that too, as after a fail-fast matrix."""
+    unstarted, failed = set(), set()
+    for run in newest_runs(commit).values():
+        if not run["checkSuite"]["workflowRun"]:
+            continue
+        number = run["checkSuite"]["workflowRun"]["databaseId"]
+        if run["conclusion"] == "CANCELLED" and run["steps"]["totalCount"] == 0:
+            unstarted.add(number)
+        elif run["conclusion"] in ("CANCELLED", FAILURE):
+            failed.add(number)
+    return tuple(sorted(unstarted - failed))
 
 
 def all_passed(runs: dict[str, str]) -> bool:

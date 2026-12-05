@@ -264,8 +264,16 @@ def commit(**checks):
     return runs_commit(*runs)
 
 
-def run(name, conclusion, started_at):
-    return {"name": name, "conclusion": conclusion, "startedAt": started_at}
+def run(name, conclusion, started_at, steps=1, run_id=1):
+    """A check run, with its step count and its workflow run; no `run_id` for a check that no
+    Actions run made."""
+    return {
+        "name": name,
+        "conclusion": conclusion,
+        "startedAt": started_at,
+        "steps": {"totalCount": steps},
+        "checkSuite": {"workflowRun": {"databaseId": run_id} if run_id else None},
+    }
 
 
 def runs_commit(*runs):
@@ -764,13 +772,7 @@ def test_a_pull_requests_checks_are_its_newest_commits(commits, checks):
 
 
 def job(name, conclusion, steps, run_id, started_at="2026-11-27T08:00:00Z"):
-    """A check run an Actions job made: its step count and its workflow run."""
-    suite = {"workflowRun": {"databaseId": run_id}} if run_id else {"workflowRun": None}
-    return {
-        **run(name, conclusion, started_at),
-        "steps": {"totalCount": steps},
-        "checkSuite": suite,
-    }
+    return run(name, conclusion, started_at, steps, run_id)
 
 
 def test_pull_request_lists_the_runs_whose_head_job_was_cancelled_before_any_step():
@@ -782,6 +784,10 @@ def test_pull_request_lists_the_runs_whose_head_job_was_cancelled_before_any_ste
         job("other-app", "CANCELLED", 0, None),  # not an Actions run
         job("ci-mac", "CANCELLED", 0, 903, started_at="2026-11-27T07:00:00Z"),
         job("ci-mac", "SUCCESS", 4, 903),  # its re-run passed
+        job("matrix-a", "FAILURE", 3, 904),  # fail-fast: a real failure...
+        job("matrix-b", "CANCELLED", 0, 904),  # ...cancelled the rest, so --failed would rerun it
+        job("suite-a", "CANCELLED", 1, 905),  # cancelled after a step...
+        job("suite-b", "CANCELLED", 0, 905),  # ...so the run holds a real cancellation
     )
     earlier = runs_commit(job("ci-ios", "CANCELLED", 0, 800))
     gh = FakeGh(pr_reply(commits=[earlier, head]))
