@@ -52,6 +52,9 @@ class Wording:
 
 
 LABEL = "policy-violation"
+# A merge commit's comment by the app under this heading is its audit, run locally by
+# `local-ci --merge` when this audit can't run; the Ralph loop counts it as green.
+LOCAL_AUDIT = "## Audit run locally"
 AUDIT = Wording(
     "main-audit",
     "main-audit: a push to main bypassed the policy",

@@ -53,8 +53,6 @@ LOCAL_CI = "devtool local-ci"
 LOGS = Path.home() / ".cache" / "devtool" / "local-ci"
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")
 PASS, FAIL = "pass", "fail"
-# The Ralph loop reads a commit comment by the app with this heading as a green audit.
-AUDIT_HEADING = "## Audit run locally"
 SIZE_DIFF = ["-c", "core.quotePath=false", "diff", "-z", "--numstat"]
 OWNERS_DIFF = ["-c", "core.quotePath=false", "diff", "-z", "--name-only", "--no-renames"]
 SHAPE_DIFF = ["-c", "core.quotePath=false", "diff", "-U0"]
@@ -320,7 +318,7 @@ def merge_green(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, b
         print(
             f"PR #{pr.number} merged as {merged_as}, but its audit couldn't be recorded: {error}\n"
             "  The app's token needs read and write access to Contents (the commit comment) and "
-            "Issues (the alarm) here. Until that commit has the app's `## Audit run locally` "
+            f"Issues (the alarm) here. Until that commit has the app's `{main_audit.LOCAL_AUDIT}` "
             "comment, the Ralph loop won't start: audit it by hand, then post that comment as "
             "the app."
         )
@@ -342,9 +340,10 @@ def audit_merge(pr: PullRequest, local: dict[str, str], forge: Forge, sha: str) 
     forge.commit_comment(
         pr.repo,
         sha,
-        f"{AUDIT_HEADING}\n\nPR #{pr.number} merged as {sha} by squash, at {pr.head}, with every "
-        f"required check green when run locally: {', '.join(local)}.\n\nOn {machine}, with "
-        f"devtool {version('devtool')}. It stands for main-audit, which couldn't run.\n",
+        f"{main_audit.LOCAL_AUDIT}\n\nPR #{pr.number} merged as {sha} by squash, at "
+        f"{pr.head}, with every required check green when run locally: {', '.join(local)}."
+        f"\n\nOn {machine}, with devtool {version('devtool')}. It stands for main-audit, which "
+        "couldn't run.\n",
     )
     return 0
 

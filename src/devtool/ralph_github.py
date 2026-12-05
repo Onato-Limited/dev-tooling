@@ -453,7 +453,9 @@ class GitHubAdapter:
         author = comment["author"] or {}
         mine = author.get("login") in (self.bot, self.bot.removesuffix("[bot]"))
         return (
-            author.get("__typename") == "Bot" and mine and comment["body"].startswith(LOCAL_AUDIT)
+            author.get("__typename") == "Bot"
+            and mine
+            and comment["body"].startswith(main_audit.LOCAL_AUDIT)
         )
 
     def policy_violations(self) -> list[int]:
@@ -473,7 +475,6 @@ class GitHubAdapter:
 
 
 UNDECIDED = {None, "SKIPPED"}
-LOCAL_AUDIT = "## Audit run locally"
 
 
 def newest_runs(commit: dict) -> dict[str, dict]:
