@@ -379,3 +379,34 @@ def test_ghforge_raises_the_alarm_as_the_app_for_whoever_runs_it(caller_repo, ca
     assert "assignees[]=owner" in opened[0]
     assert gh.envs[-1]["GH_TOKEN"] == "ghs_app"
     assert capsys.readouterr().out == "main-audit: opened #12 for owner.\n"
+
+
+def results_body(head, result):
+    return (
+        f"## Checks run locally\n\nOn Darwin arm64, at {head}, with devtool 2.35.0.\n\n"
+        f"| Check | Result |\n|---|---|\n| build | {result} |\n| claude / review | pass |\n"
+    )
+
+
+def test_ghforge_reads_the_apps_newest_results_at_the_head():
+    head, older = "a" * 40, "b" * 40
+    comments = [
+        {"user": {"login": "loop-app[bot]", "type": "Bot"}, "body": results_body(head, "fail")},
+        {"user": {"login": "loop-app[bot]", "type": "Bot"}, "body": results_body(head, "pass")},
+        {"user": {"login": "loop-app[bot]", "type": "Bot"}, "body": results_body(older, "fail")},
+        {"user": {"login": "someone", "type": "User"}, "body": results_body(head, "fail")},
+        {"user": {"login": "loop-app[bot]", "type": "User"}, "body": results_body(head, "fail")},
+        {"user": {"login": "loop-app[bot]", "type": "Bot"}, "body": "## Retro notes\n"},
+    ]
+    gh = FakeGh(
+        {
+            "api --paginate repos/o/r/issues/7/comments": "".join(
+                json.dumps(c) + "\n" for c in comments
+            )
+        }
+    )
+
+    posted = GhForge(run=gh).posted_results("o/r", 7, head, "loop-app[bot]")
+
+    assert posted == [("build", "pass"), ("claude / review", "pass")]
+    assert GhForge(run=gh).posted_results("o/r", 7, "c" * 40, "loop-app[bot]") is None

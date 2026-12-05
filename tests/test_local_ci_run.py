@@ -18,6 +18,7 @@ from devtool.local_ci_run import (
     SIZE_DIFF,
     OffTheDiff,
     PullRequest,
+    merge_posted,
     run,
 )
 from devtool.merge_decision import PullRequest as MergeView
@@ -61,8 +62,14 @@ class FakeForge:
         self.updated = []
         self.merge_parents = 1  # of the commit the PR merged as
         self.commit_comments = []
+        self.posted = {}  # head → the app's results posted there, as (check, result) rows
+        self.asked_for = []
         self.alarms = []
         self.refuse = {}  # an error a merge step raises, by the step's name
+
+    def posted_results(self, repository, number, head, login):
+        self.asked_for.append((repository, number, head, login))
+        return self.posted.get(head)
 
     def merge_view(self, repository, number):
         if "merge_view" in self.refuse:
@@ -1268,3 +1275,35 @@ def test_github_refusing_the_audit_after_a_merge_says_it_merged_and_what_to_do(
     assert f"PR #7 merged as {MERGED_AS}, but its audit couldn't be recorded: HTTP 403" in out
     assert "refused the merge" not in out
     assert "Issues" in out
+
+
+def test_the_merge_step_alone_merges_with_the_results_posted_and_runs_no_check(caller, tmp_path):
+    files = checks(f'build = "touch {tmp_path}/ran"\n', "build\n")
+    forge = on_github(caller(files | {".ralph/config": "app_slug = loop-app\n"}))
+    forge.posted[forge.pr.head] = [("build", "pass")]
+
+    assert merge_posted(7, forge) == 0
+    assert forge.merged == [("o/r", 7, "t (#7)", "b", forge.pr.head)]
+    assert not (tmp_path / "ran").exists()
+    assert forge.comments == []
+    assert forge.asked_for == [("o/r", 7, forge.pr.head, "loop-app[bot]")]
+
+
+def test_the_merge_step_alone_with_no_results_at_the_head_merges_nothing(caller, tmp_path, capsys):
+    forge = on_github(caller(GREEN | {".ralph/config": "app_slug = loop-app\n"}))
+
+    assert merge_posted(7, forge) == 1
+    assert forge.merged == []
+    assert (
+        f"PR #7 has no local-ci results at {forge.pr.head[:7]}: run local-ci --merge on it.\n"
+        in capsys.readouterr().out
+    )
+
+
+def test_the_merge_step_alone_runs_only_prs_local_ci_would(caller, tmp_path, capsys):
+    forge = on_github(caller(GREEN, author="stranger"))
+    forge.posted[forge.pr.head] = [("build", "pass")]
+
+    assert merge_posted(7, forge) == 1
+    assert forge.merged == []
+    assert "PR #7 is by stranger." in capsys.readouterr().out

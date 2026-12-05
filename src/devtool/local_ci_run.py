@@ -89,6 +89,9 @@ class Forge(Protocol):
     def query(self, text: str, variables: dict) -> dict: ...
     def reviews(self, repository: str, number: int) -> list[dict]: ...
     def labels(self, repository: str, number: int) -> list[str]: ...
+    def posted_results(
+        self, repository: str, number: int, head: str, login: str
+    ) -> list[tuple[str, str]] | None: ...
     def merge_view(self, repository: str, number: int) -> MergeView: ...
     def merge(self, repository: str, number: int, title: str, body: str, sha: str) -> str: ...
     def update_branch(self, repository: str, number: int, sha: str) -> None: ...
@@ -349,13 +352,14 @@ def audit_merge(pr: PullRequest, local: dict[str, str], forge: Forge, sha: str) 
     return 0
 
 
-def run(number: int, forge: Forge, logs: Path = LOGS, merge: bool = False) -> int:
+def fetched(number: int, forge: Forge) -> tuple[PullRequest, str] | None:
+    """The PR and its base, fetched, if local-ci may run it here."""
     pr = forge.pull(number)
     try:
         git("fetch", "-q", "origin", pr.base, f"refs/pull/{number}/head")
     except subprocess.CalledProcessError as error:
         print(f"Can't fetch PR #{number} from origin: {error.stderr.decode().strip()}")
-        return 1
+        return None
     base = f"origin/{pr.base}"
     allowed = authors(forge.viewer(), base)
     if pr.author not in allowed:
@@ -364,7 +368,38 @@ def run(number: int, forge: Forge, logs: Path = LOGS, merge: bool = False) -> in
             f"PR #{number} is by {pr.author}. local-ci runs only PRs by {people} or the Ralph "
             "app, since the PR's code runs here as you."
         )
+        return None
+    return pr, base
+
+
+def merge_step(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, base: str) -> int:
+    try:
+        return merge_green(pr, results, forge, base)
+    except (GitHubError, QueryError) as error:
+        print(
+            f"PR #{pr.number}'s checks ran and their results are posted, but GitHub refused the "
+            f"merge: {error}\n{merge_when_green.REFUSED_FIX}\nRun local-ci --merge again."
+        )
         return 1
+
+
+def merge_posted(number: int, forge: Forge) -> int:
+    """The merge step alone, with the results the app posted at the PR's head: for a green PR
+    that was waiting, so its checks aren't run again."""
+    if not (found := fetched(number, forge)):
+        return 1
+    pr, base = found
+    results = forge.posted_results(pr.repo, number, pr.head, f"{app_slug(base)}[bot]")
+    if results is None:
+        print(f"PR #{number} has no local-ci results at {pr.head[:7]}: run local-ci --merge on it.")
+        return 1
+    return merge_step(pr, results, forge, base)
+
+
+def run(number: int, forge: Forge, logs: Path = LOGS, merge: bool = False) -> int:
+    if not (found := fetched(number, forge)):
+        return 1
+    pr, base = found
     if reason := wrong_version(base, version("devtool")):
         print(reason)
         return 1
@@ -398,14 +433,7 @@ def run(number: int, forge: Forge, logs: Path = LOGS, merge: bool = False) -> in
         print(f"Can't post the results to PR #{number}, and they count only once posted: {error}")
         return 1
     if merge:
-        try:
-            return merge_green(pr, results, forge, base)
-        except (GitHubError, QueryError) as error:
-            print(
-                f"PR #{number}'s checks ran and their results are posted, but GitHub refused the "
-                f"merge: {error}\n{merge_when_green.REFUSED_FIX}\nRun local-ci --merge again."
-            )
-            return 1
+        return merge_step(pr, results, forge, base)
     return 0 if all(result == PASS for _, result in results) else 1
 
 
@@ -496,6 +524,21 @@ class GhForge:
     def labels(self, repository: str, number: int) -> list[str]:
         path = f"repos/{repository}/issues/{number}/labels"
         return self._gh("api", "--paginate", path, "--jq", ".[].name").splitlines()
+
+    def posted_results(
+        self, repository: str, number: int, head: str, login: str
+    ) -> list[tuple[str, str]] | None:
+        """The rows of `login`'s newest results comment at `head`; None if there is none."""
+        path = f"repos/{repository}/issues/{number}/comments"
+        lines = self._gh("api", "--paginate", path, "--jq", ".[]").splitlines()
+        posted = None
+        for comment in map(json.loads, lines):
+            body = comment["body"]
+            by_app = (comment["user"]["login"], comment["user"]["type"]) == (login, "Bot")
+            if by_app and body.startswith(RESULTS_HEADING) and f" at {head}," in body:
+                rows = re.findall(r"^\| (.+?) \| (.+?) \|$", body, re.M)
+                posted = [(name, result) for name, result in rows if name != "Check"]
+        return posted
 
     def merge_view(self, repository: str, number: int) -> MergeView:
         owner, name = repository.split("/", 1)

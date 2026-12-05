@@ -7,13 +7,14 @@ from datetime import datetime
 import pytest
 from ralph_fakes import FakeGitHub, FakeSession
 
-from devtool import cli, ralph_command
+from devtool import cli, local_ci_run, ralph_command
 from devtool.ralph import TODO, GitHubError, Issue, Outcome, PullRequest
 from devtool.ralph_command import NoDevices, Parts, assemble, branch_prefix, main, progress
 from devtool.ralph_config import Config, ConfigError
 from devtool.ralph_session import Bot
 from devtool.ralph_token import TokenError
 from devtool.ralph_wiring import CommandDevices, DevicesError
+from devtool.review_threads import QueryError
 
 CONFIG = Config(
     app_id="1", installation_id="2", app_slug="some-app", board_owner="someone", board_number=3,
@@ -383,3 +384,66 @@ def test_local_ci_puts_the_loop_in_local_mode(tmp_path, argv, local_ci):
     main(["--milestone", "2", "--dry-run", *argv], repo=tmp_path, connect=connect)
 
     assert connect.local_ci is local_ci
+
+
+def local_parts(tmp_path):
+    return assemble(
+        CONFIG, tmp_path, gh, git_identity(), subprocess.Popen, {}, tokens=None, local_ci=True
+    )
+
+
+def test_only_local_mode_hands_the_loop_a_local_ci_runner(tmp_path):
+    assert parts(tmp_path).local_ci is None
+    assert callable(local_parts(tmp_path).local_ci)
+
+
+def test_the_runner_runs_local_ci_merge_or_only_its_merge_step(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        local_ci_run, "run", lambda n, forge, merge: seen.append(("run", n, merge, forge.root))
+    )
+    monkeypatch.setattr(
+        local_ci_run, "merge_posted", lambda n, forge: seen.append(("merge", n, forge.root))
+    )
+    runner = local_parts(tmp_path).local_ci
+
+    runner(7, False)
+    runner(8, True)
+
+    assert seen == [("run", 7, True, tmp_path), ("merge", 8, tmp_path)]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        GitHubError("HTTP 502"),
+        QueryError("HTTP 502"),
+        TokenError("HTTP 502"),
+        ConfigError("HTTP 502"),
+    ],
+)
+def test_a_runner_that_github_refuses_says_so_and_the_loop_carries_on(
+    tmp_path, monkeypatch, capsys, error
+):
+    def refused(number, forge):
+        raise error
+
+    monkeypatch.setattr(local_ci_run, "merge_posted", refused)
+
+    local_parts(tmp_path).local_ci(8, True)
+
+    assert re.search(r"\d\d:\d\d PR #8: local-ci couldn't run: HTTP 502\n", capsys.readouterr().out)
+
+
+def test_the_loop_is_given_the_runner_it_was_built_with(tmp_path, monkeypatch):
+    config_file(tmp_path)
+    given = {}
+    monkeypatch.setattr(
+        ralph_command.ralph, "run", lambda *args, **kwargs: given.update(kwargs) or "done"
+    )
+    runner = object()
+    built = Parts(FakeGitHub([]), None, NoDevices(), print, False, local_ci=runner)
+
+    main(["--milestone", "2", "--local-ci"], repo=tmp_path, connect=Connect(built))
+
+    assert given["local_ci"] is runner

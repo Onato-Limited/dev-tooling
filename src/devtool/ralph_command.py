@@ -14,13 +14,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
-from devtool import ralph
+from devtool import local_ci_run, ralph
 from devtool.ralph import Devices, GitHub, GitHubError, Session, dry_run
 from devtool.ralph_config import Config, ConfigError, load
 from devtool.ralph_github import GitHubAdapter, Run, gh_runner
 from devtool.ralph_session import ClaudeSession, SessionTokens
 from devtool.ralph_token import TokenError, Tokens, github_post, keychain_key, openssl_signer
 from devtool.ralph_wiring import CommandDevices, DevicesError, Runner, approver, bot, notifier
+from devtool.review_threads import QueryError
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class Parts:
     # Mints a token before the loop: a missing key then stops it before an issue moves.
     preflight: Callable[[], object] = lambda: None
     say: Callable[[str], None] = lambda _: None  # a progress line for the terminal
+    local_ci: Callable[[int, bool], None] | None = None  # in local mode: PR, merge step only
 
 
 class NoDevices:
@@ -101,7 +103,25 @@ def assemble(
         devices = CommandDevices(config.cleanup_list, config.cleanup_prune, repo, run)
     improves = (repo / ".ralph" / "IMPROVE.md").exists()
     notify = notifier(config.notify, repo, run)
-    return Parts(github, session, devices, notify, improves, lambda: tokens.current(), say)
+    runner = local_runner(repo, say) if local_ci else None
+    return Parts(github, session, devices, notify, improves, lambda: tokens.current(), say, runner)
+
+
+def local_runner(repo: Path, say: Callable[[str], None]) -> Callable[[int, bool], None]:
+    """`local-ci --merge` on a PR, or only its merge step, in this process; what GitHub refuses
+    is said, and the loop carries on."""
+    forge = local_ci_run.GhForge(root=repo)
+
+    def runner(pr: int, merge_only: bool) -> None:
+        try:
+            if merge_only:
+                local_ci_run.merge_posted(pr, forge)
+            else:
+                local_ci_run.run(pr, forge, merge=True)
+        except (GitHubError, QueryError, TokenError, ConfigError) as error:
+            say(f"PR #{pr}: local-ci couldn't run: {error}")
+
+    return runner
 
 
 def progress(now: Callable[[], datetime], out: TextIO) -> Callable[[str], None]:
@@ -187,6 +207,7 @@ def main(
             improves=parts.improves,
             devices=parts.devices,
             say=parts.say,
+            local_ci=parts.local_ci,
         )
     except ConfigError as error:
         print(error)
