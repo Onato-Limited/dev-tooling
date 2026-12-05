@@ -379,3 +379,14 @@ def test_a_job_its_caller_switches_off_isnt_planned_from_that_workflow(repo, cap
     assert out.startswith("policy / size: ")
     assert "pr-size" not in out
     assert "approval-checks" in out
+
+
+def test_a_quoted_false_is_read_as_required_checks_reads_it(repo, capsys):
+    repo(
+        {
+            ".github/workflows/pr.yml": caller({"approval-checks": "'false'"}),
+            ".github/required-checks": "policy / size\n",
+        }
+    )
+
+    assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
