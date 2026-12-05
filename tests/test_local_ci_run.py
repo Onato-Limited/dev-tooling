@@ -1386,3 +1386,21 @@ def test_without_a_fallback_model_a_review_with_no_verdict_fails_after_one_run(
     assert run_local_ci(caller(reviewed()), tmp_path) == 1
     assert seen.joinpath("models").read_text().split() == ["claude-opus-5-5"]
     assert f"Review: claude -p failed (exit 1): {LIMIT}\n" in review_log(tmp_path)
+
+
+def test_a_shell_check_is_given_the_prs_number_title_base_and_head(caller, tmp_path):
+    seen = tmp_path / "seen"
+    command = f'printf "%s\\\\n" "$LOCAL_CI_PR" "$LOCAL_CI_TITLE" "$LOCAL_CI_HEAD" > {seen}'
+    forge = caller(checks(f"build = '{command}'\n", "build\n"), title="feat: a thing")
+
+    assert run_local_ci(forge, tmp_path) == 0
+    assert seen.read_text().splitlines() == ["7", "feat: a thing", forge.pr.head]
+
+
+def test_a_shell_checks_base_diffs_to_the_prs_files_in_its_tree(caller, tmp_path):
+    seen = tmp_path / "seen"
+    command = f'git diff --name-only "$LOCAL_CI_BASE"...HEAD > {seen}'
+    forge = caller(checks(f"build = '{command}'\n", "build\n"), pr_files={"b.txt": "b\n"})
+
+    assert run_local_ci(forge, tmp_path) == 0
+    assert seen.read_text().splitlines() == ["b.txt", "pr.txt"]
