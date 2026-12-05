@@ -278,6 +278,7 @@ class GitHubAdapter:
             blocked_with_checks_passing=pr["mergeStateStatus"] == "BLOCKED"
             and all_passed(commits[-1]),
             checks=checks_state(commits[-1]),
+            failed_checks=tuple(sorted(n for n, c in commits[-1].items() if c == FAILURE)),
         )
 
     def has_open_pr(self, issue: int) -> bool:

@@ -440,7 +440,11 @@ PR, or when its PR has had changes requested 3 times, has failed CI 3 runs in a 
 brought up to date with `main` (a conflict, or `update_hook` failed), or is green but held by an
 unresolved review thread. Your review is then requested on each of the issue's open PRs, so
 everything that needs you is in your review requests. After 5 merged PRs, and before it
-stops, an improver session reviews them if the project has `.ralph/IMPROVE.md`.
+stops, an improver session reviews them if the project has `.ralph/IMPROVE.md`. The loop
+arranges the merge of each PR the improver opens and waits for it. When an improver PR fails
+only `size` or `codeowners`, which pass only on your approval, the loop stops waiting for it:
+it requests your review, writes why in its brief, tells you, and lists it in its stop message.
+Your approval then merges it.
 
 A session Claude's usage limit cuts off doesn't need you. Its issue stays In progress, the loop
 prints when the limit resets and starts nothing before then, and the same issue runs again in its

@@ -1486,3 +1486,40 @@ def test_a_cap_of_0_starts_sessions_until_the_milestone_is_complete():
 
     assert session.worked == issues
     assert stop.startswith("Ralph loop stopped: milestone complete.")
+
+
+def test_an_improver_pr_only_the_owners_approval_passes_is_handed_over_not_waited_on():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: merged_run(40)})
+    session.improvement = Improvement(prs=(50,))
+    session.improver_merges = False
+    session.improver_pr = {"checks": CHECKS_FAILED, "failed_checks": ("policy / codeowners",)}
+    notes = []
+    clock = Clock()
+
+    stop = loop(github, session, notes, clock=clock, improves=True)
+
+    assert (github.arranged, github.review_requested, clock.sleeps) == ([50], [50], [])
+    reason = "the improver's PR fails policy / codeowners, which only your approval passes"
+    assert github.explained == [(50, reason, True)]
+    assert f"Ralph loop: improver PR #50 needs your approval: {reason}." in notes[0]
+    assert stop.endswith(
+        "Improver PRs waiting for your approval: PR #50. Once you approve it, it merges."
+    )
+    assert "auto-merge still pending" not in stop
+
+
+def test_an_improver_pr_failing_another_check_is_still_waited_on():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: merged_run(40)})
+    session.improvement = Improvement(prs=(50,))
+    session.improver_merges = False
+    session.improver_pr = {
+        "checks": CHECKS_FAILED,
+        "failed_checks": ("policy / codeowners", "ci / test"),
+    }
+
+    stop = loop(github, session, improves=True)
+
+    assert github.review_requested == []
+    assert stop.startswith("Ralph loop stopped: auto-merge still pending after 60 minutes: PR #50")

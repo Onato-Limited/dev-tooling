@@ -22,6 +22,8 @@ MERGE_TIMEOUT = 3600
 RERUN_GRACE = 300
 # The shape the session prompt gives a stop that waits on the owner's approving review.
 APPROVAL_STOP = re.compile(r"PR #(\d+) needs your approval:")
+# The checks that pass only on a person's approving review.
+APPROVAL_CHECKS = ("size", "codeowners")
 # The board only stays true while these GitHub Projects built-in workflows move the cards.
 REQUIRED_WORKFLOWS = (
     "Item closed",
@@ -52,6 +54,7 @@ class PullRequest:
     unresolved_threads: int = 0
     blocked_with_checks_passing: bool = False  # every check passed, yet GitHub won't merge it
     checks: str = CHECKS_PASSED
+    failed_checks: tuple[str, ...] = ()  # the head's failed checks, by name, sorted
 
 
 @dataclass(frozen=True)
@@ -138,6 +141,12 @@ def stuck_reason(outcome: Outcome, pr: PullRequest | None) -> str | None:
     if pr.ci_failure_streak >= STUCK_AFTER:
         return f"PR #{pr.number}: CI failed on {pr.ci_failure_streak} runs in a row"
     return None
+
+
+def only_approval_fails(pr: PullRequest) -> bool:
+    """Every failed check is one only a person's approving review passes."""
+    names = [name.rsplit("/", 1)[-1].strip() for name in pr.failed_checks]
+    return bool(names) and all(name in APPROVAL_CHECKS for name in names)
 
 
 def not_green(pr: PullRequest) -> bool:
@@ -242,6 +251,8 @@ class _Loop:
     not_brought_up_to_date: list[str] = field(default_factory=list)  # PRs no issue holds
     held_by_threads: list[str] = field(default_factory=list)  # PRs no issue holds, too
     review_requests_failed: list[str] = field(default_factory=list)
+    improver_prs: set[int] = field(default_factory=set)
+    handed_over: list[int] = field(default_factory=list)  # improver PRs left for the owner
     waiting_since: float | None = None
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
 
@@ -341,6 +352,7 @@ class _Loop:
         prs, self.merged = tuple(self.merged), []
         improvement = self.session.improve(prs, self.update_behind_pending)
         self.improvements.append(improvement)
+        self.improver_prs.update(improvement.prs)
         for number in improvement.prs:
             if not self.github.pull_request(number).merged:
                 self.wait_on(number, None)
@@ -357,6 +369,8 @@ class _Loop:
     def refresh_pending(self) -> None:
         prs = [self.github.pull_request(n) for n in self.pending]
         for pr in prs:
+            if pr.number in self.improver_prs and only_approval_fails(pr):
+                self.hand_over(pr)
             if not pr.merged:
                 continue
             if pr.number in self.opened:  # the improver's own PRs aren't reviewed again
@@ -366,6 +380,17 @@ class _Loop:
                 self.remove_worktree(issue)
         self.update_behind(prs)
         self.drop_held(prs)
+
+    def hand_over(self, pr: PullRequest) -> None:
+        """An improver PR only the owner's approval can pass: its merge is already arranged, so
+        their approval merges it, and the loop needn't wait for that."""
+        del self.pending[pr.number]
+        checks = ", ".join(pr.failed_checks)
+        reason = f"the improver's PR fails {checks}, which only your approval passes"
+        self.ask_for_review((pr.number,))
+        url = self.github.explain(pr.number, reason, overwrite=True)
+        self.handed_over.append(pr.number)
+        self.notify(f"Ralph loop: improver PR #{pr.number} needs your approval: {reason}.\n{url}")
 
     def take_back_approved(self) -> bool:
         """A PR that got the approval it stopped for is merged by the loop once its checks pass
@@ -719,4 +744,9 @@ class _Loop:
             for i in self.improvements
             if i.left_in_place
         ]
+        if self.handed_over:
+            prs = ", ".join(f"PR #{n}" for n in self.handed_over)
+            lines.append(
+                f"Improver PRs waiting for your approval: {prs}. Once you approve it, it merges."
+            )
         return lines

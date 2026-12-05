@@ -304,7 +304,12 @@ def test_pull_request_counts_review_change_requests_and_the_trailing_ci_failures
     pr = adapter(gh).pull_request(41)
 
     assert pr == PullRequest(
-        41, changes_requested=3, ci_failure_streak=2, has_retro_notes=False, checks=CHECKS_FAILED
+        41,
+        changes_requested=3,
+        ci_failure_streak=2,
+        has_retro_notes=False,
+        checks=CHECKS_FAILED,
+        failed_checks=("ci", "claude-review"),
     )
     assert "number=41" in sent_variables(gh.calls[0])
 
@@ -332,6 +337,16 @@ def test_pull_request_says_whether_it_is_behind_main(state, behind):
 
     assert adapter(gh).pull_request(54).behind is behind
     assert "mergeStateStatus" in sent_query(gh.calls[0])
+
+
+def test_pull_request_names_the_checks_that_failed_on_its_head():
+    commits = [
+        commit(lint="FAILURE"),
+        commit(lint="SUCCESS", policy_size="FAILURE", policy_codeowners="FAILURE", ci="SKIPPED"),
+    ]
+    gh = FakeGh(pr_reply(commits=commits))
+
+    assert adapter(gh).pull_request(54).failed_checks == ("policy-codeowners", "policy-size")
 
 
 def test_pull_request_names_its_branch():
