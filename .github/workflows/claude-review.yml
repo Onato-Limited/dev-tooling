@@ -149,13 +149,15 @@ jobs:
           EXECUTION_FILE: ${{ steps.fallback.outputs.execution_file || steps.review.outputs.execution_file }}
           EFFORT: ${{ inputs.effort }}
           FINGERPRINT: ${{ steps.unchanged.outputs.fingerprint }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           printf '%s' "$OUTPUT" > "$RUNNER_TEMP/output.json"
           uv run --quiet --frozen --no-dev --project .devtool devtool review-comment \
             --output "$RUNNER_TEMP/output.json" --execution "$EXECUTION_FILE" \
-            --effort "$EFFORT" --fingerprint "$FINGERPRINT" > "$RUNNER_TEMP/comment.md"
+            --effort "$EFFORT" --fingerprint "$FINGERPRINT" --head "$HEAD_SHA" \
+            > "$RUNNER_TEMP/comment.md"
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
       # Runs even when the review or the comment failed, so a refused tool or a missing verdict
       # is explained rather than left as a bare step failure.
@@ -167,11 +169,12 @@ jobs:
           FALLBACK_OUTCOME: ${{ steps.fallback.outcome }}
           FALLBACK_MODEL: ${{ inputs.fallback-model }}
           SKIP: ${{ steps.unchanged.outputs.skip }}
+          APPROVED: ${{ steps.unchanged.outputs.approved }}
         # The action can skip itself and still succeed, leaving no run behind. What follows
         # explains the first model's failure; the fallback's, when it failed too, is named here.
         run: |
           if [ "$SKIP" = true ]; then
-            echo "Review: skipped, as review-skip's step says."
+            echo "Review: skipped. Nothing it judges changed since the review that approved $APPROVED."
             exit 0
           fi
           if [ "$FALLBACK_OUTCOME" = failure ]; then

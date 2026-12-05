@@ -25,6 +25,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     parser.add_argument(
         "--fingerprint", help="what was reviewed, from review-skip; recorded in a hidden marker"
     )
+    parser.add_argument("--head", default="", help="the PR's head commit the review judged")
     args = parser.parse_args(argv)
 
     output = read_json(args.output)
@@ -41,6 +42,6 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     footer = f"Reviewed by {by} at effort `{args.effort}`."
     verdict = output.get("verdict")
     if args.fingerprint and verdict in VERDICTS:
-        footer += f"\n\n{marker(verdict, args.fingerprint)}"
+        footer += f"\n\n{marker(verdict, args.fingerprint, args.head)}"
     print(f"{comment}\n\n---\n{footer}")
     return 0

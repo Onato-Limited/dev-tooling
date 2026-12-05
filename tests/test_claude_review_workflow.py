@@ -198,16 +198,20 @@ def test_review_skip_runs_after_the_prompt_and_writes_its_outputs(tmp_path):
 def test_a_skipped_review_passes_the_verdict_step_without_reading_a_verdict(tmp_path):
     verdict = step("Fail unless the review approves")
     assert evaluate(expr(verdict["env"]["SKIP"]), skipping("true")) == "true"
-    env = {"SKIP": "true", "EXECUTION_FILE": "", "PATH": "/usr/bin:/bin"}
+    assert expr(verdict["env"]["APPROVED"]).strip() == "steps.unchanged.outputs.approved"
+    env = {"SKIP": "true", "APPROVED": "c" * 40, "EXECUTION_FILE": "", "PATH": "/usr/bin:/bin"}
 
     done = subprocess.run(["bash", "-c", verdict["run"]], env=env, capture_output=True, text=True)
 
     assert done.returncode == 0
-    assert done.stdout == "Review: skipped, as review-skip's step says.\n"
+    assert done.stdout == (
+        f"Review: skipped. Nothing it judges changed since the review that approved {'c' * 40}.\n"
+    )
 
 
 def test_the_comment_records_what_was_reviewed():
     comment = step("Post the review comment")
 
     assert expr(comment["env"]["FINGERPRINT"]).strip() == "steps.unchanged.outputs.fingerprint"
-    assert '--fingerprint "$FINGERPRINT"' in comment["run"]
+    assert '--fingerprint "$FINGERPRINT" --head "$HEAD_SHA"' in comment["run"]
+    assert expr(comment["env"]["HEAD_SHA"]).strip() == "github.event.pull_request.head.sha"

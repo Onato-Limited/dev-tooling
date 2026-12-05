@@ -229,8 +229,9 @@ has what either pass calls hard.
 
 A review that is sure to say the same is skipped, as when a PR is only brought up to date with
 `main`. The summary comment ends with a hidden marker of its verdict and a hash of the diff against
-the merge base, the PR's title and body, and the rules. When the newest marker is an approval of
-the same hash, the next run doesn't call the model, and the check passes with `Review: skipped`.
+the merge base, the PR's title and body, and the rules, with the head commit it judged. When the
+newest marker is an approval of the same hash, the next run doesn't call the model, and the check
+passes with `Review: skipped`, naming the commit whose approval stands.
 Any change to those, including one a merge from `main` brings into the diff, or a last verdict of
 REQUEST_CHANGES, runs the full review. A diff that touches `.github/` is always reviewed, since a
 PR's own workflow could post a forged marker. The risk taken: a merge can change what the diff

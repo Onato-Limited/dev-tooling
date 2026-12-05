@@ -12,7 +12,11 @@ from devtool.review_prompt import RULES_DIR
 
 # The review comment is posted with the job's GITHUB_TOKEN.
 POSTER = "github-actions"
-MARKER = re.compile(r"<!-- devtool-review: (APPROVE|REQUEST_CHANGES) ([0-9a-f]{64}) -->")
+# Only as the comment's last line, where review-comment writes it: the review's own text above
+# can quote any marker the PR holds.
+MARKER = re.compile(
+    r"<!-- devtool-review: (APPROVE|REQUEST_CHANGES) ([0-9a-f]{64}) on ([0-9a-f]{40}) -->\s*\Z"
+)
 
 
 def fingerprint(diff: str, title: str, body: str, rules: dict[str, str]) -> str:
@@ -20,16 +24,16 @@ def fingerprint(diff: str, title: str, body: str, rules: dict[str, str]) -> str:
     return hashlib.sha256(fields.encode()).hexdigest()
 
 
-def marker(verdict: str, fp: str) -> str:
-    return f"<!-- devtool-review: {verdict} {fp} -->"
+def marker(verdict: str, fp: str, head: str) -> str:
+    return f"<!-- devtool-review: {verdict} {fp} on {head} -->"
 
 
-def last_review(comments: list[dict]) -> tuple[str, str] | None:
-    """The newest review comment's verdict and fingerprint."""
+def last_review(comments: list[dict]) -> tuple[str, str, str] | None:
+    """The newest review comment's verdict, fingerprint and the head commit it judged."""
     for comment in reversed(comments):
         found = MARKER.search(comment["body"])
         if found and (comment["author"] or {}).get("login") == POSTER:
-            return found[1], found[2]
+            return found[1], found[2], found[3]
     return None
 
 
@@ -39,8 +43,8 @@ def rules() -> dict[str, str]:
     return {str(p.relative_to(RULES_DIR)): p.read_text() for p in found if p.is_file()}
 
 
-def decide(base: str, pr: int, run) -> tuple[str | None, str | None]:
-    """The fingerprint, and why the review runs; no reason means it is skipped."""
+def decide(base: str, pr: int, run) -> tuple[str | None, str | None, str | None]:
+    """The fingerprint, why the review runs, and the commit whose approval stands if it doesn't."""
 
     def out(*args: str) -> str:
         return run(list(args), capture_output=True, text=True, check=True).stdout
@@ -51,20 +55,21 @@ def decide(base: str, pr: int, run) -> tuple[str | None, str | None]:
         view = json.loads(out("gh", "pr", "view", str(pr), "--json", "title,body,comments"))
     except subprocess.CalledProcessError as error:
         detail = (error.stderr or "").strip() or str(error)
-        return None, f"can't tell whether this PR changed since its last review ({detail})"
+        return None, f"can't tell whether this PR changed since its last review ({detail})", None
     fp = fingerprint(diff, view["title"], view["body"], rules())
     # A PR's own workflow could post a forged marker as github-actions. One quoted from the title
     # or body can't match: the fingerprint covers them.
     if any(name.startswith(".github/") for name in names):
-        return fp, "the diff changes .github/, so it is always reviewed"
+        return fp, "the diff changes .github/, so it is always reviewed", None
     last = last_review(view["comments"])
     if last is None:
-        return fp, "no earlier review of this PR to compare with"
-    if last[1] != fp:
-        return fp, "the diff, title, body or rules changed since the last review"
-    if last[0] != "APPROVE":
-        return fp, "the last review of these asked for changes"
-    return fp, None
+        return fp, "no earlier review of this PR to compare with", None
+    verdict, reviewed, head = last
+    if reviewed != fp:
+        return fp, "the diff, title, body or rules changed since the last review", None
+    if verdict != "APPROVE":
+        return fp, "the last review of these asked for changes", None
+    return fp, None, head
 
 
 def main(argv: list[str], run=subprocess.run) -> int:
@@ -73,15 +78,17 @@ def main(argv: list[str], run=subprocess.run) -> int:
     parser.add_argument("--pr", type=int, required=True, help="the PR number")
     args = parser.parse_args(argv)
 
-    fp, why = decide(args.base, args.pr, run)
+    fp, why, approved = decide(args.base, args.pr, run)
     if fp is not None:
         print(f"fingerprint={fp}")
-    print(f"skip={'false' if why else 'true'}")
-    if why:
+    if why is not None:
+        print("skip=false")
         print(f"Review: {why}; reviewing.", file=sys.stderr)
-    else:
-        print(
-            "Review: skipped. The diff, title, body and rules are those the last review approved.",
-            file=sys.stderr,
-        )
+        return 0
+    print(f"skip=true\napproved={approved}")
+    print(
+        "Review: skipped. The diff, title, body and rules are those the review approved on "
+        f"{approved}.",
+        file=sys.stderr,
+    )
     return 0

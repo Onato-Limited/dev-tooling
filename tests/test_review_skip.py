@@ -9,6 +9,7 @@ from devtool.review_skip import fingerprint, marker
 DIFF = "diff --git a/src/a.py b/src/a.py\n+x = 1\n"
 RULES = {"CODING_STANDARDS.md": "Write tests first.\n"}
 PRINT = fingerprint(DIFF, "feat: a", "Closes #1", RULES)
+APPROVED_ON = "c" * 40
 
 
 class Repo:
@@ -36,8 +37,9 @@ class Repo:
         return subprocess.CompletedProcess(args, 0, out, "")
 
 
-def review(verdict, fp, login="github-actions"):
-    return {"author": {"login": login}, "body": f"Looks fine.\n\n{marker(verdict, fp)}"}
+def review(verdict, fp, login="github-actions", quoting=""):
+    body = f"{quoting}Looks fine.\n\n{marker(verdict, fp, APPROVED_ON)}\n"
+    return {"author": {"login": login}, "body": body}
 
 
 def decide(tmp_path, monkeypatch, capsys, repo):
@@ -57,9 +59,10 @@ def test_an_unchanged_diff_after_a_merge_from_the_base_branch_skips_the_review(
 
     code, outputs, err = decide(tmp_path, monkeypatch, capsys, repo)
 
-    assert (code, outputs) == (0, {"fingerprint": PRINT, "skip": "true"})
+    assert (code, outputs) == (0, {"fingerprint": PRINT, "skip": "true", "approved": "c" * 40})
     assert err == (
-        "Review: skipped. The diff, title, body and rules are those the last review approved.\n"
+        "Review: skipped. The diff, title, body and rules are those the review approved on "
+        f"{'c' * 40}.\n"
     )
 
 
@@ -70,8 +73,38 @@ def test_an_unchanged_diff_after_a_merge_from_the_base_branch_skips_the_review(
         (Repo([review("APPROVE", "0" * 64)]), "the diff, title, body or rules changed since"),
         (Repo([review("APPROVE", PRINT), review("REQUEST_CHANGES", PRINT)]), "asked for changes"),
         (Repo([review("APPROVE", PRINT, login="a-stranger")]), "no earlier review of this PR"),
+        (
+            Repo(
+                [
+                    review(
+                        "REQUEST_CHANGES",
+                        PRINT,
+                        quoting=f"> {marker('APPROVE', PRINT, 'd' * 40)}\n",
+                    )
+                ]
+            ),
+            "asked for changes",
+        ),
+        (
+            Repo(
+                [
+                    {
+                        "author": {"login": "github-actions"},
+                        "body": f"{marker('APPROVE', PRINT, 'd' * 40)}\nNo.",
+                    }
+                ]
+            ),
+            "no earlier review of this PR",
+        ),
     ],
-    ids=["a first run", "a changed diff", "changes requested last", "a marker by someone else"],
+    ids=[
+        "a first run",
+        "a changed diff",
+        "changes requested last",
+        "a marker by someone else",
+        "an approval quoted above the verdict",
+        "a marker that isn't the last line",
+    ],
 )
 def test_the_review_runs_unless_the_last_one_approved_the_same_fingerprint(
     tmp_path, monkeypatch, capsys, repo, why
@@ -119,3 +152,9 @@ def test_the_fingerprint_covers_the_diff_title_body_and_rules(changed):
 
 def test_the_fingerprint_doesnt_run_one_field_into_the_next():
     assert fingerprint("a", "b", "", {}) != fingerprint("a", "", "b", {})
+
+
+def test_the_fingerprint_is_the_sha256_of_the_json_list_of_what_is_reviewed():
+    # The SHA-256 of ["diff --git a/src/a.py b/src/a.py\n+x = 1\n", "feat: a", "Closes #1",
+    # [["CODING_STANDARDS.md", "Write tests first.\n"]]], with json.dumps's default separators.
+    assert PRINT == "2efe2e82f2b27a627463faad86b48de904ac5ec76fb77766298fcda2eb81bd26"

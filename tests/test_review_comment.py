@@ -98,11 +98,11 @@ def test_with_a_fingerprint_the_comment_ends_with_a_hidden_marker_of_the_verdict
 
     code = main(
         ["--output", str(output), "--execution", str(execution), "--effort", "high"]
-        + ["--fingerprint", fp],
+        + ["--fingerprint", fp, "--head", "b" * 40],
         stdin=io.StringIO(),
     )
 
     assert code == 0
     assert capsys.readouterr().out.endswith(
-        f"at effort `high`.\n\n<!-- devtool-review: REQUEST_CHANGES {fp} -->\n"
+        f"at effort `high`.\n\n<!-- devtool-review: REQUEST_CHANGES {fp} on {'b' * 40} -->\n"
     )
