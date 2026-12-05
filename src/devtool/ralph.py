@@ -330,7 +330,7 @@ class _Loop:
             self.notify(f"Ralph loop: the improver needs you: {improvement.needs_human}.")
 
     def halt(self) -> str | None:
-        if self.iterations == self.max_iterations:
+        if self.max_iterations and self.iterations == self.max_iterations:
             return f"iteration cap ({self.max_iterations}) reached"
         return None
 
