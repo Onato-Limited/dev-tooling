@@ -646,8 +646,9 @@ tailscale serve 8377
 
 Then open `https://<machine>.<tailnet>.ts.net/` on your phone. If the page says it isn't served
 under that name, start it again with that name as `--host`. Set `inbox_url` in each loop's
-`.ralph/config` to that one address, and the loop's message links to the PR's page instead of its
-brief.
+`.ralph/config.local` to that one address, and the loop's message links to the PR's page instead
+of its brief. `config.local` is never committed, so your private network's name stays out of the
+repo.
 
 ## Develop
 
