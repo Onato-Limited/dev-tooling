@@ -9,6 +9,7 @@ from typing import Protocol
 from devtool import brief
 
 TODO, IN_PROGRESS, IN_REVIEW, DONE = "Todo", "In progress", "In review", "Done"
+NO_STATUS = "No status"  # on the milestone, but given no status on the board
 # The owner works these issues themselves; the loop never takes one.
 ATTENDED = "Attended"
 STUCK_AFTER = 3
@@ -129,10 +130,13 @@ def branch_name(prefix: str, issue: int) -> str:
 
 
 def next_issue(issues: list[Issue]) -> Issue | None:
-    """The lowest-numbered open Todo issue with no open blocker that isn't a draft. Only Todo is
-    taken, so an Attended issue never is."""
+    """The lowest-numbered open Todo issue with no open blocker that isn't a draft. One with no
+    board status counts as Todo, as the loop moves it there. Only those are taken, so an Attended
+    issue never is."""
     ready = [
-        i for i in issues if i.is_open and i.status == TODO and not i.open_blockers and not i.draft
+        i
+        for i in issues
+        if i.is_open and i.status in (TODO, NO_STATUS) and not i.open_blockers and not i.draft
     ]
     return min(ready, key=lambda i: i.number, default=None)
 
@@ -291,7 +295,7 @@ class _Loop:
         while True:
             issues = self.github.milestone_issues(self.milestone)
             self.move_closed_to_done(issues)
-            issues = self.release_in_review(issues)
+            issues = self.take_up_unplaced(self.release_in_review(issues))
             # Whatever moved a card out of In review, the owner by hand included, its PRs
             # no longer wait for an answer.
             in_review = {i.number for i in issues if i.is_open and i.status == IN_REVIEW}
@@ -684,6 +688,17 @@ class _Loop:
                 issue = replace(issue, status=TODO)
             released.append(issue)
         return released
+
+    def take_up_unplaced(self, issues: list[Issue]) -> list[Issue]:
+        """An open sub-issue with no board status, such as one a session split off, is moved to
+        Todo, so it is taken. A draft waits for the owner's plan-approved, as before."""
+        placed = []
+        for issue in issues:
+            if issue.is_open and issue.status == NO_STATUS and not issue.draft:
+                self.move(issue.number, TODO, "a milestone sub-issue with no board status")
+                issue = replace(issue, status=TODO)
+            placed.append(issue)
+        return placed
 
     def nothing_holds(self, issue: Issue) -> bool:
         return (

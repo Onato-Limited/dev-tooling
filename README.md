@@ -474,6 +474,9 @@ uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool ralph --m
   Whatever the flag, the start gate counts a merge commit with the app's `## Audit run locally`
   comment, from `local-ci --merge`, as audited.
 
+A sub-issue of the milestone with no status on the board, such as one a session split off, is
+moved to Todo, so it is taken; a drafted one still waits for `plan-approved`.
+
 Each pass takes the lowest-numbered open Todo issue with no open blocker, moves it to In
 progress, and starts `claude` in a worktree of its own on `<prefix>/<issue>-ralph`. The session
 opens a PR, and the loop arranges its merge, keeps it up to date with `main`, and waits for it.

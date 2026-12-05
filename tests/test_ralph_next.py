@@ -84,3 +84,10 @@ def test_dry_run_with_nothing_ready_says_why_and_what_is_open():
     assert dry_run(2, github) == (
         "Nothing to take. Open:\n- #7 In review\n- #8 Todo, blocked by #7\n- #9 Todo, draft"
     )
+
+
+def test_dry_run_takes_an_issue_with_no_status_as_the_run_would_without_moving_it():
+    github = FakeGitHub([Issue(7, "No status"), Issue(8, "No status", draft=True)])
+
+    assert dry_run(2, github) == "Next: #7"
+    assert github.moves == []
