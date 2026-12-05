@@ -36,7 +36,7 @@ def load(path: Path) -> Config:
             f"per line: {', '.join(REQUIRED)}."
         )
     known = list(Config.__dataclass_fields__)
-    settings = {}
+    settings, source = {}, {}
     for each in layers(path):
         read = read_settings(each)
         if unknown := [name for name in read if name not in known]:
@@ -45,6 +45,7 @@ def load(path: Path) -> Config:
                 f"The keys are {', '.join(known)}. Rename each to one of these, or remove it."
             )
         settings |= read
+        source |= dict.fromkeys(read, each)
     if missing := [name for name in REQUIRED if name not in settings]:
         raise ConfigError(
             f"Ralph loop can't start: {path} is missing {', '.join(missing)}. "
@@ -52,18 +53,21 @@ def load(path: Path) -> Config:
         )
     if settings["merge_mode"] not in MERGE_MODES:
         raise ConfigError(
-            f"Ralph loop can't start: merge_mode in {path} is {settings['merge_mode']!r}. Set it "
-            "to auto (enable auto-merge on each PR) or label (add merge-when-green to each PR)."
+            f"Ralph loop can't start: merge_mode in {source['merge_mode']} is "
+            f"{settings['merge_mode']!r}. Set it to auto (enable auto-merge on each PR) or label "
+            "(add merge-when-green to each PR)."
         )
     if not (settings["board_number"].isascii() and settings["board_number"].isdigit()):
         raise ConfigError(
-            f"Ralph loop can't start: board_number in {path} is {settings['board_number']!r}. "
-            "Set it to the project's number, from its URL (.../projects/<number>)."
+            f"Ralph loop can't start: board_number in {source['board_number']} is "
+            f"{settings['board_number']!r}. Set it to the project's number, from its URL "
+            "(.../projects/<number>)."
         )
     for key, other in (("cleanup_list", "cleanup_prune"), ("cleanup_prune", "cleanup_list")):
         if key in settings and other not in settings:
             raise ConfigError(
-                f"Ralph loop can't start: {path} sets {key} without {other}. Set both, or neither."
+                f"Ralph loop can't start: {source[key]} sets {key} without {other}. "
+                "Set both, or neither."
             )
     return Config(**{**settings, "board_number": int(settings["board_number"])})
 

@@ -209,3 +209,36 @@ def test_a_required_key_may_come_from_config_local(tmp_path):
     local(path, "merge_mode=auto\n")
 
     assert load(path).merge_mode == "auto"
+
+
+def test_a_bad_merge_mode_in_config_local_names_config_local(tmp_path):
+    path = write(tmp_path, REQUIRED)
+    local(path, "merge_mode=squash\n")
+
+    with pytest.raises(ConfigError) as error:
+        load(path)
+
+    assert str(error.value).startswith(f"Ralph loop can't start: merge_mode in {path}.local is")
+
+
+def test_a_bad_board_number_in_config_local_names_config_local(tmp_path):
+    path = write(tmp_path, REQUIRED)
+    local(path, "board_number=one\n")
+
+    with pytest.raises(ConfigError) as error:
+        load(path)
+
+    assert str(error.value).startswith(f"Ralph loop can't start: board_number in {path}.local is")
+
+
+def test_one_cleanup_command_set_only_in_config_local_names_config_local(tmp_path):
+    path = write(tmp_path, REQUIRED)
+    local(path, "cleanup_list=scripts/devices\n")
+
+    with pytest.raises(ConfigError) as error:
+        load(path)
+
+    assert str(error.value) == (
+        f"Ralph loop can't start: {path}.local sets cleanup_list without cleanup_prune. "
+        "Set both, or neither."
+    )
