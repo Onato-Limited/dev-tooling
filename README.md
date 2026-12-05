@@ -217,9 +217,11 @@ The rules come from the PR's **base branch**, so a PR can't loosen the rules it 
 against: `standards` (required), `CLAUDE.md`, `spec` and `REVIEW.md` when present, and any file
 `REVIEW.md` includes with a line that is only `@<path>`. The review makes a Standards pass over
 the diff and PR body, and a Spec pass against the issue the PR closes and the spec. Every inline
-finding starts with a label, `[Standards]` or `[Spec]` then `hard:` or `judgement:`. A hard
-finding must be fixed. A judgement finding can be taken or left, with a reply saying which and
-why. Either way the thread is then resolved. If your rules define a format for findings, the
+finding starts with a label, `[Standards]` or `[Spec]` then `hard:` or `judgement:`. Hard is for
+what is wrong: a bug, a broken rule, a claim in the PR body the diff contradicts. A hard finding
+must be fixed, and the review requests changes only when it leaves one. A judgement finding, such
+as wording or clarity, can be fixed, or declined with a reply saying why, which needs no push.
+Either way the thread is then resolved. If your rules define a format for findings, the
 review uses it after the label.
 Each review is given its earlier findings on the PR and the replies to them. It doesn't raise
 again a finding that was answered, taken or left with a reason, unless the diff as it stands still
@@ -250,7 +252,10 @@ so give them a person's review instead.
 ## Review threads
 
 Fails while the PR has an unresolved review thread, outdated ones included, and lists each one.
-Every thread blocks until it's resolved, a judgement finding that has been answered included. It
+Every thread blocks until it's resolved, a judgement finding that has been answered included. A
+hard finding also blocks once resolved until a commit follows it: only a thread whose first line
+is labelled `[…] judgement:` can be resolved by a reply alone. A comment without that label, a
+person's included, counts as hard. It
 needs no secret and runs no Claude. Shown on the PR as `<your job> / threads`.
 
 Call it from its own workflow, not the Claude review's: review events there would create skipped

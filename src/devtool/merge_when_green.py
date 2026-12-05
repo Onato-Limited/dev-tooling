@@ -25,7 +25,8 @@ query($owner: String!, $name: String!, $label: String!) {
         number title body isDraft mergeable headRefOid baseRefName
         labels(first: 100) { nodes { name } }
         comments(last: 100) { nodes { body } }
-        commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup {
+          contexts(first: 100) { nodes {
           __typename
           ... on StatusContext { context state }
         } } } } } }
@@ -104,7 +105,10 @@ def snapshot(repo: str, node: dict, query: Query, rest: Rest) -> PullRequest:
         mergeable=node["mergeable"],
         behind=compare["behind_by"] > 0,
         checks=checks(repo, node, rest),
-        blocking_threads=sum(blocking(thread) for thread in threads(repo, node["number"], query)),
+        blocking_threads=sum(
+            blocking(thread, node["commits"]["nodes"][0]["commit"]["committedDate"])
+            for thread in threads(repo, node["number"], query)
+        ),
         comments=[comment["body"] for comment in node["comments"]["nodes"]],
     )
 
