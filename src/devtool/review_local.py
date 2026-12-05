@@ -101,9 +101,7 @@ def review(args, inputs: dict[str, str], repo: str, work: Path) -> int:
 
 def main(argv: list[str], stdin: TextIO = sys.stdin, gh: Run | None = None) -> int:
     parser = argparse.ArgumentParser(prog="devtool review", description=__doc__)
-    parser.add_argument(
-        "--local", action="store_true", required=True, help="review on this machine"
-    )
+    parser.add_argument("--local", action="store_true", required=True, help="on this machine")
     parser.add_argument("--base", default="origin/main", help="what the branch is compared with")
     parser.add_argument("--title", help="the PR's title (default: the last commit's subject)")
     parser.add_argument("--body-file", type=Path, help="the PR's body")
