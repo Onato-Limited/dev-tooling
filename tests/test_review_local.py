@@ -154,7 +154,7 @@ def test_the_prompt_is_the_pr_reviews_with_the_pr_read_from_the_files(branch, cl
     assert "1. `gh pr view" not in prompt
     assert "No earlier review threads." in prompt
     assert f"The branch is checked out at `{tree}`." in prompt
-    assert "This review runs on the author's machine before the PR is opened." in prompt
+    assert "\n## Running locally\n\nThis review runs on the author's machine" in prompt
 
 
 def test_hard_findings_print_first_and_fail_the_review(branch, claude, capsys):
