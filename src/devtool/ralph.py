@@ -400,6 +400,8 @@ class _Loop:
             # No more sessions, but the open PRs still need merging before the loop stops.
             stop = self.wait_for_merges(Stop(halt))
             red = (halt or "").startswith(RED_MAIN)  # getting main green comes first
+            if red and stop is not None and stop != Stop(halt):
+                return Stop(f"{halt}; {stop.headline}")
             merged = stop == Stop(halt) and self.merged  # merged, not timed out
             if merged and self.improves and not red:
                 self.improve()
