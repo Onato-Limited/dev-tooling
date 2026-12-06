@@ -553,13 +553,9 @@ class GitHubAdapter:
         for commit in data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]:
             rollup = commit["statusCheckRollup"]
             runs = [n for n in (rollup["contexts"]["nodes"] if rollup else []) if n]
-            # A cancelled run, or one Actions refused before any step, checked nothing.
+            # A cancelled run checked nothing, so the run before it decides.
             done = sorted(
-                (
-                    run
-                    for run in runs
-                    if run["conclusion"] in RED | GREEN and run["steps"]["totalCount"]
-                ),
+                (run for run in runs if run["conclusion"] in RED | GREEN),
                 key=lambda run: run["startedAt"],
                 reverse=True,
             )
@@ -568,7 +564,11 @@ class GitHubAdapter:
         red = [
             f"`{name}` ({newest[name]['detailsUrl']})"
             for name in load_patterns(listed)
-            if name in newest and newest[name]["conclusion"] in RED
+            # A run Actions refused before any step means it no longer checks main (under
+            # --local-ci each PR is checked locally), so an older red run doesn't hold.
+            if name in newest
+            and newest[name]["conclusion"] in RED
+            and newest[name]["steps"]["totalCount"]
         ]
         return ", ".join(red) or None
 

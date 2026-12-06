@@ -662,11 +662,13 @@ up after 5 retries. Any other `gh` error, and any failure to mint the app's toke
 once.
 It won't start while `main`'s latest `audit_check` run is red or a `policy-violation` issue is
 open (see [Main audit](#main-audit)); that stop reads `Ralph loop stopped: NEEDS_HUMAN: …`.
-Before it takes each issue, it reads `main`'s required checks from `.github/required-checks`.
-If one's newest run on `main`'s latest commits failed or timed out, it takes no more issues
-(a cancelled run, or one Actions refused before any step, checked nothing, so it doesn't count). Its open
-PRs still get their hour to merge, and then it stops with `NEEDS_HUMAN: main is red: …`, naming
-each red check and its run. Revert or fix the PR that broke `main`, then start the loop again.
+Before it takes each issue, and once it runs out of issues, it reads `main`'s required checks
+from `.github/required-checks`. If one's newest run on `main`'s latest commits failed or timed
+out, it takes no more issues and starts no improver. A cancelled run doesn't count, so the run
+before it decides. A newest run Actions refused before any step means Actions no longer checks
+`main` (`--local-ci` checks each PR instead), so an older red run doesn't hold. Its open PRs still
+get their hour to merge, and then it stops with `NEEDS_HUMAN: main is red: …`, naming each red
+check and its run. Revert or fix the PR that broke `main`, then start the loop again.
 
 After every pass the loop removes the worktree and branch of each closed issue, however its PR
 merged: by you, by auto-merge while the loop was stopped, or in another run. It keeps the

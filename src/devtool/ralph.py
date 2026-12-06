@@ -399,6 +399,9 @@ class _Loop:
         if issue is None or halt:
             # No more sessions, but the open PRs still need merging before the loop stops.
             stop = self.wait_for_merges(Stop(halt))
+            if stop == Stop(None):  # out of issues, and this run's PRs merged
+                halt = self.red_main()
+                stop = Stop(halt)
             red = (halt or "").startswith(RED_MAIN)  # getting main green comes first
             if red and stop is not None and stop != Stop(halt):
                 return Stop(f"{halt}; {stop.headline}")
@@ -434,6 +437,9 @@ class _Loop:
     def halt(self) -> str | None:
         if self.max_iterations and self.iterations == self.max_iterations:
             return f"iteration cap ({self.max_iterations}) reached"
+        return self.red_main()
+
+    def red_main(self) -> str | None:
         if red := self.github.red_main():
             return (
                 f"{RED_MAIN}: {red}. The loop takes no issue until main's newest "
