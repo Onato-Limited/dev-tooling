@@ -231,6 +231,10 @@ must be fixed, and the review requests changes only when it leaves one. A judgem
 as wording or clarity, can be fixed, or declined with a reply saying why, which needs no push.
 Either way the thread is then resolved. If your rules define a format for findings, the
 review uses it after the label.
+Beside your rules, the Standards pass refuses six test shapes in any language: a test that
+can't fail, one that tests its own fakes, a name that claims more than the assertions check, a
+test that repeats another, assertions pinned to the implementation, and a loose substring check
+where the whole output is known. A test that can't fail is hard; the others are judgement calls.
 Each review is given its earlier findings on the PR and the replies to them. It doesn't raise
 again a finding that was answered, taken or left with a reason, unless the diff as it stands still
 has what either pass calls hard.

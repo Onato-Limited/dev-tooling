@@ -34,9 +34,23 @@ Check the diff and the PR body against the rules files, including anything they 
 body to show.
 
 - **Hard** is for what is wrong: a bug, a broken documented rule, or a claim in the PR body that
-  the diff contradicts. Wording, clarity, a smell, or a rule that could be read two ways is a
-  judgement call, never hard.
+  the diff contradicts, or a test that can't fail (below). Wording, clarity, any other smell, or
+  a rule that could be read two ways is a judgement call, never hard.
 - Skip anything a linter or another CI check already enforces.
+
+Refuse these test shapes, whatever language the tests are in. A test that can't fail is hard; the
+other shapes are judgement calls.
+
+- **Can't fail:** an assertion that holds whatever the code does, such as `assert True`, a value
+  compared with itself, or a check that no exception was raised from a call that can't raise.
+- **Tests the fake:** more set-up of fakes than assertions, or a fake standing in for the very
+  code under test. Fake only what crosses a boundary the project doesn't own: the network, a
+  service's API, the clock.
+- **Name claims more:** the test's name promises behaviour its assertions don't check.
+- **Repeats another:** a test that can fail only when another test in the diff fails too.
+- **Pinned to the implementation:** assertions on internal calls or private state, where the
+  public result would show the same thing.
+- **Loose oracle:** a substring or prefix check on output whose whole text is known and short.
 
 ## Pass 2: Spec
 

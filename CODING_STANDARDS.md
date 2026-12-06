@@ -3,6 +3,8 @@
 - **Tests first.** Each behaviour starts as a failing test, seen failing for the expected reason.
   Tests check behaviour through a command's or function's public interface, with expected values
   from an independent source (a literal, the spec, a file), never computed the way the code does.
+  The review refuses the test shapes its Standards pass lists in `src/devtool/review_prompt.md`, in
+  every repo that calls it.
 - **Coverage.** 100% of lines and branches, enforced by `make coverage`. Untested code is deleted,
   not excluded.
 - **No network in tests.** `tests/conftest.py` refuses `gh` and outbound sockets. GitHub is reached

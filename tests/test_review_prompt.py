@@ -759,3 +759,23 @@ def test_a_pr_cant_mark_its_own_change_as_binary_to_hide_it(repo, capsys):
     diff = (root / ".review-rules/pr.diff").read_text()
     assert "Binary files" not in diff
     assert "+x = 2\n" in diff
+
+
+def test_the_standards_pass_names_the_test_shapes_to_refuse(repo, capsys):
+    repo({"CODING_STANDARDS.md": "Rule 1.\n"})
+
+    run()
+
+    out = " ".join(capsys.readouterr().out.split())
+    pass_1 = out[out.index("## Pass 1: Standards") : out.index("## Pass 2: Spec")]
+    for shape in (
+        "**Can't fail:**",
+        "**Tests the fake:**",
+        "**Name claims more:**",
+        "**Repeats another:**",
+        "**Pinned to the implementation:**",
+        "**Loose oracle:**",
+    ):
+        assert shape in pass_1
+    assert "A test that can't fail is hard; the other shapes are judgement calls." in pass_1
+    assert "or a test that can't fail (below). Wording, clarity, any other smell" in pass_1
