@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Protocol
 
 from devtool import brief
+from devtool.main_audit import LOCAL_AUDIT
 
 TODO, IN_PROGRESS, IN_REVIEW, DONE = "Todo", "In progress", "In review", "Done"
 NO_STATUS = "No status"  # on the milestone, but given no status on the board
@@ -108,6 +109,7 @@ class GitHub(ReadsBoard, Protocol):
     # The owner's newest comment on the PR since its brief was last edited, by its ID.
     def owner_comment(self, pr: int) -> int | None: ...
     def failed_audit(self) -> str | None: ...  # main's latest audit run's URL, if it is red
+    def unaudited_merges(self) -> list[str]: ...  # those Actions refused, oldest first
     def policy_violations(self) -> list[int]: ...  # the open policy-violation issues
 
 
@@ -208,6 +210,7 @@ def run(
     devices: Devices,
     say: Callable[[str], None] = lambda _: None,
     local_ci: Callable[[int, bool], None] | None = None,
+    local_audit: Callable[[str], bool] | None = None,
 ) -> str:
     loop = _Loop(
         milestone,
@@ -221,6 +224,7 @@ def run(
         devices,
         say,
         local_ci=local_ci,
+        local_audit=local_audit,
     )
     message = loop.run()
     notify(message)
@@ -279,6 +283,8 @@ class _Loop:
     waiting_since: float | None = None
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
+    # `local-ci --audit` on a commit of main, in-process. None outside local mode.
+    local_audit: Callable[[str], bool] | None = None  # True if it posted the audit
     last_local_run: dict[int, tuple[str, float]] = field(default_factory=dict)  # PR → head, when
     sent_back: dict[int, str] = field(default_factory=dict)  # PR → the failed head sent back
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
@@ -325,7 +331,20 @@ class _Loop:
     def audit_hold(self) -> str | None:
         """Why `main` can't be trusted: it took a push that bypassed the policy."""
         holds = []
-        if url := self.github.failed_audit():
+        url = self.github.failed_audit()
+        stuck = None
+        if url and self.local_audit and (merges := self.github.unaudited_merges()):
+            # Oldest first, stopping at one it can't audit: the gate reads main's newest audit,
+            # so a newer one audited would hide it.
+            stuck = next((sha for sha in merges if not self.local_audit(sha)), None)
+            url = self.github.failed_audit()
+        if stuck:
+            holds.append(
+                f"`local-ci --audit` couldn't audit {stuck[:7]}, a merge Actions couldn't audit "
+                f"either. Audit it by hand, then post the app's `{LOCAL_AUDIT}` comment on it; "
+                "the next start audits the newer merges"
+            )
+        elif url:
             # Most violations fail the same way on a re-run; a newer green run is what lifts it.
             holds.append(
                 f"main's latest audit failed: {url}. The loop starts again once main's newest "

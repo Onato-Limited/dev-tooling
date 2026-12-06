@@ -33,6 +33,7 @@ def loop(
     devices=None,
     said=None,
     local_ci=None,
+    local_audit=None,
 ):
     notes = [] if notes is None else notes
     said = [] if said is None else said
@@ -49,6 +50,7 @@ def loop(
         devices=devices or FakeDevices(),
         say=said.append,
         local_ci=local_ci,
+        local_audit=local_audit,
     )
 
 
@@ -2076,3 +2078,77 @@ def test_a_sent_back_pr_whose_local_runs_failed_three_times_stops_as_stuck():
     assert session.worked == [18, 18]
     assert github.moves[-1] == (18, IN_REVIEW)
     assert "CI failed on 3 runs in a row" in github.comments[0][1]
+
+
+AUDIT_RUN = "https://github.com/owner/repo/actions/runs/9"
+OLDER, NEWER = "0ld" * 13 + "0", "5ca1ab1e" * 5
+
+
+def refused_audits(github):
+    """main's two newest merges, each with its audit run refused by Actions."""
+    github.audit_failed = AUDIT_RUN
+    github.unaudited = [OLDER, NEWER]
+
+
+def test_merges_whose_audits_actions_refused_are_audited_locally_and_the_loop_starts():
+    github = FakeGitHub([Issue(7, TODO)])
+    refused_audits(github)
+    audited = []
+
+    def audit(sha):
+        audited.append(sha)
+        if sha == NEWER:
+            github.audit_failed = None
+        return True
+
+    session = FakeSession(github, {7: merged_run(40)})
+
+    loop(github, session, local_audit=audit)
+
+    assert audited == [OLDER, NEWER]
+    assert session.worked == [7]
+
+
+def test_a_merge_the_local_audit_refuses_stops_the_loop_before_any_newer_one_is_audited():
+    # Auditing the newer one would hide the older one: the gate reads main's newest audit.
+    github = FakeGitHub([Issue(7, TODO)])
+    refused_audits(github)
+    audited = []
+    session = FakeSession(github, {7: merged_run(40)})
+
+    stop = loop(github, session, local_audit=lambda sha: audited.append(sha) or False)
+
+    assert audited == [OLDER]
+    assert session.worked == []
+    assert stop == (
+        f"Ralph loop stopped: NEEDS_HUMAN: `local-ci --audit` couldn't audit {OLDER[:7]}, a merge "
+        "Actions couldn't audit either. Audit it by hand, then post the app's "
+        "`## Audit run locally` comment on it; the next start audits the newer merges."
+    )
+
+
+def test_an_audit_that_ran_and_failed_isnt_audited_locally():
+    github = FakeGitHub([Issue(7, TODO)])
+    github.audit_failed = AUDIT_RUN
+    audited = []
+
+    stop = loop(github, FakeSession(github, {}), local_audit=audited.append)
+
+    assert audited == []
+    assert stop.startswith("Ralph loop stopped: NEEDS_HUMAN: main's latest audit failed")
+
+
+def test_a_gate_still_red_after_every_local_audit_posted_still_stops_the_loop():
+    # The comment may not be in the next read yet, or a re-run with a step may have failed since.
+    github = FakeGitHub([Issue(7, TODO)])
+    refused_audits(github)
+    audited = []
+    session = FakeSession(github, {7: merged_run(40)})
+
+    stop = loop(github, session, local_audit=lambda sha: audited.append(sha) or True)
+
+    assert audited == [OLDER, NEWER]
+    assert session.worked == []
+    assert stop.startswith(
+        f"Ralph loop stopped: NEEDS_HUMAN: main's latest audit failed: {AUDIT_RUN}."
+    )
