@@ -117,7 +117,18 @@ def write_diff(base: str, head: str, rules_dir: Path) -> list[str]:
 
     def diff(*args: str) -> bytes:
         return subprocess.run(
-            ["git", "-c", "core.quotePath=false", "diff", *args],
+            # The same patch on any machine, whatever the owner's diff, color and prefix config.
+            [
+                "git",
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "--no-ext-diff",
+                "--no-color",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                *args,
+            ],
             capture_output=True,
             check=True,
         ).stdout
@@ -138,8 +149,8 @@ def write_diff(base: str, head: str, rules_dir: Path) -> list[str]:
     # review-skip. A file in another encoding shows its odd bytes as U+FFFD.
     (rules_dir / DIFF).write_text(text.decode(errors="replace"), newline="")
     if left_out:
-        listed = "".join(f"{path}\n" for path in left_out)
-        (rules_dir / EXCLUDED).write_text(listed, errors="replace")
+        listed = b"".join(os.fsencode(path) + b"\n" for path in left_out)
+        (rules_dir / EXCLUDED).write_text(listed.decode(errors="replace"))
     return left_out
 
 

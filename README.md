@@ -213,7 +213,7 @@ jobs:
       effort: high
 ```
 
-The review reads the PR's diff from a file made before it starts, `git diff <base>...HEAD`,
+The review reads the PR's diff from a file made before it starts, `git diff <base>...<the PR's head>`,
 since GitHub won't serve the diff of a PR of more than 300 files. Files the base branch's
 `.github/pr-size-exclude` matches are left out of it and only listed, as vendored or generated.
 

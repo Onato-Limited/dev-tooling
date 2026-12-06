@@ -703,3 +703,45 @@ def test_a_moved_file_is_in_the_diff_as_a_rename(repo, capsys):
 
     diff = (root / ".review-rules/pr.diff").read_text()
     assert "rename from old.py\nrename to new.py\n" in diff
+
+
+def add_blob(root, path: bytes, text: bytes):
+    """Stages `text` at `path`, a name the filesystem may refuse, without writing the file."""
+    blob = (
+        subprocess.run(
+            ["git", "hash-object", "-w", "--stdin"], cwd=root, input=text, capture_output=True
+        )
+        .stdout.decode()
+        .strip()
+    )
+    cacheinfo = f"100644,{blob},".encode() + path
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo", cacheinfo], cwd=root, check=True)
+
+
+def test_files_whose_names_arent_utf8_are_kept_or_left_out_by_name(repo, capsys):
+    root = repo({"CODING_STANDARDS.md": "standards\n", ".github/pr-size-exclude": "vendor/**\n"})
+    add_blob(root, b"caf\xe9.py", b"x = 'kept'\n")
+    add_blob(root, b"vendor/caf\xe9.py", b"x = 'vendored'\n")
+    git(root, "commit", "-q", "-m", "Latin-1 names")
+
+    run()
+
+    diff = (root / ".review-rules/pr.diff").read_text()
+    assert "diff --git a/caf\ufffd.py b/caf\ufffd.py\n" in diff
+    assert "+x = 'kept'\n" in diff
+    assert "vendored" not in diff
+    assert (root / ".review-rules/excluded.txt").read_text() == "vendor/caf\ufffd.py\n"
+
+
+def test_the_diff_is_a_plain_patch_whatever_the_git_config(repo, capsys):
+    root = repo({"CODING_STANDARDS.md": "standards\n", "app.py": "x = 1\n"})
+    git(root, "config", "diff.noprefix", "true")
+    git(root, "config", "color.diff", "always")
+    git(root, "config", "diff.external", "echo not-a-patch")
+
+    run()
+
+    diff = (root / ".review-rules/pr.diff").read_text()
+    assert "diff --git a/app.py b/app.py\n" in diff
+    assert "\x1b[" not in diff
+    assert "not-a-patch" not in diff
