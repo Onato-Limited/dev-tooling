@@ -145,8 +145,8 @@ def write_diff(base: str, head: str, rules_dir: Path) -> list[str]:
     spec = [f":(top,literal){path}" for path in kept]
     text = diff(f"{base}...{head}", "--", *spec) if kept else b""
     rules_dir.mkdir(parents=True, exist_ok=True)
-    # Valid UTF-8, with each line's ending as it is: the review reads it, and so does
-    # review-skip. A file in another encoding shows its odd bytes as U+FFFD.
+    # Valid UTF-8, with each line's ending as it is, for the review to read. A file in another
+    # encoding shows its odd bytes as U+FFFD.
     (rules_dir / DIFF).write_text(text.decode(errors="replace"), newline="")
     if left_out:
         listed = b"".join(os.fsencode(path) + b"\n" for path in left_out)
