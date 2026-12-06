@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -300,7 +301,9 @@ def results_comment(pr: PullRequest, results: list[tuple[str, str]]) -> str:
     )
 
 
-def merge_green(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, base: str) -> int:
+def merge_green(
+    pr: PullRequest, results: list[tuple[str, str]], forge: Forge, base: str
+) -> int | UpdateBranch:
     """Merges the PR as merge-when-green would, with the local results in place of the check
     runs, which hold failures for the jobs that couldn't start."""
     seen = forge.merge_view(pr.repo, pr.number)
@@ -320,11 +323,7 @@ def merge_green(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, b
         return 1
     if isinstance(decision, UpdateBranch):
         forge.update_branch(pr.repo, pr.number, decision.sha)
-        print(
-            f"PR #{pr.number} is behind {pr.base}: updated its branch. Run local-ci again on the "
-            "new head."
-        )
-        return 1
+        return decision
     merged_as = forge.merge(pr.repo, pr.number, decision.title, decision.body, decision.sha)
     print(f"PR #{pr.number} merged: {decision.title}")
     try:
@@ -426,7 +425,9 @@ def mergeable(pr: PullRequest, forge: Forge, base: str) -> bool:
     return not blockers
 
 
-def merge_step(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, base: str) -> int:
+def merge_step(
+    pr: PullRequest, results: list[tuple[str, str]], forge: Forge, base: str
+) -> int | UpdateBranch:
     try:
         return merge_green(pr, results, forge, base)
     except (GitHubError, QueryError) as error:
@@ -437,7 +438,7 @@ def merge_step(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, ba
         return 1
 
 
-def merge_posted(number: int, forge: Forge) -> int:
+def merge_posted(number: int, forge: Forge, sleep: Callable[[float], None] = time.sleep) -> int:
     """The merge step alone, with the results the app posted at the PR's head: for a green PR
     that was waiting, so its checks aren't run again."""
     if not (found := fetched(number, forge)):
@@ -452,7 +453,8 @@ def merge_posted(number: int, forge: Forge) -> int:
     if {name for name, _ in results} != {name for name, _ in steps}:
         print(f"{base} requires other checks than PR #{number}'s results at {pr.head[:7]} hold.")
         return run(number, forge, merge=True)
-    return merge_step(pr, results, forge, base)
+    done = merge_step(pr, results, forge, base)
+    return merged_or_run_again(done, pr, forge, LOGS, False, sleep, 0)
 
 
 HAND_AUDIT = f"Audit it by hand, then post the app's `{main_audit.LOCAL_AUDIT}` comment on it."
@@ -517,16 +519,23 @@ def checks_at(number: int, base: str) -> list[tuple[str, Devtool | Shell | Unpla
     return None
 
 
+MAX_UPDATES = 3
+WAIT_STEP, WAIT_STEPS = 5, 12  # GitHub makes an update's merge commit in a few seconds
+
+
 def run(
     number: int,
     forge: Forge,
     logs: Path = LOGS,
     merge: bool = False,
     blockers_first: bool = False,
+    sleep: Callable[[float], None] = time.sleep,
+    updates: int = 0,
 ) -> int:
     """With `blockers_first`, a merge that would wait on something the checks don't decide
     stops before them. The Ralph loop leaves it off: it runs a head in full once, then only the
-    merge step, so a blocked head needs its results posted."""
+    merge step, so a blocked head needs its results posted. A PR behind its base has its branch
+    updated and is run again on the new head, up to MAX_UPDATES times."""
     if not (found := fetched(number, forge)):
         return 1
     pr, base = found
@@ -555,9 +564,53 @@ def run(
     except GitHubError as error:
         print(f"Can't post the results to PR #{number}, and they count only once posted: {error}")
         return 1
-    if merge:
-        return merge_step(pr, results, forge, base)
-    return 0 if all(result == PASS for _, result in results) else 1
+    if not merge:
+        return 0 if all(result == PASS for _, result in results) else 1
+    done = merge_step(pr, results, forge, base)
+    return merged_or_run_again(done, pr, forge, logs, blockers_first, sleep, updates)
+
+
+def merged_or_run_again(
+    done: int | UpdateBranch,
+    pr: PullRequest,
+    forge: Forge,
+    logs: Path,
+    blockers_first: bool,
+    sleep: Callable[[float], None],
+    updates: int,
+) -> int:
+    """The merge step's exit code; or, when it updated a branch that was behind, a run of the
+    checks on the new head and its merge."""
+    if not isinstance(done, UpdateBranch):
+        return done
+    updates += 1
+    if updates == MAX_UPDATES:
+        print(
+            f"PR #{pr.number} was behind {pr.base} {MAX_UPDATES} times in this run, and its "
+            f"branch has been updated again. Run local-ci --merge again once {pr.base} is quiet."
+        )
+        return 1
+    if not (head := moved_head(pr, forge, sleep)):
+        print(
+            f"PR #{pr.number} is behind {pr.base}: updated its branch, but GitHub hasn't moved "
+            "its head after a minute. Run local-ci again on the new head."
+        )
+        return 1
+    print(
+        f"PR #{pr.number} is behind {pr.base}: updated its branch, so the checks run again on "
+        f"{head[:7]}."
+    )
+    return run(pr.number, forge, logs, True, blockers_first, sleep, updates)
+
+
+def moved_head(pr: PullRequest, forge: Forge, sleep: Callable[[float], None]) -> str | None:
+    """The PR's head once GitHub has moved it off the one the checks ran on, if it does in time."""
+    for _ in range(WAIT_STEPS):
+        sleep(WAIT_STEP)
+        with contextlib.suppress(GitHubError, QueryError):
+            if (head := forge.merge_view(pr.repo, pr.number).head_sha) != pr.head:
+                return head
+    return None
 
 
 @dataclass

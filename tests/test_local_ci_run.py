@@ -69,6 +69,7 @@ class FakeForge:
         self.refuse = {}  # an error a merge step raises, by the step's name
         self.merged_as = {}  # a commit on main → the PR that merged as it
         self.listed = {}  # a commit → every PR GitHub lists it in
+        self.on_update = lambda: None  # what GitHub does to the PR when its branch is updated
 
     def merged_pr(self, sha):
         found = ((number, full) for full, number in self.merged_as.items() if full.startswith(sha))
@@ -107,6 +108,7 @@ class FakeForge:
 
     def update_branch(self, repository, number, sha):
         self.updated.append((repository, number, sha))
+        self.on_update()
 
     def ready_to_comment(self):
         if self.cant_comment:
@@ -1208,15 +1210,69 @@ def test_results_github_refused_to_post_arent_merged(caller, tmp_path):
     assert forge.merged == []
 
 
-def test_a_pr_behind_its_base_has_its_branch_updated_and_isnt_merged(caller, tmp_path, capsys):
-    forge = on_github(caller(GREEN), behind=True)
+def update_on_origin(forge, tmp_path, still_behind=False):
+    """When local-ci updates PR #7's branch, GitHub gives it a new head, up to date unless
+    the base moved again."""
 
-    assert merge_local_ci(forge, tmp_path) == 1
-    assert forge.merged == []
-    assert forge.updated == [("o/r", 7, forge.pr.head)]
+    def update():
+        origin = tmp_path / "origin"
+        git(origin, "checkout", "-q", "--detach", forge.pr.head)
+        git(origin, "commit", "-q", "--allow-empty", "-m", "Merge main into the PR")
+        head = git(origin, "rev-parse", "HEAD")
+        git(origin, "update-ref", "refs/pull/7/head", head)
+        git(origin, "checkout", "-q", "main")
+        forge.pr = replace(forge.pr, head=head)
+        forge.github_view = replace(forge.github_view, head_sha=head, behind=still_behind)
+
+    forge.on_update = update
+    return forge
+
+
+def merge_local_ci_waiting(forge, tmp_path, waited):
+    return run(7, forge, logs=tmp_path / "logs", merge=True, sleep=waited.append)
+
+
+def test_a_pr_behind_its_base_is_updated_checked_again_and_merged_in_one_run(
+    caller, tmp_path, capsys
+):
+    forge = update_on_origin(on_github(caller(GREEN), behind=True), tmp_path)
+    first = forge.pr.head
+
+    assert merge_local_ci_waiting(forge, tmp_path, []) == 0
+    assert forge.updated == [("o/r", 7, first)]
+    assert forge.merged == [("o/r", 7, "t (#7)", "b", forge.pr.head)]
+    assert len(forge.comments) == 2
+    out = capsys.readouterr().out
     assert (
-        "PR #7 is behind main: updated its branch. Run local-ci again on the new head.\n"
-    ) in capsys.readouterr().out
+        "PR #7 is behind main: updated its branch, so the checks run again on "
+        f"{forge.pr.head[:7]}.\n" in out
+    )
+
+
+def test_a_base_that_keeps_moving_stops_the_run_after_three_updates(caller, tmp_path, capsys):
+    forge = on_github(caller(GREEN), behind=True)
+    update_on_origin(forge, tmp_path, still_behind=True)
+
+    assert merge_local_ci_waiting(forge, tmp_path, []) == 1
+    assert len(forge.updated) == 3
+    assert forge.merged == []
+    assert capsys.readouterr().out.endswith(
+        "PR #7 was behind main 3 times in this run, and its branch has been updated again. Run "
+        "local-ci --merge again once main is quiet.\n"
+    )
+
+
+def test_a_branch_update_github_hasnt_made_yet_stops_the_run(caller, tmp_path, capsys):
+    forge = on_github(caller(GREEN), behind=True)
+    waited = []
+
+    assert merge_local_ci_waiting(forge, tmp_path, waited) == 1
+    assert forge.merged == []
+    assert sum(waited) == 60
+    assert capsys.readouterr().out.endswith(
+        "PR #7 is behind main: updated its branch, but GitHub hasn't moved its head after a "
+        "minute. Run local-ci again on the new head.\n"
+    )
 
 
 def test_a_pr_without_the_label_waits_saying_why(caller, tmp_path, capsys):
@@ -1653,3 +1709,55 @@ def test_a_merge_by_hand_with_nothing_blocking_runs_its_checks_and_merges(caller
     assert merge_by_hand(forge, tmp_path) == 0
     assert len(forge.comments) == 1
     assert len(forge.merged) == 1
+
+
+def test_github_failing_to_answer_once_while_the_head_moves_is_waited_out(caller, tmp_path):
+    forge = update_on_origin(on_github(caller(GREEN), behind=True), tmp_path)
+    answer = forge.merge_view
+    failed = []
+
+    def once_refused(repository, number):
+        if forge.updated and not failed:
+            failed.append(1)
+            raise QueryError("rate limited")
+        return answer(repository, number)
+
+    forge.merge_view = once_refused
+    waited = []
+
+    assert merge_local_ci_waiting(forge, tmp_path, waited) == 0
+    assert waited == [5, 5]
+    assert len(forge.merged) == 1
+
+
+def test_the_merge_step_alone_on_a_behind_pr_updates_it_checks_the_new_head_and_merges(
+    caller, tmp_path, capsys
+):
+    files = checks('build = "true"\n', "build\n") | {".ralph/config": "app_slug = loop-app\n"}
+    forge = update_on_origin(on_github(caller(files), behind=True), tmp_path)
+    forge.posted[forge.pr.head] = [("build", "pass")]
+
+    assert merge_posted(7, forge, sleep=[].append) == 0
+    assert len(forge.updated) == 1
+    assert forge.merged == [("o/r", 7, "t (#7)", "b", forge.pr.head)]
+    assert len(forge.comments) == 1  # the new head's checks were run and posted
+    assert "updated its branch, so the checks run again on" in capsys.readouterr().out
+
+
+def test_a_run_by_hand_lists_a_blocker_that_came_with_the_update(caller, tmp_path, capsys):
+    forge = update_on_origin(on_github(caller(GREEN), behind=True), tmp_path)
+    update = forge.on_update
+
+    def update_and_comment():
+        update()
+        forge.github_view = replace(forge.github_view, blocking_threads=1)
+
+    forge.on_update = update_and_comment
+
+    assert (
+        run(7, forge, logs=tmp_path / "logs", merge=True, blockers_first=True, sleep=[].append) == 1
+    )
+    assert len(forge.comments) == 1  # only the first head's checks ran
+    assert capsys.readouterr().out.endswith(
+        "PR #7 can't merge, so no check is run:\n- 1 blocking review threads\n"
+    )
