@@ -228,7 +228,8 @@ def test_the_prompt_names_the_pr_and_the_standards_copied_from_the_base_branch(r
     assert code == 0
     out = capsys.readouterr().out
     assert out.startswith("REPO: o/r\nPR: 12\n")
-    assert "`gh pr diff 12`" in out
+    assert "`gh pr view 12 --json title,body`" in out
+    assert "`gh pr diff 12`" not in out
     assert "- `.review-rules/CODING_STANDARDS.md`\n" in out
     assert (root / ".review-rules/CODING_STANDARDS.md").read_text() == "Rule 1: no globals.\n"
 
@@ -301,7 +302,10 @@ def test_files_already_in_the_rules_folder_are_removed(repo):
 
     run()
 
-    assert sorted(p.name for p in (root / ".review-rules").rglob("*")) == ["CODING_STANDARDS.md"]
+    assert sorted(p.name for p in (root / ".review-rules").rglob("*")) == [
+        "CODING_STANDARDS.md",
+        "pr.diff",
+    ]
 
 
 def test_standards_missing_on_the_base_branch_fails_naming_the_file_and_the_input(repo, capsys):
@@ -563,3 +567,83 @@ def test_a_skill_file_whose_name_isnt_utf8_is_skipped(repo, capsys):
     assert sorted(p.name for p in (root / ".review-rules/.claude/skills/rust").iterdir()) == [
         "SKILL.md"
     ]
+
+
+def test_the_diff_of_base_to_head_is_written_for_the_review_to_read(repo, capsys):
+    root = repo({"CODING_STANDARDS.md": "standards\n", "app.py": "x = 1\n"})
+
+    run()
+
+    out = capsys.readouterr().out
+    assert (
+        "1. `gh pr view 12 --json title,body`, and the PR's diff at `.review-rules/pr.diff`: "
+        "`git diff base...HEAD`, made before the review, since GitHub serves no diff of more "
+        "than 300 files.\n"
+    ) in out
+    diff = (root / ".review-rules/pr.diff").read_text()
+    assert "-x = 1\n+changed by the PR\n" in diff
+    assert "leaves out" not in out
+
+
+def test_files_the_bases_size_exclusions_match_are_left_out_and_listed(repo, capsys):
+    root = repo(
+        {
+            "CODING_STANDARDS.md": "standards\n",
+            ".github/pr-size-exclude": "# vendored\nvendor/**\n",
+            "vendor/a.py": "a\n",
+            "vendor/b.py": "b\n",
+            "app.py": "x = 1\n",
+        }
+    )
+
+    run()
+
+    out = capsys.readouterr().out
+    diff = (root / ".review-rules/pr.diff").read_text()
+    assert "app.py" in diff
+    assert "diff --git a/vendor" not in diff
+    assert (root / ".review-rules/excluded.txt").read_text() == "vendor/a.py\nvendor/b.py\n"
+    assert (
+        "   The diff leaves out 2 files that the base branch's `.github/pr-size-exclude` marks "
+        "as vendored or generated, listed in `.review-rules/excluded.txt`. Don't review their "
+        "contents; raise a `[Standards]` finding only for one that plainly isn't vendored or "
+        "generated.\n"
+    ) in out
+
+
+def test_an_exclusion_the_pr_adds_hides_nothing(repo, capsys):
+    root = repo({"CODING_STANDARDS.md": "standards\n", "app.py": "x = 1\n"})
+    (root / ".github").mkdir()
+    (root / ".github/pr-size-exclude").write_text("app.py\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "hide app.py")
+
+    run()
+
+    assert "+changed by the PR" in (root / ".review-rules/pr.diff").read_text()
+    assert "leaves out" not in capsys.readouterr().out
+
+
+def test_head_diffs_that_commit_not_the_checkout(repo, capsys):
+    root = repo({"CODING_STANDARDS.md": "standards\n", "app.py": "x = 1\n"})
+    git(root, "checkout", "-q", "-b", "other", "base")
+    (root / "app.py").write_text("x = 2\n")
+    git(root, "commit", "-q", "-am", "other")
+    git(root, "checkout", "-q", "pr")
+
+    run("--head", "other")
+
+    diff = (root / ".review-rules/pr.diff").read_text()
+    assert "+x = 2\n" in diff
+    assert "changed by the PR" not in diff
+    assert "`git diff base...other`" in capsys.readouterr().out
+
+
+def test_a_diff_left_empty_by_exclusions_is_not_a_reason_to_stop(repo, capsys):
+    root = repo({"CODING_STANDARDS.md": "standards\n", ".github/pr-size-exclude": "*\n"})
+
+    run()
+
+    assert (root / ".review-rules/pr.diff").read_text() == ""
+    out = capsys.readouterr().out
+    assert "or the diff is empty though no file is left\nout of it" in out

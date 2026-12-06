@@ -213,6 +213,10 @@ jobs:
       effort: high
 ```
 
+The review reads the PR's diff from a file made before it starts, `git diff <base>...HEAD`,
+since GitHub won't serve the diff of a PR of more than 300 files. Files the base branch's
+`.github/pr-size-exclude` matches are left out of it and only listed, as vendored or generated.
+
 The rules come from the PR's **base branch**, so a PR can't loosen the rules it is reviewed
 against: `standards` (required), `CLAUDE.md`, `spec` and `REVIEW.md` when present, and any file
 `REVIEW.md` includes with a line that is only `@<path>`. Agent skills under `.claude/skills/`
