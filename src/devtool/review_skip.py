@@ -62,8 +62,11 @@ def decide(base: str, pr: int, run) -> tuple[str | None, str | None, str | None]
         return run(list(args), capture_output=True, text=True, check=True).stdout
 
     try:
-        diff = out("git", "diff", f"{base}...HEAD")
-        names = out("git", "diff", "--name-only", f"{base}...HEAD").splitlines()
+        # The base's .gitattributes, as the review's own diff reads them, and whole blob ids, so
+        # a binary file's change can't hide behind an abbreviation.
+        git = ["git", f"--attr-source={base}"]
+        diff = out(*git, "diff", "--full-index", f"{base}...HEAD")
+        names = out(*git, "diff", "--name-only", f"{base}...HEAD").splitlines()
         view = json.loads(out("gh", "pr", "view", str(pr), "--json", "title,body,comments"))
     except subprocess.CalledProcessError as error:
         detail = (error.stderr or "").strip() or str(error)

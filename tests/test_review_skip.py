@@ -31,6 +31,7 @@ class Repo:
     def __call__(self, args, **kwargs):
         if self.fails:
             raise subprocess.CalledProcessError(1, args, "", self.fails)
+        args = [a for a in args if not a.startswith(("--attr-source=", "--full-index"))]
         if args[:3] == ["git", "diff", "--name-only"]:
             out = "".join(
                 line[13:].split(" ")[0] + "\n"
@@ -221,3 +222,71 @@ def test_a_change_to_the_files_left_out_of_the_diff_runs_the_review(tmp_path, mo
 
     assert (code, outputs["skip"]) == (0, "false")
     assert "the diff, title, body or rules changed since the last review" in err
+
+
+def real_git_fake_gh(diffs):
+    """`subprocess.run` with git for real, keeping each `git diff` it gives, and `gh pr view`
+    answering for a PR with no reviews."""
+
+    def run(args, **kwargs):
+        if args[0] == "gh":
+            return subprocess.CompletedProcess(
+                args, 0, json.dumps({"title": "t", "body": "b", "comments": []}), ""
+            )
+        done = subprocess.run(args, **kwargs)
+        if "diff" in args and "--name-only" not in args:
+            diffs.append(done.stdout)
+        return done
+
+    return run
+
+
+def pr_repo(tmp_path, files):
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+
+    def commit(message):
+        for args in (["add", "-A"], ["commit", "-q", "-m", message]):
+            subprocess.run([*git, *args], cwd=tmp_path, check=True, capture_output=True)
+
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    (tmp_path / "app.py").write_text("x = 1\n")
+    (tmp_path / "logo.bin").write_bytes(b"\x00one")
+    commit("base")
+    subprocess.run(
+        ["git", "update-ref", "refs/remotes/origin/main", "main"], cwd=tmp_path, check=True
+    )
+    for name, data in files.items():
+        (tmp_path / name).write_bytes(data)
+    commit("pr")
+
+
+def skip_diff(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".review-rules").mkdir()
+    diffs = []
+    review_skip.main(["--base", "origin/main", "--pr", "7"], run=real_git_fake_gh(diffs))
+    capsys.readouterr()
+    return diffs[0]
+
+
+def test_the_fingerprint_reads_a_file_the_pr_marks_as_binary_as_text(tmp_path, monkeypatch, capsys):
+    pr_repo(tmp_path, {".gitattributes": b"app.py -diff\n", "app.py": b"x = 2\n"})
+
+    diff = skip_diff(tmp_path, monkeypatch, capsys)
+
+    assert "+x = 2\n" in diff
+    assert "Binary files a/app.py" not in diff
+
+
+def test_a_binary_file_is_fingerprinted_by_its_whole_blob_ids(tmp_path, monkeypatch, capsys):
+    pr_repo(tmp_path, {"logo.bin": b"\x00two"})
+    ids = [
+        subprocess.run(
+            ["git", "rev-parse", f"{ref}:logo.bin"], cwd=tmp_path, capture_output=True, text=True
+        ).stdout.strip()
+        for ref in ("main~1", "main")
+    ]
+
+    diff = skip_diff(tmp_path, monkeypatch, capsys)
+
+    assert f"index {ids[0]}..{ids[1]} 100644\n" in diff
