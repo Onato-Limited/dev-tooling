@@ -371,13 +371,11 @@ class _Loop:
     def prune_worktrees(self) -> None:
         """Each closed issue's worktree goes, however its PR merged: by the owner, by auto-merge
         while the loop was stopped, or in a run not waiting on it."""
+        # A pending PR's worktree goes when the loop sees it merge; a stuck one is the owner's.
+        kept = {*self.pending.values(), *self.stuck}
         for issue in self.session.worktrees():
-            if self.github.is_open(issue):
-                continue
-            if user := self.session.in_use(issue):
-                self.left_in_place[issue] = user  # tried again next pass
-            elif self.remove_worktree(issue):
-                self.left_in_place.pop(issue, None)
+            if issue not in kept and not self.github.is_open(issue):
+                self.remove_worktree(issue)
 
     def approve_drafts(self) -> None:
         """Once the plan is approved, drafts go to Todo; one the owner holds in Attended stays."""
@@ -707,10 +705,15 @@ class _Loop:
         self.pending[pr] = issue
 
     def remove_worktree(self, issue: int) -> bool:
-        """Whether the issue's worktree and branch are gone; what kept them is reported."""
-        if failed := self.session.remove(issue):
+        """Whether the issue's worktree and branch are gone; what kept them is said once and listed
+        at the stop, and the next pass tries again."""
+        failed = self.session.in_use(issue) or self.session.remove(issue)
+        if failed:
+            if self.left_in_place.get(issue) != failed:
+                self.say(f"Left #{issue}'s worktree in place: {failed}")
             self.left_in_place[issue] = failed
             return False
+        self.left_in_place.pop(issue, None)
         return True
 
     def move_closed_to_done(self, issues: list[Issue]) -> None:

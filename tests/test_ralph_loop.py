@@ -2197,3 +2197,39 @@ def test_a_closed_issues_worktree_that_cant_be_removed_is_listed():
     stop = loop(github, session)
 
     assert stop.endswith("- #9: git worktree remove: contains modified files")
+
+
+def test_a_worktree_left_for_a_process_is_said_once_and_removed_once_the_process_goes():
+    github = FakeGitHub([Issue(7, TODO), Issue(9, DONE, is_open=False)])
+    session = FakeSession(github, {7: pending_run(40)})
+    session.trees = [9]
+    session.busy = {9: "DTServiceHub (pid 412) is working in it"}
+    clock = Clock()
+    sleeps = []
+
+    def sleep():
+        sleeps.append(1)
+        if len(sleeps) == 2:
+            session.busy = {}
+            github.merge(7, 40)
+
+    clock.on_sleep = sleep
+    said = []
+
+    stop = loop(github, session, clock=clock, said=said)
+
+    assert 9 in session.removed
+    assert "#9" not in stop
+    left = [line for line in said if "#9" in line]
+    assert left == ["Left #9's worktree in place: DTServiceHub (pid 412) is working in it"]
+
+
+def test_a_merged_prs_worktree_something_is_working_in_stays_and_is_listed():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: merged_run(40)})
+    session.busy = {7: "DTServiceHub (pid 412) is working in it"}
+
+    stop = loop(github, session)
+
+    assert 7 not in session.removed
+    assert stop.endswith("- #7: DTServiceHub (pid 412) is working in it")

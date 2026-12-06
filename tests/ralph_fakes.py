@@ -182,6 +182,8 @@ class FakeSession:
 
     def work(self, issue, while_running):
         self.worked.append(issue.number)
+        if issue.number not in self.trees:  # a session leaves its worktree, as the real one does
+            self.trees.append(issue.number)
         self.status_at_start.append(self.github.issues[issue.number].status)
         self.while_running.get(issue.number, lambda: None)()
         while_running()
