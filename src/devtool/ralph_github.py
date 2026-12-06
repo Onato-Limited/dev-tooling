@@ -176,6 +176,7 @@ MAIN_AUDIT_QUERY = """
 query($owner: String!, $repo: String!) {
   repository(owner: $owner, name: $repo) {
     defaultBranchRef { target { ... on Commit { history(first: 20) { nodes {
+      oid
       statusCheckRollup { contexts(first: 100) { nodes {
         ... on CheckRun { name conclusion startedAt detailsUrl steps(first: 1) { totalCount } }
       } } }
@@ -452,6 +453,25 @@ class GitHubAdapter:
         `## Audit run locally` commit comment, from `local-ci --merge`, is a green result: only
         the app's counts, since PR code never gets its token. Beside it, a run refused before
         any step (Actions out of minutes) audited nothing."""
+        found = self.deciding_audit()
+        if found is None or found[1] is None:
+            return None
+        run = found[1]
+        return None if run["conclusion"] in GREEN else run["detailsUrl"]
+
+    def unaudited_merge(self) -> str | None:
+        """The commit `failed_audit` is about, when its run was refused before any step (Actions
+        couldn't run it) and nothing has audited it since: `local-ci --audit` can."""
+        found = self.deciding_audit()
+        if found is None or found[1] is None:
+            return None
+        commit, run = found
+        refused = run["conclusion"] not in GREEN and not run["steps"]["totalCount"]
+        return commit["oid"] if refused else None
+
+    def deciding_audit(self) -> tuple[dict, dict | None] | None:
+        """main's newest commit with an audit result, and the run that decides it: None when
+        the app's local audit does."""
         data = self._graphql(MAIN_AUDIT_QUERY, owner=self.owner, repo=self.repo)
         for commit in data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]:
             rollup = commit["statusCheckRollup"]
@@ -463,9 +483,9 @@ class GitHubAdapter:
                 done = [run for run in done if run["steps"]["totalCount"]]
             newest = max(done, key=lambda run: run["startedAt"], default=None)
             if local and (newest is None or max(local) > newest["startedAt"]):
-                return None
+                return commit, None
             if newest:
-                return None if newest["conclusion"] in GREEN else newest["detailsUrl"]
+                return commit, newest
         return None
 
     def by_app(self, comment: dict, heading: str) -> bool:

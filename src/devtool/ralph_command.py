@@ -36,6 +36,7 @@ class Parts:
     preflight: Callable[[], object] = lambda: None
     say: Callable[[str], None] = lambda _: None  # a progress line for the terminal
     local_ci: Callable[[int, bool], None] | None = None  # in local mode: PR, merge step only
+    local_audit: Callable[[str], None] | None = None  # in local mode: a commit of main
 
 
 class NoDevices:
@@ -107,7 +108,10 @@ def assemble(
     improves = (repo / ".ralph" / "IMPROVE.md").exists()
     notify = notifier(config.notify, repo, run)
     runner = local_runner(repo, say) if local_ci else None
-    return Parts(github, session, devices, notify, improves, lambda: tokens.current(), say, runner)
+    audit = local_auditor(repo, say) if local_ci else None
+    return Parts(
+        github, session, devices, notify, improves, lambda: tokens.current(), say, runner, audit
+    )
 
 
 def local_runner(repo: Path, say: Callable[[str], None]) -> Callable[[int, bool], None]:
@@ -125,6 +129,19 @@ def local_runner(repo: Path, say: Callable[[str], None]) -> Callable[[int, bool]
             say(f"PR #{pr}: local-ci couldn't run: {error}")
 
     return runner
+
+
+def local_auditor(repo: Path, say: Callable[[str], None]) -> Callable[[str], None]:
+    """`local-ci --audit` on a commit of main, in this process; what GitHub refuses is said."""
+    forge = local_ci_run.GhForge(root=repo)
+
+    def audit(sha: str) -> None:
+        try:
+            local_ci_run.audit_posted(sha, forge)
+        except (GitHubError, LocalCiGitHubError, QueryError, TokenError, ConfigError) as error:
+            say(f"{sha[:7]}: local-ci --audit couldn't run: {error}")
+
+    return audit
 
 
 def progress(now: Callable[[], datetime], out: TextIO) -> Callable[[str], None]:
@@ -211,6 +228,7 @@ def main(
             devices=parts.devices,
             say=parts.say,
             local_ci=parts.local_ci,
+            local_audit=parts.local_audit,
         )
     except ConfigError as error:
         print(error)

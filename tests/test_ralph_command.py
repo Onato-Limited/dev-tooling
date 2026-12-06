@@ -450,6 +450,58 @@ def test_the_loop_is_given_the_runner_it_was_built_with(tmp_path, monkeypatch):
     assert given["local_ci"] is runner
 
 
+def test_only_local_mode_hands_the_loop_a_local_audit(tmp_path):
+    assert parts(tmp_path).local_audit is None
+    assert callable(local_parts(tmp_path).local_audit)
+
+
+def test_the_local_audit_runs_local_ci_audit_on_the_commit(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        local_ci_run, "audit_posted", lambda sha, forge: seen.append((sha, forge.root))
+    )
+
+    local_parts(tmp_path).local_audit("5ca1ab1e")
+
+    assert seen == [("5ca1ab1e", tmp_path)]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        GitHubError("HTTP 502"),
+        merge_when_green.GitHubError("HTTP 502"),
+        QueryError("HTTP 502"),
+        TokenError("HTTP 502"),
+        ConfigError("HTTP 502"),
+    ],
+)
+def test_a_local_audit_github_refuses_says_so(tmp_path, monkeypatch, capsys, error):
+    def refused(sha, forge):
+        raise error
+
+    monkeypatch.setattr(local_ci_run, "audit_posted", refused)
+
+    local_parts(tmp_path).local_audit("5ca1ab1e" * 5)
+
+    out = capsys.readouterr().out
+    assert re.search(r"\d\d:\d\d 5ca1ab1: local-ci --audit couldn't run: HTTP 502\n", out)
+
+
+def test_the_loop_is_given_the_local_audit_it_was_built_with(tmp_path, monkeypatch):
+    config_file(tmp_path)
+    given = {}
+    monkeypatch.setattr(
+        ralph_command.ralph, "run", lambda *args, **kwargs: given.update(kwargs) or "done"
+    )
+    audit = object()
+    built = Parts(FakeGitHub([]), None, NoDevices(), print, False, local_audit=audit)
+
+    main(["--milestone", "2", "--local-ci"], repo=tmp_path, connect=Connect(built))
+
+    assert given["local_audit"] is audit
+
+
 def test_in_local_mode_the_session_runs_local_ci_with_this_devtool(tmp_path, monkeypatch):
     monkeypatch.setattr(ralph_command.sys, "argv", ["/opt/uv/devtool/bin/devtool", "ralph"])
 

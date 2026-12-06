@@ -33,6 +33,7 @@ def loop(
     devices=None,
     said=None,
     local_ci=None,
+    local_audit=None,
 ):
     notes = [] if notes is None else notes
     said = [] if said is None else said
@@ -49,6 +50,7 @@ def loop(
         devices=devices or FakeDevices(),
         say=said.append,
         local_ci=local_ci,
+        local_audit=local_audit,
     )
 
 
@@ -2076,3 +2078,55 @@ def test_a_sent_back_pr_whose_local_runs_failed_three_times_stops_as_stuck():
     assert session.worked == [18, 18]
     assert github.moves[-1] == (18, IN_REVIEW)
     assert "CI failed on 3 runs in a row" in github.comments[0][1]
+
+
+AUDIT_RUN = "https://github.com/owner/repo/actions/runs/9"
+
+
+def refused_audit(github):
+    """main's newest audit run refused by Actions, on the merge `5ca1ab1e…`."""
+    github.audit_failed = AUDIT_RUN
+    github.unaudited = "5ca1ab1e" * 5
+
+
+def test_a_merge_whose_audit_actions_refused_is_audited_locally_and_the_loop_starts():
+    github = FakeGitHub([Issue(7, TODO)])
+    refused_audit(github)
+    audited = []
+
+    def audit(sha):
+        audited.append(sha)
+        github.audit_failed = None
+
+    session = FakeSession(github, {7: merged_run(40)})
+
+    loop(github, session, local_audit=audit)
+
+    assert audited == ["5ca1ab1e" * 5]
+    assert session.worked == [7]
+
+
+def test_a_merge_the_local_audit_refuses_still_stops_the_loop():
+    github = FakeGitHub([Issue(7, TODO)])
+    refused_audit(github)
+    audited = []
+    session = FakeSession(github, {7: merged_run(40)})
+
+    stop = loop(github, session, local_audit=audited.append)
+
+    assert audited == ["5ca1ab1e" * 5]
+    assert session.worked == []
+    assert stop.startswith(
+        f"Ralph loop stopped: NEEDS_HUMAN: main's latest audit failed: {AUDIT_RUN}."
+    )
+
+
+def test_an_audit_that_ran_and_failed_isnt_audited_locally():
+    github = FakeGitHub([Issue(7, TODO)])
+    github.audit_failed = AUDIT_RUN
+    audited = []
+
+    stop = loop(github, FakeSession(github, {}), local_audit=audited.append)
+
+    assert audited == []
+    assert stop.startswith("Ralph loop stopped: NEEDS_HUMAN: main's latest audit failed")

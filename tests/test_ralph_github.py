@@ -669,9 +669,15 @@ def main_history(*commits):
         {"statusCheckRollup": None} if runs is None else runs_commit(*runs)["commit"]
         for runs in commits
     ]
-    for node in nodes:
+    for i, node in enumerate(nodes):
         node["comments"] = {"nodes": []}
+        node["oid"] = main_sha(i)
     return {"repository": {"defaultBranchRef": {"target": {"history": {"nodes": nodes}}}}}
+
+
+def main_sha(i):
+    """The sha of main's commit `i` back from its head, in `main_history`."""
+    return f"{i + 1:040x}"
 
 
 @pytest.mark.parametrize(
@@ -1023,3 +1029,34 @@ def test_without_local_ci_no_local_result_is_read():
     gh = FakeGh(pr_reply(commits=RED, comments=comments, head_oid=HEAD_A))
 
     assert adapter(gh).pull_request(40).local_passed is None
+
+
+REFUSED = audit_run("FAILURE", "2026-11-27T09:00:02Z", steps=0)
+
+
+@pytest.mark.parametrize(
+    ("history", "sha"),
+    [
+        (main_history([REFUSED]), main_sha(0)),
+        (main_history(None, [REFUSED]), main_sha(1)),
+        (main_history([audit_run("FAILURE")]), None),
+        (main_history([audit_run("SUCCESS")]), None),
+        (main_history([REFUSED, audit_run("SUCCESS", "2026-11-27T09:10:00Z", run_id=10)]), None),
+        (commented(main_history([REFUSED]), local_audit()), None),
+        (main_history(None), None),
+    ],
+    ids=[
+        "refused at the head",
+        "refused, before a commit with no run",
+        "ran and failed",
+        "green",
+        "a green re-run after it",
+        "audited locally",
+        "no runs",
+    ],
+)
+def test_the_unaudited_merge_is_the_newest_audited_commit_whose_run_was_refused(history, sha):
+    gh = FakeGh(history)
+
+    assert adapter(gh).unaudited_merge() == sha
+    assert " oid" in sent_query(gh.calls[0])

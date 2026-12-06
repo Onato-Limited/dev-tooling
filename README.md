@@ -569,7 +569,9 @@ uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool ralph --m
   failed head of a PR no issue holds waits for a fix. A PR's failure streak counts its failed `local-ci` runs (the
   app's `## Checks run locally` comments, one per head), not its check runs, which all fail.
   Whatever the flag, the start gate counts a merge commit with the app's `## Audit run locally`
-  comment, from `local-ci --merge`, as audited.
+  comment, from `local-ci --merge`, as audited. With the flag, a merge you made on GitHub, whose
+  audit run Actions refused, doesn't stop the loop: it runs `local-ci --audit` on that commit
+  first, and starts if the audit comment was posted.
 
 A sub-issue of the milestone with no status on the board, such as one a session split off, is
 moved to Todo, so it is taken; a drafted one still waits for `plan-approved`.
