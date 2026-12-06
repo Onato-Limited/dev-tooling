@@ -690,3 +690,16 @@ def test_the_whole_diff_is_written_from_a_subdirectory(repo, capsys, monkeypatch
     diff = (root / "src/.review-rules/pr.diff").read_text()
     for path in ("README.md", "src/README.md", "src/app.py", "CODING_STANDARDS.md"):
         assert f"+++ b/{path}\n" in diff
+
+
+def test_a_moved_file_is_in_the_diff_as_a_rename(repo, capsys):
+    body = "".join(f"line {n}\n" for n in range(20))
+    root = repo({"CODING_STANDARDS.md": "standards\n", "old.py": body})
+    git(root, "mv", "old.py", "new.py")
+    (root / "new.py").write_text(body.replace("line 3\n", "line three\n"))
+    git(root, "commit", "-q", "-am", "move it")
+
+    run()
+
+    diff = (root / ".review-rules/pr.diff").read_text()
+    assert "rename from old.py\nrename to new.py\n" in diff

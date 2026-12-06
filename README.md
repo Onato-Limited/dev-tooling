@@ -65,7 +65,7 @@ jobs:
 
 | Check | What fails it | Inputs and files |
 |---|---|---|
-| `size` | More than `limit` changed lines, unless `approver`'s latest review approves the PR | `limit` (400), `approver`; `.github/pr-size-exclude` (gitignore-style paths not counted) |
+| `size` | More than `limit` changed lines, unless `approver`'s latest review approves the PR | `limit` (400), `approver`; `.github/pr-size-exclude` (gitignore-style paths not counted, and left out of the Claude review's diff, so list only vendored or generated files there) |
 | `protected-paths` | Changing, moving or deleting a file that matches a pattern | `protected-paths`: gitignore-style patterns, one per line (none by default, so it passes) |
 | `codeowners` | Changing, moving or deleting a file that `CODEOWNERS` gives owners, until one of its owners approves the PR | `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS`, read from the base branch (none, so it passes) |
 | `required-checks` | A name in `.github/required-checks` that no job reports on a PR, or a missing file | `.github/required-checks`: one check name per line, `#` comments |

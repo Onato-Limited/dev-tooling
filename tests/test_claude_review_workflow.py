@@ -215,3 +215,19 @@ def test_the_comment_records_what_was_reviewed():
     assert expr(comment["env"]["FINGERPRINT"]).strip() == "steps.unchanged.outputs.fingerprint"
     assert '--fingerprint "$FINGERPRINT" --head "$HEAD_SHA"' in comment["run"]
     assert expr(comment["env"]["HEAD_SHA"]).strip() == "github.event.pull_request.head.sha"
+
+
+def test_the_prompt_diffs_the_prs_head_where_inline_comments_go(tmp_path):
+    # The checkout is the merge ref; its line numbers differ from the head's once main moves.
+    prompt = step("prompt")
+    stub = tmp_path / "uv"
+    stub.write_text('#!/bin/sh\necho "$*" > "$RUNNER_TEMP/args"\n')
+    stub.chmod(0o755)
+    env = {"RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(tmp_path / "output")}
+    env |= {"PATH": f"{tmp_path}:/bin:/usr/bin", "BASE_REF": "main", "PR": "7", "HEAD": "abc123"}
+    env |= {"STANDARDS": "CODING_STANDARDS.md", "SPEC": "SPEC.md", "GITHUB_REPOSITORY": "o/r"}
+
+    subprocess.run(["bash", "-c", prompt["run"]], env=env, check=True)
+
+    assert "--head abc123" in (tmp_path / "args").read_text()
+    assert prompt["env"]["HEAD"] == "${{ github.event.pull_request.head.sha }}"

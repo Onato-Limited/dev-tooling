@@ -117,7 +117,7 @@ def write_diff(base: str, head: str, rules_dir: Path) -> list[str]:
 
     def diff(*args: str) -> bytes:
         return subprocess.run(
-            ["git", "-c", "core.quotePath=false", "diff", "--no-renames", *args],
+            ["git", "-c", "core.quotePath=false", "diff", *args],
             capture_output=True,
             check=True,
         ).stdout
@@ -126,7 +126,9 @@ def write_diff(base: str, head: str, rules_dir: Path) -> list[str]:
     excludes = load_patterns(rules) if rules else []
     # Names keep their bytes, so a pathspec still matches; `top`: names are from the repo's root,
     # and a pathspec would otherwise be read from the current directory.
-    changed = paths(os.fsdecode(diff("-z", "--name-only", f"{base}...{head}")))
+    # --no-renames for the names alone: both sides of a move are checked and passed. With both
+    # in the pathspec, the diff itself still shows the move as a rename.
+    changed = paths(os.fsdecode(diff("--no-renames", "-z", "--name-only", f"{base}...{head}")))
     left_out = [path for path in changed if matches_any(path, excludes)]
     kept = [path for path in changed if path not in left_out]
     spec = [f":(top,literal){path}" for path in kept]
