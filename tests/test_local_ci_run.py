@@ -1257,8 +1257,8 @@ def test_a_base_that_keeps_moving_stops_the_run_after_three_updates(caller, tmp_
     assert len(forge.updated) == 3
     assert forge.merged == []
     assert capsys.readouterr().out.endswith(
-        "PR #7 is still behind main after 3 updates of its branch. Run local-ci --merge again "
-        "once main is quiet.\n"
+        "PR #7 was behind main 3 times in this run, and its branch has been updated again. Run "
+        "local-ci --merge again once main is quiet.\n"
     )
 
 
@@ -1271,7 +1271,7 @@ def test_a_branch_update_github_hasnt_made_yet_stops_the_run(caller, tmp_path, c
     assert sum(waited) == 60
     assert capsys.readouterr().out.endswith(
         "PR #7 is behind main: updated its branch, but GitHub hasn't moved its head after a "
-        "minute. Run local-ci --merge again on the new head.\n"
+        "minute. Run local-ci again on the new head.\n"
     )
 
 
@@ -1728,3 +1728,36 @@ def test_github_failing_to_answer_once_while_the_head_moves_is_waited_out(caller
     assert merge_local_ci_waiting(forge, tmp_path, waited) == 0
     assert waited == [5, 5]
     assert len(forge.merged) == 1
+
+
+def test_the_merge_step_alone_on_a_behind_pr_updates_it_checks_the_new_head_and_merges(
+    caller, tmp_path, capsys
+):
+    files = checks('build = "true"\n', "build\n") | {".ralph/config": "app_slug = loop-app\n"}
+    forge = update_on_origin(on_github(caller(files), behind=True), tmp_path)
+    forge.posted[forge.pr.head] = [("build", "pass")]
+
+    assert merge_posted(7, forge, sleep=[].append) == 0
+    assert len(forge.updated) == 1
+    assert forge.merged == [("o/r", 7, "t (#7)", "b", forge.pr.head)]
+    assert len(forge.comments) == 1  # the new head's checks were run and posted
+    assert "updated its branch, so the checks run again on" in capsys.readouterr().out
+
+
+def test_a_run_by_hand_lists_a_blocker_that_came_with_the_update(caller, tmp_path, capsys):
+    forge = update_on_origin(on_github(caller(GREEN), behind=True), tmp_path)
+    update = forge.on_update
+
+    def update_and_comment():
+        update()
+        forge.github_view = replace(forge.github_view, blocking_threads=1)
+
+    forge.on_update = update_and_comment
+
+    assert (
+        run(7, forge, logs=tmp_path / "logs", merge=True, blockers_first=True, sleep=[].append) == 1
+    )
+    assert len(forge.comments) == 1  # only the first head's checks ran
+    assert capsys.readouterr().out.endswith(
+        "PR #7 can't merge, so no check is run:\n- 1 blocking review threads\n"
+    )

@@ -438,7 +438,7 @@ def merge_step(
         return 1
 
 
-def merge_posted(number: int, forge: Forge) -> int:
+def merge_posted(number: int, forge: Forge, sleep: Callable[[float], None] = time.sleep) -> int:
     """The merge step alone, with the results the app posted at the PR's head: for a green PR
     that was waiting, so its checks aren't run again."""
     if not (found := fetched(number, forge)):
@@ -453,7 +453,8 @@ def merge_posted(number: int, forge: Forge) -> int:
     if {name for name, _ in results} != {name for name, _ in steps}:
         print(f"{base} requires other checks than PR #{number}'s results at {pr.head[:7]} hold.")
         return run(number, forge, merge=True)
-    return merge_step(pr, results, forge, base)
+    done = merge_step(pr, results, forge, base)
+    return merged_or_run_again(done, pr, forge, LOGS, False, sleep, 0)
 
 
 HAND_AUDIT = f"Audit it by hand, then post the app's `{main_audit.LOCAL_AUDIT}` comment on it."
@@ -565,26 +566,41 @@ def run(
         return 1
     if not merge:
         return 0 if all(result == PASS for _, result in results) else 1
-    if not isinstance(done := merge_step(pr, results, forge, base), UpdateBranch):
+    done = merge_step(pr, results, forge, base)
+    return merged_or_run_again(done, pr, forge, logs, blockers_first, sleep, updates)
+
+
+def merged_or_run_again(
+    done: int | UpdateBranch,
+    pr: PullRequest,
+    forge: Forge,
+    logs: Path,
+    blockers_first: bool,
+    sleep: Callable[[float], None],
+    updates: int,
+) -> int:
+    """The merge step's exit code; or, when it updated a branch that was behind, a run of the
+    checks on the new head and its merge."""
+    if not isinstance(done, UpdateBranch):
         return done
     updates += 1
     if updates == MAX_UPDATES:
         print(
-            f"PR #{number} is still behind {pr.base} after {MAX_UPDATES} updates of its branch. "
-            "Run local-ci --merge again once main is quiet."
+            f"PR #{pr.number} was behind {pr.base} {MAX_UPDATES} times in this run, and its "
+            f"branch has been updated again. Run local-ci --merge again once {pr.base} is quiet."
         )
         return 1
     if not (head := moved_head(pr, forge, sleep)):
         print(
-            f"PR #{number} is behind {pr.base}: updated its branch, but GitHub hasn't moved its "
-            "head after a minute. Run local-ci --merge again on the new head."
+            f"PR #{pr.number} is behind {pr.base}: updated its branch, but GitHub hasn't moved "
+            "its head after a minute. Run local-ci again on the new head."
         )
         return 1
     print(
-        f"PR #{number} is behind {pr.base}: updated its branch, so the checks run again on "
+        f"PR #{pr.number} is behind {pr.base}: updated its branch, so the checks run again on "
         f"{head[:7]}."
     )
-    return run(number, forge, logs, merge, blockers_first, sleep, updates)
+    return run(pr.number, forge, logs, True, blockers_first, sleep, updates)
 
 
 def moved_head(pr: PullRequest, forge: Forge, sleep: Callable[[float], None]) -> str | None:
