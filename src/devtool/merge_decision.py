@@ -5,6 +5,8 @@ from dataclasses import dataclass
 LABEL = "merge-when-green"
 RETRO_HEADING = "## Retro notes"
 GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+NO_LABEL = f"no `{LABEL}` label"
+DRAFT = "a draft; mark it ready for review"
 
 
 @dataclass(frozen=True)
@@ -39,13 +41,31 @@ class Merge:
     sha: str
 
 
+def merge_blockers(pr: PullRequest, retro_required: bool) -> list[str]:
+    """Every reason the PR would wait that its checks' results don't decide, in the order
+    `merge_decision` waits on them."""
+    found = []
+    if LABEL not in pr.labels:
+        found.append(NO_LABEL)
+    if pr.draft:
+        found.append(DRAFT)
+    if pr.blocking_threads:
+        found.append(f"{pr.blocking_threads} blocking review threads")
+    if retro_required and not any(
+        line.strip() == RETRO_HEADING for comment in pr.comments for line in comment.splitlines()
+    ):
+        found.append(f"no `{RETRO_HEADING}` comment")
+    if pr.mergeable == "CONFLICTING":
+        found.append("conflicts with the base branch; resolve them and push")
+    return found
+
+
 def merge_decision(
     pr: PullRequest, required: list[str], retro_required: bool
 ) -> Wait | UpdateBranch | Merge:
-    if LABEL not in pr.labels:
-        return Wait(f"no `{LABEL}` label")
-    if pr.draft:
-        return Wait("a draft; mark it ready for review")
+    blockers = merge_blockers(pr, retro_required)
+    if blockers and blockers[0] in (NO_LABEL, DRAFT):  # a PR not up for merging: before checks
+        return Wait(blockers[0])
     not_green = [
         f"{name} ({pr.checks.get(name, 'missing').lower()})"
         for name in required
@@ -53,14 +73,8 @@ def merge_decision(
     ]
     if not_green:
         return Wait(f"required checks not green: {', '.join(not_green)}")
-    if pr.blocking_threads:
-        return Wait(f"{pr.blocking_threads} blocking review threads")
-    if retro_required and not any(
-        line.strip() == RETRO_HEADING for comment in pr.comments for line in comment.splitlines()
-    ):
-        return Wait(f"no `{RETRO_HEADING}` comment")
-    if pr.mergeable == "CONFLICTING":
-        return Wait("conflicts with the base branch; resolve them and push")
+    if blockers:
+        return Wait(blockers[0])
     if pr.mergeable != "MERGEABLE":
         return Wait("GitHub hasn't worked out yet whether it can merge")
     if pr.behind:

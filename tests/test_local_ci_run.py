@@ -1156,6 +1156,11 @@ def merge_local_ci(forge, tmp_path):
     return run(7, forge, logs=tmp_path / "logs", merge=True)
 
 
+def merge_by_hand(forge, tmp_path):
+    """`local-ci <pr> --merge` as the owner runs it, listing what blocks the merge first."""
+    return run(7, forge, logs=tmp_path / "logs", merge=True, blockers_first=True)
+
+
 GREEN = checks('build = "true"\n', "build\n")
 
 
@@ -1217,9 +1222,9 @@ def test_a_pr_behind_its_base_has_its_branch_updated_and_isnt_merged(caller, tmp
 def test_a_pr_without_the_label_waits_saying_why(caller, tmp_path, capsys):
     forge = on_github(caller(GREEN), labels=[])
 
-    assert merge_local_ci(forge, tmp_path) == 1
+    assert merge_by_hand(forge, tmp_path) == 1
     assert forge.merged == []
-    assert "PR #7 waits: no `merge-when-green` label\n" in capsys.readouterr().out
+    assert "- no `merge-when-green` label\n" in capsys.readouterr().out
 
 
 def test_retro_notes_are_waited_for_when_the_callers_merge_when_green_asks(
@@ -1232,8 +1237,8 @@ def test_retro_notes_are_waited_for_when_the_callers_merge_when_green_asks(
     )
     forge = on_github(caller(GREEN | {".github/workflows/merge.yml": workflow}))
 
-    assert merge_local_ci(forge, tmp_path) == 1
-    assert "PR #7 waits: no `## Retro notes` comment\n" in capsys.readouterr().out
+    assert merge_by_hand(forge, tmp_path) == 1
+    assert "- no `## Retro notes` comment\n" in capsys.readouterr().out
 
 
 def test_without_merge_nothing_is_merged(caller, tmp_path):
@@ -1586,3 +1591,65 @@ def test_size_counts_a_file_the_pr_marks_as_binary(caller, tmp_path, capsys):
     run_local_ci(forge, tmp_path)
 
     assert "call / size: fail\n" in capsys.readouterr().out
+
+
+def test_merge_lists_every_blocker_and_runs_no_check_when_any_is_there(caller, tmp_path, capsys):
+    workflow = (
+        "on: [workflow_run]\njobs:\n  merge:\n"
+        "    uses: Onato-Limited/dev-tooling/.github/workflows/merge-when-green.yml@v2\n"
+        "    with:\n      require-retro-notes: true\n"
+    )
+    ran = tmp_path / "ran"
+    files = checks(f'build = "touch {ran}"\n', "build\n") | {
+        ".github/workflows/merge.yml": workflow
+    }
+    forge = on_github(caller(files), labels=[], mergeable="CONFLICTING")
+
+    assert merge_by_hand(forge, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert out.endswith(
+        "PR #7 can't merge, so no check is run:\n"
+        "- no `merge-when-green` label\n"
+        "- no `## Retro notes` comment\n"
+        "- conflicts with the base branch; resolve them and push\n"
+    )
+    assert not ran.exists()
+    assert forge.comments == []
+    assert forge.merged == []
+
+
+def test_the_loops_merge_run_posts_results_on_a_blocked_head(caller, tmp_path, capsys):
+    # The loop runs a head in full once, then only the merge step until it merges: a blocked
+    # head needs its results posted, or the loop never comes back to it.
+    forge = on_github(caller(GREEN), blocking_threads=1)
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    assert len(forge.comments) == 1
+    assert "PR #7 waits: 1 blocking review threads\n" in capsys.readouterr().out
+
+
+def test_without_merge_a_pr_without_the_label_still_has_its_checks_run(caller, tmp_path):
+    forge = on_github(caller(GREEN), labels=[])
+
+    assert run_local_ci(forge, tmp_path) == 0
+    assert len(forge.comments) == 1
+
+
+def test_github_refusing_the_merge_state_stops_before_any_check(caller, tmp_path, capsys):
+    forge = on_github(caller(GREEN))
+    forge.refuse["merge_view"] = QueryError("rate limited")
+
+    assert merge_by_hand(forge, tmp_path) == 1
+    assert capsys.readouterr().out == (
+        "Can't read PR #7's merge state, so no check is run: rate limited\n"
+        "The `gh` login running local-ci needs to read the PR. Run it again once it can.\n"
+    )
+    assert forge.comments == []
+
+
+def test_a_merge_by_hand_with_nothing_blocking_runs_its_checks_and_merges(caller, tmp_path):
+    forge = on_github(caller(GREEN))
+
+    assert merge_by_hand(forge, tmp_path) == 0
+    assert len(forge.comments) == 1
+    assert len(forge.merged) == 1
