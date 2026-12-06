@@ -281,7 +281,11 @@ class GitHubAdapter:
         return PullRequest(
             number=number,
             merged=pr["merged"],
-            changes_requested=sum(runs.get(review) == FAILURE for runs in commits),
+            changes_requested=(
+                self.local_reviews(local)
+                if self.local_ci
+                else sum(runs.get(review) == FAILURE for runs in commits)
+            ),
             ci_failure_streak=(
                 self.local_streak(local) if self.local_ci else trailing_failures(ci)
             ),
@@ -487,6 +491,14 @@ class GitHubAdapter:
             runs.pop(key, None)
             runs[key] = [(name, result) for name, result in rows if name != "Check"]
         return runs
+
+    def local_reviews(self, runs: dict[str, list[tuple[str, str]]]) -> int:
+        """The heads whose local review asked for changes. While Actions can't run, GitHub's
+        review job fails on every push, so its runs can't be counted."""
+        return sum(
+            any(name == self.review_check and result == "fail" for name, result in rows)
+            for rows in runs.values()
+        )
 
     def local_streak(self, runs: dict[str, list[tuple[str, str]]]) -> int:
         """The trailing failed local runs. While Actions can't run, every check run fails, so
