@@ -422,6 +422,10 @@ def mergeable(pr: PullRequest, forge: Forge, base: str) -> bool:
     if blockers:
         print(f"PR #{pr.number} can't merge, so no check is run:")
         print("".join(f"- {blocker}\n" for blocker in blockers), end="")
+        print(
+            f"Fix each, then run local-ci --merge again. `devtool local-ci {pr.number}` without "
+            "--merge runs the checks, and its review-threads log names each blocking thread."
+        )
     return not blockers
 
 
@@ -452,7 +456,7 @@ def merge_posted(number: int, forge: Forge, sleep: Callable[[float], None] = tim
         return 1
     if {name for name, _ in results} != {name for name, _ in steps}:
         print(f"{base} requires other checks than PR #{number}'s results at {pr.head[:7]} hold.")
-        return run(number, forge, merge=True)
+        return run(number, forge, merge=True, sleep=sleep)
     done = merge_step(pr, results, forge, base)
     return merged_or_run_again(done, pr, forge, LOGS, False, sleep, 0)
 
