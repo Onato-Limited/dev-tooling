@@ -102,6 +102,45 @@ def test_local_ci_with_a_pr_number_runs_its_checks_through_github(monkeypatch):
     assert isinstance(seen[0][1], GhForge)
 
 
+def test_local_ci_audit_audits_a_commit_on_main_through_github(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        local_ci_run, "audit_posted", lambda sha, forge: seen.append((sha, forge)) or 0
+    )
+
+    assert local_ci.main(["--audit", "5ca1ab1e"]) == 0
+    assert [sha for sha, _ in seen] == ["5ca1ab1e"]
+    assert isinstance(seen[0][1], GhForge)
+
+
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        (["7", "--audit", "5ca1ab1e"], "--audit audits a commit on main: drop the 7"),
+        (["--audit", "5ca1ab1e", "--merge"], "--audit audits a commit on main: drop --merge"),
+        (["--audit", "5ca1ab1e", "--plan"], "--audit audits a commit on main: drop --plan"),
+    ],
+)
+def test_local_ci_audit_takes_no_pr_merge_or_plan(argv, error, capsys):
+    with pytest.raises(SystemExit):
+        local_ci.main(argv)
+
+    assert error in capsys.readouterr().err
+
+
+def test_ghforge_finds_the_pr_a_commit_merged_as():
+    gh = FakeGh({"repo view": "o/r\n", "api repos/o/r/commits/5ca1ab1e/pulls": "12\n"})
+
+    assert GhForge(run=gh).merged_pr("5ca1ab1e") == 12
+    assert gh.calls[-1][-2:] == ["--jq", "[.[] | select(.merged_at != null) | .number][0] // empty"]
+
+
+def test_ghforge_finds_no_pr_for_a_commit_no_pr_merged_as():
+    gh = FakeGh({"repo view": "o/r\n", "api repos/o/r/commits/5ca1ab1e/pulls": "\n"})
+
+    assert GhForge(run=gh).merged_pr("5ca1ab1e") is None
+
+
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
@@ -436,3 +475,10 @@ def test_ghforge_reads_the_apps_newest_results_at_the_head():
 
     assert posted == [("build", "pass"), ("claude / review", "pass")]
     assert GhForge(run=gh).posted_results("o/r", 7, "c" * 40, "loop-app[bot]") is None
+
+
+def test_an_audit_github_cant_read_fails_with_its_message(monkeypatch, capsys):
+    monkeypatch.setattr(local_ci_run, "GhForge", lambda: GhForge(run=FakeGh({}, fail="no access")))
+
+    assert local_ci.main(["--audit", "5ca1ab1e"]) == 1
+    assert capsys.readouterr().out == "Can't audit 5ca1ab1: gh repo view: no access\n"

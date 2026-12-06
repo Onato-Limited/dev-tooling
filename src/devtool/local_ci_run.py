@@ -89,6 +89,7 @@ class Forge(Protocol):
     def query(self, text: str, variables: dict) -> dict: ...
     def reviews(self, repository: str, number: int) -> list[dict]: ...
     def labels(self, repository: str, number: int) -> list[str]: ...
+    def merged_pr(self, sha: str) -> int | None: ...
     def posted_results(
         self, repository: str, number: int, head: str, login: str
     ) -> list[tuple[str, str]] | None: ...
@@ -416,6 +417,34 @@ def merge_posted(number: int, forge: Forge) -> int:
     return merge_step(pr, results, forge, base)
 
 
+def audit_posted(sha: str, forge: Forge) -> int:
+    """Audits a commit on main that a PR merged as some other way than `--merge` (on GitHub, say),
+    with the results the app posted at the PR's merged head: what main-audit would do, when
+    Actions can't run it."""
+    number = forge.merged_pr(sha)
+    if number is None:
+        print(f"No PR merged as {sha[:7]}: only a PR's merge can be audited from its results.")
+        return 1
+    if not (found := fetched(number, forge)):
+        return 1
+    pr, base = found
+    if (steps := checks_at(number, base)) is None:
+        return 1
+    results = forge.posted_results(pr.repo, number, pr.head, f"{app_slug(base)}[bot]")
+    if results is None:
+        print(f"PR #{number} has no local-ci results at {pr.head[:7]}, the head that merged.")
+        return 1
+    if {name for name, _ in results} != {name for name, _ in steps}:
+        print(f"{base} requires other checks than PR #{number}'s results at {pr.head[:7]} hold.")
+        return 1
+    if failed := [f"{name}: {result}" for name, result in results if result != PASS]:
+        print(
+            f"PR #{number} merged at {pr.head[:7]} without every check green: {'; '.join(failed)}."
+        )
+        return 1
+    return audit_merge(pr, {name: "SUCCESS" for name, _ in results}, forge, sha)
+
+
 def checks_at(number: int, base: str) -> list[tuple[str, Devtool | Shell | Unplannable]] | None:
     """The checks the base requires, if this devtool may run them."""
     if reason := wrong_version(base, version("devtool")):
@@ -553,6 +582,13 @@ class GhForge:
     def labels(self, repository: str, number: int) -> list[str]:
         path = f"repos/{repository}/issues/{number}/labels"
         return self._gh("api", "--paginate", path, "--jq", ".[].name").splitlines()
+
+    def merged_pr(self, sha: str) -> int | None:
+        """The PR that merged as `sha` on the default branch, if one did."""
+        repo = self._gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+        jq = "[.[] | select(.merged_at != null) | .number][0] // empty"
+        found = self._gh("api", f"repos/{repo}/commits/{sha}/pulls", "--jq", jq).strip()
+        return int(found) if found else None
 
     def posted_results(
         self, repository: str, number: int, head: str, login: str

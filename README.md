@@ -506,6 +506,10 @@ the jobs that couldn't start as failed. A failed check's whole log is kept under
   After the merge it [audits](#main-audit) the merge commit. A clean audit is posted on the
   commit as the app's `## Audit run locally` comment, and a violation raises the
   [alarm](#main-alarm).
+- `devtool local-ci --audit <sha>` audits a commit on main that a PR merged as some other way,
+  such as the merge button. It runs the same audit as `--merge`, using the results the app posted
+  at the PR's merged head. A head with no results, a failed check, or a check the base doesn't
+  require is not audited.
 - `devtool local-ci --plan [--base <ref>]` prints what each required check would run, read at
   `<ref>` (`origin/HEAD` by default), and runs nothing.
 

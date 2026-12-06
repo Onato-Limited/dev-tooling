@@ -309,7 +309,28 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     parser.add_argument(
         "--merge", action="store_true", help="merge the PR, as merge-when-green would, if green"
     )
+    parser.add_argument(
+        "--audit",
+        metavar="SHA",
+        help="audit a commit on main that a PR merged as, from the results posted at its head",
+    )
     args = parser.parse_args(argv)
+    if args.audit is not None:
+        for given, name in (
+            (args.pr, f"the {args.pr}"),
+            (args.merge, "--merge"),
+            (args.plan, "--plan"),
+        ):
+            if given:
+                parser.error(f"--audit audits a commit on main: drop {name}")
+        # Imported here, since local_ci_run builds on this module.
+        from devtool import local_ci_run
+
+        try:
+            return local_ci_run.audit_posted(args.audit, local_ci_run.GhForge())
+        except GitHubError as error:
+            print(f"Can't audit {args.audit[:7]}: {error}")
+            return 1
     if args.plan and args.merge:
         parser.error("--merge merges a PR: give its number instead of --plan")
     if args.plan and args.pr is not None:

@@ -18,6 +18,7 @@ from devtool.local_ci_run import (
     SIZE_DIFF,
     OffTheDiff,
     PullRequest,
+    audit_posted,
     merge_posted,
     run,
 )
@@ -66,6 +67,10 @@ class FakeForge:
         self.asked_for = []
         self.alarms = []
         self.refuse = {}  # an error a merge step raises, by the step's name
+        self.merged_as = {}  # a commit on main → the PR that merged as it
+
+    def merged_pr(self, sha):
+        return self.merged_as.get(sha)
 
     def posted_results(self, repository, number, head, login):
         self.asked_for.append((repository, number, head, login))
@@ -1423,3 +1428,81 @@ def test_a_shell_checks_base_diffs_to_the_prs_files_in_its_tree(caller, tmp_path
 
     assert run_local_ci(forge, tmp_path) == 0
     assert seen.read_text().splitlines() == ["b.txt", "pr.txt"]
+
+
+LOOP_APP = {".ralph/config": "app_slug = loop-app\n"}
+
+
+def merged_from_github(forge, *rows):
+    """PR #7, merged as MERGED_AS some other way than local-ci --merge, with the app's results
+    at its head."""
+    forge.merged_as[MERGED_AS] = 7
+    if rows:
+        forge.posted[forge.pr.head] = list(rows)
+    return forge
+
+
+def test_a_merge_audited_from_the_results_posted_at_its_head_records_the_audit(
+    caller, tmp_path, capsys
+):
+    files = checks(f'build = "touch {tmp_path}/ran"\n', "build\n") | LOOP_APP
+    forge = merged_from_github(caller(files), ("build", "pass"))
+
+    assert audit_posted(MERGED_AS, forge) == 0
+    [(repo, sha, body)] = forge.commit_comments
+    assert (repo, sha) == ("o/r", MERGED_AS)
+    assert body.startswith(f"## Audit run locally\n\nPR #7 merged as {MERGED_AS} by squash, at ")
+    assert forge.asked_for == [("o/r", 7, forge.pr.head, "loop-app[bot]")]
+    assert forge.merged == []
+    assert not (tmp_path / "ran").exists()
+
+
+@pytest.mark.parametrize(
+    ("rows", "said"),
+    [
+        ((("build", "fail"),), "build: fail"),
+        ((), "PR #7 has no local-ci results at"),
+        ((("lint", "pass"),), "requires other checks than PR #7's results"),
+    ],
+    ids=["a check failed", "no results at the head", "other checks"],
+)
+def test_a_merge_whose_results_at_its_head_arent_all_green_isnt_audited(caller, capsys, rows, said):
+    forge = merged_from_github(caller(GREEN | LOOP_APP), *rows)
+
+    assert audit_posted(MERGED_AS, forge) == 1
+    assert forge.commit_comments == []
+    assert said in capsys.readouterr().out
+
+
+def test_a_commit_no_pr_merged_as_isnt_audited(caller, capsys):
+    forge = caller(GREEN | LOOP_APP)
+
+    assert audit_posted(MERGED_AS, forge) == 1
+    assert forge.commit_comments == []
+    assert f"No PR merged as {MERGED_AS[:7]}" in capsys.readouterr().out
+
+
+def test_a_merge_commit_raises_the_alarm_as_local_ci_merge_would(caller):
+    forge = merged_from_github(caller(GREEN | LOOP_APP), ("build", "pass"))
+    forge.merge_parents = 2
+
+    assert audit_posted(MERGED_AS, forge) == 1
+    assert forge.commit_comments == []
+    assert len(forge.alarms) == 1
+
+
+def test_a_merge_by_someone_local_ci_doesnt_run_isnt_audited(caller, capsys):
+    forge = merged_from_github(caller(GREEN | LOOP_APP, author="stranger"), ("build", "pass"))
+
+    assert audit_posted(MERGED_AS, forge) == 1
+    assert forge.commit_comments == []
+    assert "PR #7 is by stranger." in capsys.readouterr().out
+
+
+def test_a_merge_whose_base_requires_no_checks_isnt_audited(caller, capsys):
+    forge = merged_from_github(caller({".github/local-ci.toml": "[checks]\n"} | LOOP_APP))
+    forge.posted[forge.pr.head] = [("build", "pass")]
+
+    assert audit_posted(MERGED_AS, forge) == 1
+    assert forge.commit_comments == []
+    assert "No .github/required-checks at origin/main" in capsys.readouterr().out
