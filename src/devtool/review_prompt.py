@@ -1,6 +1,7 @@
 """Copy a review's rule files from the base branch and print the Claude review prompt."""
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -114,24 +115,29 @@ def write_diff(base: str, head: str, rules_dir: Path) -> list[str]:
     match: those are vendored or generated, and a PR can't hide its own code by adding one.
     Gives the files left out."""
 
-    def diff(*args: str) -> str:
+    def diff(*args: str) -> bytes:
         return subprocess.run(
             ["git", "-c", "core.quotePath=false", "diff", "--no-renames", *args],
             capture_output=True,
-            text=True,
             check=True,
         ).stdout
 
     rules = from_base(base, ".github/pr-size-exclude")
     excludes = load_patterns(rules) if rules else []
-    changed = paths(diff("-z", "--name-only", f"{base}...{head}"))
+    # Names keep their bytes, so a pathspec still matches; `top`: names are from the repo's root,
+    # and a pathspec would otherwise be read from the current directory.
+    changed = paths(os.fsdecode(diff("-z", "--name-only", f"{base}...{head}")))
     left_out = [path for path in changed if matches_any(path, excludes)]
     kept = [path for path in changed if path not in left_out]
-    text = diff(f"{base}...{head}", "--", *(f":(literal){path}" for path in kept)) if kept else ""
+    spec = [f":(top,literal){path}" for path in kept]
+    text = diff(f"{base}...{head}", "--", *spec) if kept else b""
     rules_dir.mkdir(parents=True, exist_ok=True)
-    (rules_dir / DIFF).write_text(text)
+    # Valid UTF-8, with each line's ending as it is: the review reads it, and so does
+    # review-skip. A file in another encoding shows its odd bytes as U+FFFD.
+    (rules_dir / DIFF).write_text(text.decode(errors="replace"), newline="")
     if left_out:
-        (rules_dir / EXCLUDED).write_text("".join(f"{path}\n" for path in left_out))
+        listed = "".join(f"{path}\n" for path in left_out)
+        (rules_dir / EXCLUDED).write_text(listed, errors="replace")
     return left_out
 
 

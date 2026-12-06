@@ -647,3 +647,46 @@ def test_a_diff_left_empty_by_exclusions_is_not_a_reason_to_stop(repo, capsys):
     assert (root / ".review-rules/pr.diff").read_text() == ""
     out = capsys.readouterr().out
     assert "or the diff is empty though no file is left\nout of it" in out
+
+
+def test_a_file_in_another_encoding_is_in_the_diff_as_it_changed(repo, capsys):
+    root = repo({"CODING_STANDARDS.md": "standards\n", "notes.txt": "x\n"})
+    (root / "notes.txt").write_bytes(b"caf\xe9\r\n")
+    git(root, "commit", "-q", "-am", "Latin-1, CRLF")
+
+    assert run() == 0
+
+    diff = (root / ".review-rules/pr.diff").read_bytes().decode()
+    assert "+caf\ufffd\r\n" in diff
+
+
+def test_one_file_left_out_is_named_as_one(repo, capsys):
+    repo(
+        {
+            "CODING_STANDARDS.md": "standards\n",
+            ".github/pr-size-exclude": "vendor/a.py\n",
+            "vendor/a.py": "a\n",
+        }
+    )
+
+    run()
+
+    assert "The diff leaves out 1 file that the base branch's" in capsys.readouterr().out
+
+
+def test_the_whole_diff_is_written_from_a_subdirectory(repo, capsys, monkeypatch):
+    root = repo(
+        {
+            "CODING_STANDARDS.md": "standards\n",
+            "README.md": "top\n",
+            "src/README.md": "inner\n",
+            "src/app.py": "x = 1\n",
+        }
+    )
+    monkeypatch.chdir(root / "src")
+
+    run()
+
+    diff = (root / "src/.review-rules/pr.diff").read_text()
+    for path in ("README.md", "src/README.md", "src/app.py", "CODING_STANDARDS.md"):
+        assert f"+++ b/{path}\n" in diff
