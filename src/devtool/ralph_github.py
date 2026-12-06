@@ -460,14 +460,16 @@ class GitHubAdapter:
         return None if run["conclusion"] in GREEN else run["detailsUrl"]
 
     def unaudited_merge(self) -> str | None:
-        """The commit `failed_audit` is about, when its run was refused before any step (Actions
-        couldn't run it) and nothing has audited it since: `local-ci --audit` can."""
+        """The commit `failed_audit` is about, when every run of its audit was refused before
+        any step (Actions couldn't run it) and nothing has audited it since: `local-ci --audit`
+        can. A run that got as far as a step stands, or will once it finishes."""
         found = self.deciding_audit()
-        if found is None or found[1] is None:
+        if found is None or found[1] is None or found[1]["conclusion"] in GREEN:
             return None
-        commit, run = found
-        refused = run["conclusion"] not in GREEN and not run["steps"]["totalCount"]
-        return commit["oid"] if refused else None
+        commit, _ = found
+        rollup = commit["statusCheckRollup"]
+        runs = [n for n in rollup["contexts"]["nodes"] if n.get("name") == self.audit_check]
+        return None if any(run["steps"]["totalCount"] for run in runs) else commit["oid"]
 
     def deciding_audit(self) -> tuple[dict, dict | None] | None:
         """main's newest commit with an audit result, and the run that decides it: None when

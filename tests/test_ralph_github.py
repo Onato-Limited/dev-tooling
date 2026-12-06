@@ -1044,6 +1044,8 @@ REFUSED = audit_run("FAILURE", "2026-11-27T09:00:02Z", steps=0)
         (main_history([REFUSED, audit_run("SUCCESS", "2026-11-27T09:10:00Z", run_id=10)]), None),
         (commented(main_history([REFUSED]), local_audit()), None),
         (main_history(None), None),
+        (main_history([audit_run("FAILURE", "2026-11-27T08:55:00Z", run_id=8), REFUSED]), None),
+        (main_history([REFUSED, audit_run(None, "2026-11-27T09:10:00Z", run_id=10)]), None),
     ],
     ids=[
         "refused at the head",
@@ -1053,6 +1055,8 @@ REFUSED = audit_run("FAILURE", "2026-11-27T09:00:02Z", steps=0)
         "a green re-run after it",
         "audited locally",
         "no runs",
+        "a refused re-run of a run that failed",
+        "a re-run in progress",
     ],
 )
 def test_the_unaudited_merge_is_the_newest_audited_commit_whose_run_was_refused(history, sha):
