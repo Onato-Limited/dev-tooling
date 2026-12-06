@@ -38,6 +38,20 @@ body to show.
   judgement call, never hard.
 - Skip anything a linter or another CI check already enforces.
 
+Refuse these test shapes, whatever language the tests are in. A test that can't fail is hard; the
+other shapes are judgement calls.
+
+- **Can't fail:** an assertion that holds whatever the code does, such as `assert True`, a value
+  compared with itself, or a test that only checks no exception was raised.
+- **Tests the fake:** more set-up of fakes than assertions, or a fake standing in for the very
+  code under test. Fake only what crosses a boundary the project doesn't own: the network, a
+  service's API, the clock.
+- **Name claims more:** the test's name promises behaviour its assertions don't check.
+- **Repeats another:** a test that can fail only when another test in the diff fails too.
+- **Pinned to the implementation:** assertions on internal calls or private state, where the
+  public result would show the same thing.
+- **Loose oracle:** a substring or prefix check on output whose whole text is known and short.
+
 ## Pass 2: Spec
 
 Check the diff against the issue the PR closes, and against the spec if one is listed above,
