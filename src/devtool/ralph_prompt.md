@@ -25,6 +25,9 @@ What to do:
 2. Work test first, through the issue's "Tests to write first" one at a time: write the test, see
    it fail for the expected reason, write only enough code to pass, and run the tests. Tick each
    item in the issue body once it passes. Never break code on purpose to make a test fail.
+   Write no test of these shapes; the CI review refuses them:
+
+{test_shapes}
 3. Before each commit, run the project's test, lint and coverage commands (its `CLAUDE.md` lists
    them). They must pass with zero warnings.
 4. Keep the PR to the project's size limit. If the issue won't fit, split it: make each part a

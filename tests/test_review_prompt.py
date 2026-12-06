@@ -1,6 +1,7 @@
 import io
 import os
 import subprocess
+from importlib.resources import files
 
 import pytest
 
@@ -779,3 +780,12 @@ def test_the_standards_pass_names_the_test_shapes_to_refuse(repo, capsys):
         assert shape in pass_1
     assert "A test that can't fail is hard; the other shapes are judgement calls." in pass_1
     assert "or a test that can't fail (below). Wording, clarity, any other smell" in pass_1
+
+
+def test_the_standards_pass_lists_the_shared_test_shapes(repo, capsys):
+    repo({"CODING_STANDARDS.md": "Rule 1.\n"})
+
+    run()
+
+    shapes = files("devtool").joinpath("test_shapes.md").read_text()
+    assert shapes in capsys.readouterr().out

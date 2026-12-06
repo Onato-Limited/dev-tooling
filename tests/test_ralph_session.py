@@ -3,6 +3,7 @@ import json
 import subprocess
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -835,3 +836,36 @@ def test_without_lsof_nothing_is_working_in_a_worktree(tmp_path):
     claude.run = missing
 
     assert claude.in_use(9) is None
+
+
+def test_the_default_prompt_lists_the_test_shapes_the_review_refuses(tmp_path):
+    processes = FakeProcesses(result("PR: #52"))
+    repo, claude = session(tmp_path, processes)
+    (repo / ".ralph" / "PROMPT.md").unlink()
+
+    claude.work(Issue(7, "In progress"), nothing)
+
+    prompt = processes.claude()[0][2]
+    shapes = files("devtool").joinpath("test_shapes.md").read_text()
+    assert "Write no test of these shapes; the CI review refuses them:\n\n" + shapes in prompt
+    assert "{test_shapes}" not in prompt
+    for shape in (
+        "**Can't fail:**",
+        "**Tests the fake:**",
+        "**Name claims more:**",
+        "**Repeats another:**",
+        "**Pinned to the implementation:**",
+        "**Loose oracle:**",
+    ):
+        assert shape in prompt
+
+
+def test_a_project_prompt_gets_the_test_shapes_in_place_of_its_placeholder(tmp_path):
+    processes = FakeProcesses(result("PR: #52"))
+    repo, claude = session(tmp_path, processes)
+    (repo / ".ralph" / "PROMPT.md").write_text("Issue {issue}. Avoid:\n{test_shapes}End.\n")
+
+    claude.work(Issue(7, "In progress"), nothing)
+
+    shapes = files("devtool").joinpath("test_shapes.md").read_text()
+    assert processes.claude()[0][2].startswith(f"Issue 7. Avoid:\n{shapes}End.\n")

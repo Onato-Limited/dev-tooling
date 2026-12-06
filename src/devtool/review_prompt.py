@@ -218,7 +218,10 @@ def render(
     )
     section = SKILLS_INTRO + listed + SKILLS_USE if skills else ""
     template = Template(files("devtool").joinpath("review_prompt.md").read_text())
-    return template.substitute(rules=rules, skills=section, **fields)
+    return template.substitute(rules=rules, skills=section, test_shapes=TEST_SHAPES, **fields)
+
+
+TEST_SHAPES = files("devtool").joinpath("test_shapes.md").read_text()
 
 
 def earlier_threads(repo: str, pr: int, query: Query, reviewers: tuple[str, ...]) -> str:

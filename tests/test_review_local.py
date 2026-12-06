@@ -150,7 +150,8 @@ def test_the_prompt_is_the_pr_reviews_with_the_pr_read_from_the_files(branch, cl
     tree = seen.joinpath("args").read_text().splitlines()[2]
     template = (Path(review_local.__file__).parent / "review_prompt.md").read_text()
     passes = template[template.index("## Pass 1") : template.index("## Earlier findings")]
-    assert passes in prompt
+    shapes = (Path(review_local.__file__).parent / "test_shapes.md").read_text()
+    assert passes.replace("$test_shapes", shapes) in prompt
     assert f"- `{tree}/.review-rules/CODING_STANDARDS.md`" in prompt
     assert f"`{tree}/{review_local.INPUT_DIR}/diff.patch`" in prompt
     assert "1. There is no PR yet." in prompt

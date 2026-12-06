@@ -766,8 +766,8 @@ prompt asks for them, with that marker and those headings.
 ### Prompts
 
 `.ralph/PROMPT.md` is what each session is told, with `{issue}`, `{branch}` and `{approver}`
-(your login) filled in.
-Without one the loop uses its own, which reads the project's `CLAUDE.md`. Either way the
+(your login) filled in, and `{test_shapes}` as the list of test shapes the CI review refuses.
+Without one the loop uses its own, which reads the project's `CLAUDE.md` and lists those shapes. Either way the
 session's last message must end with a `PR: #<number>` line once it has a PR, and a
 `NEEDS_HUMAN: <reason>` line when it stops for you.
 
