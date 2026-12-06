@@ -399,12 +399,12 @@ class _Loop:
         if issue is None or halt:
             # No more sessions, but the open PRs still need merging before the loop stops.
             stop = self.wait_for_merges(Stop(halt))
-            if stop == Stop(None):  # out of issues, and this run's PRs merged
-                halt = self.red_main()
-                stop = Stop(halt)
             red = (halt or "").startswith(RED_MAIN)  # getting main green comes first
             if red and stop is not None and stop != Stop(halt):
                 return Stop(f"{halt}; {stop.headline}")
+            # This run's PRs merged: main may have turned red since `halt` was read, or it wasn't.
+            if stop == Stop(halt) and not red and (found := self.red_main()):
+                return Stop(found if halt is None else f"{halt}; {found}")
             merged = stop == Stop(halt) and self.merged  # merged, not timed out
             if merged and self.improves and not red:
                 self.improve()
