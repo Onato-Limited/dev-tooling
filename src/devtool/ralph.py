@@ -117,6 +117,8 @@ class Session(Protocol):
     # `while_running` is called every POLL_SECONDS until the session ends.
     def work(self, issue: Issue, while_running: Callable[[], None]) -> Outcome: ...
     def remove(self, issue: int) -> str | None: ...  # what failed, if the worktree stays
+    def worktrees(self) -> list[int]: ...  # the issues with a worktree of the loop's
+    def in_use(self, issue: int) -> str | None: ...  # what is working in its worktree, if any
     def update(self, pr: PullRequest) -> str | None: ...  # merges main in; what failed
     def improve(self, prs: tuple[int, ...], while_running: Callable[[], None]) -> Improvement: ...
 
@@ -315,6 +317,7 @@ class _Loop:
                 self.say_start(issues, issue)
             stop = self.step(issue)
             self.prune_devices()
+            self.prune_worktrees()
             if stop is not None:
                 return self.stop_message(stop.headline)
 
@@ -364,6 +367,17 @@ class _Loop:
                 self.left_running[issue] = failed  # tried again next pass
             else:
                 self.left_running.pop(issue, None)
+
+    def prune_worktrees(self) -> None:
+        """Each closed issue's worktree goes, however its PR merged: by the owner, by auto-merge
+        while the loop was stopped, or in a run not waiting on it."""
+        for issue in self.session.worktrees():
+            if self.github.is_open(issue):
+                continue
+            if user := self.session.in_use(issue):
+                self.left_in_place[issue] = user  # tried again next pass
+            elif self.remove_worktree(issue):
+                self.left_in_place.pop(issue, None)
 
     def approve_drafts(self) -> None:
         """Once the plan is approved, drafts go to Todo; one the owner holds in Attended stays."""

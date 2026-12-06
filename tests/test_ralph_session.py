@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from devtool.ralph import POLL_SECONDS, Improvement, Issue, Outcome
+from devtool.ralph import POLL_SECONDS, Improvement, Issue, Outcome, branch_name
 from devtool.ralph_session import Bot, ClaudeSession
 from devtool.ralph_token import TokenError
 
@@ -772,3 +772,66 @@ def test_outside_local_mode_the_prompt_says_nothing_of_local_ci(tmp_path):
     claude.work(Issue(7, "In progress"), nothing)
 
     assert "local-ci" not in processes.claude()[0][2]
+
+
+def porcelain(*trees):
+    """`git worktree list --porcelain`: each (path, branch or None for detached)."""
+    blocks = []
+    for path, branch in trees:
+        tip = f"branch refs/heads/{branch}" if branch else "detached"
+        blocks.append(f"worktree {path}\nHEAD {'a' * 40}\n{tip}\n")
+    return "\n".join(blocks)
+
+
+def test_the_loops_worktrees_are_those_on_an_issues_path_and_branch(tmp_path):
+    processes = FakeProcesses()
+    repo, claude = session(tmp_path, processes)
+    processes.outputs["worktree list"] = porcelain(
+        (repo, "main"),
+        (tmp_path / "checkout-7", branch_name("someone", 7)),
+        (tmp_path / "checkout-8", "someone/8-by-hand"),
+        (tmp_path / "checkout-update-40", None),
+        (tmp_path / "elsewhere-9", branch_name("someone", 9)),
+        (tmp_path / "checkout-12", branch_name("someone", 12)),
+    )
+
+    assert claude.worktrees() == [7, 12]
+    assert processes.calls[-1][0] == ["git", "-C", str(repo), "worktree", "list", "--porcelain"]
+
+
+def test_a_worktree_list_git_refuses_is_no_worktrees(tmp_path):
+    processes = FakeProcesses()
+    _, claude = session(tmp_path, processes)
+    processes.fails = {"worktree list": subprocess.CompletedProcess([], 128, "", "fatal")}
+
+    assert claude.worktrees() == []
+
+
+def lsof(*processes):
+    """`lsof -d cwd -F pcn`: each (pid, command, cwd)."""
+    return "".join(f"p{pid}\nc{command}\nn{cwd}\n" for pid, command, cwd in processes)
+
+
+def test_a_process_whose_cwd_is_in_the_worktree_is_working_in_it(tmp_path):
+    processes = FakeProcesses()
+    _, claude = session(tmp_path, processes)
+    processes.outputs["lsof -d"] = lsof(
+        (100, "zsh", str(tmp_path / "checkout")),
+        (101, "zsh", str(tmp_path / "checkout-90")),
+        (412, "DTServiceHub", str(tmp_path / "checkout-9" / "ios")),
+    )
+
+    assert claude.in_use(9) == "DTServiceHub (pid 412) is working in it"
+    assert claude.in_use(90) == "zsh (pid 101) is working in it"
+    assert claude.in_use(7) is None
+    assert processes.calls[-1][0] == ["lsof", "-d", "cwd", "-F", "pcn"]
+
+
+def test_without_lsof_nothing_is_working_in_a_worktree(tmp_path):
+    def missing(args, **kwargs):
+        raise FileNotFoundError("lsof")
+
+    _, claude = session(tmp_path, FakeProcesses())
+    claude.run = missing
+
+    assert claude.in_use(9) is None
