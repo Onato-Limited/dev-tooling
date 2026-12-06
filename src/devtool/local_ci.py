@@ -320,6 +320,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
             (args.pr, f"the {args.pr}"),
             (args.merge, "--merge"),
             (args.plan, "--plan"),
+            (args.base, "--base"),
         ):
             if given:
                 parser.error(f"--audit audits a commit on main: drop {name}")

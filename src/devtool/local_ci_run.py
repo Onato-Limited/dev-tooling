@@ -89,7 +89,7 @@ class Forge(Protocol):
     def query(self, text: str, variables: dict) -> dict: ...
     def reviews(self, repository: str, number: int) -> list[dict]: ...
     def labels(self, repository: str, number: int) -> list[str]: ...
-    def merged_pr(self, sha: str) -> int | None: ...
+    def merged_pr(self, sha: str) -> tuple[int, str] | None: ...
     def posted_results(
         self, repository: str, number: int, head: str, login: str
     ) -> list[tuple[str, str]] | None: ...
@@ -338,14 +338,18 @@ def merge_green(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, b
         return 1
 
 
-def audit_merge(pr: PullRequest, local: dict[str, str], forge: Forge, sha: str) -> int:
+def audit_merge(
+    pr: PullRequest, local: dict[str, str], forge: Forge, sha: str, found_by: str = ""
+) -> int:
     """Audits the merge as main-audit would, which can't run when Actions can't. A clean audit
     is posted on the commit, where the Ralph loop reads it; a violation raises the alarm."""
     merged = main_audit.MergedPR(pr.number, sha, local)
     commit = main_audit.Commit(sha, forge.parents(pr.repo, sha), merged)
     violations = main_audit.audit(main_audit.Push(False, sha, [commit]), list(local))
     if violations:
-        alarm = main_audit.report(violations, f"{LOCAL_CI} --merge of PR #{pr.number}")
+        alarm = main_audit.report(
+            violations, f"{found_by or f'{LOCAL_CI} --merge'} of PR #{pr.number}"
+        )
         print(f"PR #{pr.number}: the audit run locally found:\n{alarm}")
         forge.raise_alarm(pr.repo, alarm)
         return 1
@@ -417,32 +421,45 @@ def merge_posted(number: int, forge: Forge) -> int:
     return merge_step(pr, results, forge, base)
 
 
+HAND_AUDIT = f"Audit it by hand, then post the app's `{main_audit.LOCAL_AUDIT}` comment on it."
+
+
 def audit_posted(sha: str, forge: Forge) -> int:
     """Audits a commit on main that a PR merged as some other way than `--merge` (on GitHub, say),
     with the results the app posted at the PR's merged head: what main-audit would do, when
-    Actions can't run it."""
-    number = forge.merged_pr(sha)
-    if number is None:
-        print(f"No PR merged as {sha[:7]}: only a PR's merge can be audited from its results.")
+    Actions can't run it. The checks are the ones the PR's base required before it merged."""
+    found = forge.merged_pr(sha)
+    if found is None:
+        print(f"No PR merged as {sha[:7]}: only a PR's squash can be audited. {HAND_AUDIT}")
         return 1
-    if not (found := fetched(number, forge)):
+    number, sha = found
+    if not (fetched_pr := fetched(number, forge)):
         return 1
-    pr, base = found
-    if (steps := checks_at(number, base)) is None:
+    pr, _ = fetched_pr
+    before = f"{sha}^"
+    if (steps := checks_at(number, before)) is None:
         return 1
-    results = forge.posted_results(pr.repo, number, pr.head, f"{app_slug(base)}[bot]")
+    results = forge.posted_results(pr.repo, number, pr.head, f"{app_slug(before)}[bot]")
     if results is None:
-        print(f"PR #{number} has no local-ci results at {pr.head[:7]}, the head that merged.")
+        print(
+            f"PR #{number} has no local-ci results at {pr.head[:7]}, the head that merged. "
+            f"{HAND_AUDIT}"
+        )
         return 1
     if {name for name, _ in results} != {name for name, _ in steps}:
-        print(f"{base} requires other checks than PR #{number}'s results at {pr.head[:7]} hold.")
+        print(
+            f"{before} required other checks than PR #{number}'s results at {pr.head[:7]} hold. "
+            f"{HAND_AUDIT}"
+        )
         return 1
     if failed := [f"{name}: {result}" for name, result in results if result != PASS]:
         print(
-            f"PR #{number} merged at {pr.head[:7]} without every check green: {'; '.join(failed)}."
+            f"PR #{number} merged at {pr.head[:7]} without every check green: "
+            f"{'; '.join(failed)}. {HAND_AUDIT}"
         )
         return 1
-    return audit_merge(pr, {name: "SUCCESS" for name, _ in results}, forge, sha)
+    local = {name: "SUCCESS" for name, _ in results}
+    return audit_merge(pr, local, forge, sha, f"{LOCAL_CI} --audit {sha}")
 
 
 def checks_at(number: int, base: str) -> list[tuple[str, Devtool | Shell | Unplannable]] | None:
@@ -583,12 +600,16 @@ class GhForge:
         path = f"repos/{repository}/issues/{number}/labels"
         return self._gh("api", "--paginate", path, "--jq", ".[].name").splitlines()
 
-    def merged_pr(self, sha: str) -> int | None:
-        """The PR that merged as `sha` on the default branch, if one did."""
+    def merged_pr(self, sha: str) -> tuple[int, str] | None:
+        """The PR that merged as `sha` (or a commit it starts) and the commit's full sha. A PR
+        that merged as another commit doesn't count: a rebase merge lists the PR on each of its
+        commits."""
         repo = self._gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
-        jq = "[.[] | select(.merged_at != null) | .number][0] // empty"
-        found = self._gh("api", f"repos/{repo}/commits/{sha}/pulls", "--jq", jq).strip()
-        return int(found) if found else None
+        for pr in json.loads(self._gh("api", f"repos/{repo}/commits/{sha}/pulls")):
+            merged = pr["merge_commit_sha"]
+            if merged and merged.startswith(sha):
+                return pr["number"], merged
+        return None
 
     def posted_results(
         self, repository: str, number: int, head: str, login: str
