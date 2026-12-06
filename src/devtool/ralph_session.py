@@ -204,6 +204,45 @@ class ClaudeSession:
             return None
         return self._git(["branch", "-D", branch])  # -D: a squash merge leaves it unmerged
 
+    def worktrees(self) -> list[int]:
+        """The issues with a worktree of the loop's: on the issue's path and branch."""
+        done = self.run(
+            ["git", "-C", str(self.repo), "worktree", "list", "--porcelain"],
+            capture_output=True,
+            text=True,
+        )
+        if done.returncode != 0:
+            return []
+        found = []
+        for block in done.stdout.split("\n\n"):
+            fields = dict(line.split(" ", 1) for line in block.splitlines() if " " in line)
+            path = Path(fields.get("worktree", ""))
+            number = path.name.removeprefix(f"{self.repo.name}-")
+            if path.parent != self.repo.parent or not number.isdigit():
+                continue
+            if fields.get("branch") == f"refs/heads/{self._branch(int(number))}":
+                found.append(int(number))
+        return found
+
+    def in_use(self, issue: int) -> str | None:
+        """What is working in the issue's worktree: a process whose directory is in it, such as an
+        IDE's service, would be left in a deleted directory."""
+        try:
+            done = self.run(["lsof", "-d", "cwd", "-F", "pcn"], capture_output=True, text=True)
+        except FileNotFoundError:
+            return None
+        worktree = self._worktree(issue)
+        pid = command = ""
+        for line in done.stdout.splitlines():
+            field, value = line[:1], line[1:]
+            if field == "p":
+                pid = value
+            elif field == "c":
+                command = value
+            elif field == "n" and Path(value).is_relative_to(worktree):
+                return f"{command} (pid {pid}) is working in it"
+        return None
+
     def update(self, pr: PullRequest) -> str | None:
         """Merges `main` into the PR's branch and pushes it as the bot; what failed, if it didn't.
         Not GitHub's update-branch, so that `update_hook` can resolve conflicts or add commits."""

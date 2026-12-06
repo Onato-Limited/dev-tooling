@@ -117,6 +117,8 @@ class Session(Protocol):
     # `while_running` is called every POLL_SECONDS until the session ends.
     def work(self, issue: Issue, while_running: Callable[[], None]) -> Outcome: ...
     def remove(self, issue: int) -> str | None: ...  # what failed, if the worktree stays
+    def worktrees(self) -> list[int]: ...  # the issues with a worktree of the loop's
+    def in_use(self, issue: int) -> str | None: ...  # what is working in its worktree, if any
     def update(self, pr: PullRequest) -> str | None: ...  # merges main in; what failed
     def improve(self, prs: tuple[int, ...], while_running: Callable[[], None]) -> Improvement: ...
 
@@ -315,6 +317,7 @@ class _Loop:
                 self.say_start(issues, issue)
             stop = self.step(issue)
             self.prune_devices()
+            self.prune_worktrees()
             if stop is not None:
                 return self.stop_message(stop.headline)
 
@@ -364,6 +367,15 @@ class _Loop:
                 self.left_running[issue] = failed  # tried again next pass
             else:
                 self.left_running.pop(issue, None)
+
+    def prune_worktrees(self) -> None:
+        """Each closed issue's worktree goes, however its PR merged: by the owner, by auto-merge
+        while the loop was stopped, or in a run not waiting on it."""
+        # A pending PR's worktree goes when the loop sees it merge; a stuck one is the owner's.
+        kept = {*self.pending.values(), *self.stuck}
+        for issue in self.session.worktrees():
+            if issue not in kept and not self.github.is_open(issue):
+                self.remove_worktree(issue)
 
     def approve_drafts(self) -> None:
         """Once the plan is approved, drafts go to Todo; one the owner holds in Attended stays."""
@@ -693,10 +705,15 @@ class _Loop:
         self.pending[pr] = issue
 
     def remove_worktree(self, issue: int) -> bool:
-        """Whether the issue's worktree and branch are gone; what kept them is reported."""
-        if failed := self.session.remove(issue):
+        """Whether the issue's worktree and branch are gone; what kept them is said once and listed
+        at the stop, and the next pass tries again."""
+        failed = self.session.in_use(issue) or self.session.remove(issue)
+        if failed:
+            if self.left_in_place.get(issue) != failed:
+                self.say(f"Left #{issue}'s worktree in place: {failed}")
             self.left_in_place[issue] = failed
             return False
+        self.left_in_place.pop(issue, None)
         return True
 
     def move_closed_to_done(self, issues: list[Issue]) -> None:

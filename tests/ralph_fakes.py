@@ -138,6 +138,8 @@ class FakeSession:
         self.status_at_start = []
         self.removed = []
         self.removal_fails = {}  # issue → what failed
+        self.trees = []  # the issues with a worktree, from an earlier run or this one
+        self.busy = {}  # issue → what is working in its worktree
         self.while_running = {}  # issue → what happens on GitHub while its session runs
         self.update_fails = {}  # PR → why it couldn't be brought up to date
         # issue → the PRs updated by the time its session ended; "improve" → one list per run
@@ -149,7 +151,16 @@ class FakeSession:
 
     def remove(self, issue):
         self.removed.append(issue)
-        return self.removal_fails.get(issue)
+        if failed := self.removal_fails.get(issue):
+            return failed
+        self.trees = [n for n in self.trees if n != issue]
+        return None
+
+    def worktrees(self):
+        return list(self.trees)
+
+    def in_use(self, issue):
+        return self.busy.get(issue)
 
     def update(self, pr):
         if failed := self.update_fails.get(pr.number):
@@ -171,6 +182,8 @@ class FakeSession:
 
     def work(self, issue, while_running):
         self.worked.append(issue.number)
+        if issue.number not in self.trees:  # a session leaves its worktree, as the real one does
+            self.trees.append(issue.number)
         self.status_at_start.append(self.github.issues[issue.number].status)
         self.while_running.get(issue.number, lambda: None)()
         while_running()

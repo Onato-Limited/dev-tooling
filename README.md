@@ -649,6 +649,12 @@ once.
 It won't start while `main`'s latest `audit_check` run is red or a `policy-violation` issue is
 open (see [Main audit](#main-audit)); that stop reads `Ralph loop stopped: NEEDS_HUMAN: …`.
 
+After every pass the loop removes the worktree and branch of each closed issue, however its PR
+merged: by you, by auto-merge while the loop was stopped, or in another run. It keeps the
+worktree of an issue it moved to In review this run, for you to look at. Whenever it removes a
+worktree, one with changes or one a process is working in (an IDE's service, a shell) stays: the
+loop says so once, lists it under `Worktrees left in place` with why, and tries again next pass.
+
 While it runs, the loop prints a line to its terminal for each step, starting with the time:
 its start (how many issues are left, and the next), each session's start (the issue's title,
 its log and its worktree), each PR opened and merged (with the minutes since its session
