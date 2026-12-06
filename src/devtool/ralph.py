@@ -108,7 +108,7 @@ class GitHub(ReadsBoard, Protocol):
     # The owner's newest comment on the PR since its brief was last edited, by its ID.
     def owner_comment(self, pr: int) -> int | None: ...
     def failed_audit(self) -> str | None: ...  # main's latest audit run's URL, if it is red
-    def unaudited_merge(self) -> str | None: ...  # its commit, if Actions refused the run
+    def unaudited_merges(self) -> list[str]: ...  # those Actions refused, oldest first
     def policy_violations(self) -> list[int]: ...  # the open policy-violation issues
 
 
@@ -209,7 +209,7 @@ def run(
     devices: Devices,
     say: Callable[[str], None] = lambda _: None,
     local_ci: Callable[[int, bool], None] | None = None,
-    local_audit: Callable[[str], None] | None = None,
+    local_audit: Callable[[str], bool] | None = None,
 ) -> str:
     loop = _Loop(
         milestone,
@@ -283,7 +283,7 @@ class _Loop:
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
     # `local-ci --audit` on a commit of main, in-process. None outside local mode.
-    local_audit: Callable[[str], None] | None = None
+    local_audit: Callable[[str], bool] | None = None  # True if it posted the audit
     last_local_run: dict[int, tuple[str, float]] = field(default_factory=dict)  # PR → head, when
     sent_back: dict[int, str] = field(default_factory=dict)  # PR → the failed head sent back
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
@@ -331,8 +331,12 @@ class _Loop:
         """Why `main` can't be trusted: it took a push that bypassed the policy."""
         holds = []
         url = self.github.failed_audit()
-        if url and self.local_audit and (sha := self.github.unaudited_merge()):
-            self.local_audit(sha)
+        if url and self.local_audit and (merges := self.github.unaudited_merges()):
+            # Oldest first, stopping at one it can't audit: the gate reads main's newest audit,
+            # so a newer one audited would hide it.
+            for sha in merges:
+                if not self.local_audit(sha):
+                    break
             url = self.github.failed_audit()
         if url:
             # Most violations fail the same way on a re-run; a newer green run is what lifts it.

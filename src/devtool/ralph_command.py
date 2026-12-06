@@ -36,7 +36,7 @@ class Parts:
     preflight: Callable[[], object] = lambda: None
     say: Callable[[str], None] = lambda _: None  # a progress line for the terminal
     local_ci: Callable[[int, bool], None] | None = None  # in local mode: PR, merge step only
-    local_audit: Callable[[str], None] | None = None  # in local mode: a commit of main
+    local_audit: Callable[[str], bool] | None = None  # in local mode: a commit of main
 
 
 class NoDevices:
@@ -131,15 +131,17 @@ def local_runner(repo: Path, say: Callable[[str], None]) -> Callable[[int, bool]
     return runner
 
 
-def local_auditor(repo: Path, say: Callable[[str], None]) -> Callable[[str], None]:
-    """`local-ci --audit` on a commit of main, in this process; what GitHub refuses is said."""
+def local_auditor(repo: Path, say: Callable[[str], None]) -> Callable[[str], bool]:
+    """`local-ci --audit` on a commit of main, in this process: whether it posted the audit.
+    What GitHub refuses is said."""
     forge = local_ci_run.GhForge(root=repo)
 
-    def audit(sha: str) -> None:
+    def audit(sha: str) -> bool:
         try:
-            local_ci_run.audit_posted(sha, forge)
+            return local_ci_run.audit_posted(sha, forge) == 0
         except (GitHubError, LocalCiGitHubError, QueryError, TokenError, ConfigError) as error:
             say(f"{sha[:7]}: local-ci --audit couldn't run: {error}")
+            return False
 
     return audit
 

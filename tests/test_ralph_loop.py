@@ -2081,40 +2081,44 @@ def test_a_sent_back_pr_whose_local_runs_failed_three_times_stops_as_stuck():
 
 
 AUDIT_RUN = "https://github.com/owner/repo/actions/runs/9"
+OLDER, NEWER = "0ld" * 13 + "0", "5ca1ab1e" * 5
 
 
-def refused_audit(github):
-    """main's newest audit run refused by Actions, on the merge `5ca1ab1e…`."""
+def refused_audits(github):
+    """main's two newest merges, each with its audit run refused by Actions."""
     github.audit_failed = AUDIT_RUN
-    github.unaudited = "5ca1ab1e" * 5
+    github.unaudited = [OLDER, NEWER]
 
 
-def test_a_merge_whose_audit_actions_refused_is_audited_locally_and_the_loop_starts():
+def test_merges_whose_audits_actions_refused_are_audited_locally_and_the_loop_starts():
     github = FakeGitHub([Issue(7, TODO)])
-    refused_audit(github)
+    refused_audits(github)
     audited = []
 
     def audit(sha):
         audited.append(sha)
-        github.audit_failed = None
+        if sha == NEWER:
+            github.audit_failed = None
+        return True
 
     session = FakeSession(github, {7: merged_run(40)})
 
     loop(github, session, local_audit=audit)
 
-    assert audited == ["5ca1ab1e" * 5]
+    assert audited == [OLDER, NEWER]
     assert session.worked == [7]
 
 
-def test_a_merge_the_local_audit_refuses_still_stops_the_loop():
+def test_a_merge_the_local_audit_refuses_stops_the_loop_before_any_newer_one_is_audited():
+    # Auditing the newer one would hide the older one: the gate reads main's newest audit.
     github = FakeGitHub([Issue(7, TODO)])
-    refused_audit(github)
+    refused_audits(github)
     audited = []
     session = FakeSession(github, {7: merged_run(40)})
 
-    stop = loop(github, session, local_audit=audited.append)
+    stop = loop(github, session, local_audit=lambda sha: audited.append(sha) or False)
 
-    assert audited == ["5ca1ab1e" * 5]
+    assert audited == [OLDER]
     assert session.worked == []
     assert stop.startswith(
         f"Ralph loop stopped: NEEDS_HUMAN: main's latest audit failed: {AUDIT_RUN}."

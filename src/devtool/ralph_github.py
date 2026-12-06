@@ -3,7 +3,7 @@
 import json
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from devtool import brief, main_audit
 from devtool.gates import approved_by, approved_by_review
@@ -459,21 +459,29 @@ class GitHubAdapter:
         run = found[1]
         return None if run["conclusion"] in GREEN else run["detailsUrl"]
 
-    def unaudited_merge(self) -> str | None:
-        """The commit `failed_audit` is about, when every run of its audit was refused before
-        any step (Actions couldn't run it) and nothing has audited it since: `local-ci --audit`
-        can. A run that got as far as a step stands, or will once it finishes."""
-        found = self.deciding_audit()
-        if found is None or found[1] is None or found[1]["conclusion"] in GREEN:
-            return None
-        commit, _ = found
-        rollup = commit["statusCheckRollup"]
-        runs = [n for n in rollup["contexts"]["nodes"] if n.get("name") == self.audit_check]
-        return None if any(run["steps"]["totalCount"] for run in runs) else commit["oid"]
+    def unaudited_merges(self) -> list[str]:
+        """main's commits, oldest first, back to its newest real audit result, whose audit runs
+        Actions all refused before any step: `local-ci --audit` can audit them. A run that got
+        as far as a step stands, or will once it finishes, and so does the app's comment."""
+        found = []
+        for commit, run in self.audit_results():
+            if run is None or run["conclusion"] in GREEN:
+                break
+            nodes = commit["statusCheckRollup"]["contexts"]["nodes"]
+            runs = [n for n in nodes if n.get("name") == self.audit_check]
+            if any(run["steps"]["totalCount"] for run in runs):
+                break
+            found.append(commit["oid"])
+        return found[::-1]
 
     def deciding_audit(self) -> tuple[dict, dict | None] | None:
         """main's newest commit with an audit result, and the run that decides it: None when
         the app's local audit does."""
+        return next(self.audit_results(), None)
+
+    def audit_results(self) -> Iterator[tuple[dict, dict | None]]:
+        """main's commits that have an audit result, newest first, each with the run that
+        decides it: None when the app's local audit does."""
         data = self._graphql(MAIN_AUDIT_QUERY, owner=self.owner, repo=self.repo)
         for commit in data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]:
             rollup = commit["statusCheckRollup"]
@@ -485,10 +493,9 @@ class GitHubAdapter:
                 done = [run for run in done if run["steps"]["totalCount"]]
             newest = max(done, key=lambda run: run["startedAt"], default=None)
             if local and (newest is None or max(local) > newest["startedAt"]):
-                return commit, None
-            if newest:
-                return commit, newest
-        return None
+                yield commit, None
+            elif newest:
+                yield commit, newest
 
     def by_app(self, comment: dict, heading: str) -> bool:
         """The app's comment under `heading`. GraphQL names a bot without REST's `[bot]`, so a

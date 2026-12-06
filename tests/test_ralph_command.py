@@ -455,14 +455,16 @@ def test_only_local_mode_hands_the_loop_a_local_audit(tmp_path):
     assert callable(local_parts(tmp_path).local_audit)
 
 
-def test_the_local_audit_runs_local_ci_audit_on_the_commit(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("status", "posted"), [(0, True), (1, False)])
+def test_the_local_audit_runs_local_ci_audit_and_says_if_it_posted(
+    tmp_path, monkeypatch, status, posted
+):
     seen = []
     monkeypatch.setattr(
-        local_ci_run, "audit_posted", lambda sha, forge: seen.append((sha, forge.root))
+        local_ci_run, "audit_posted", lambda sha, forge: seen.append((sha, forge.root)) or status
     )
 
-    local_parts(tmp_path).local_audit("5ca1ab1e")
-
+    assert local_parts(tmp_path).local_audit("5ca1ab1e") is posted
     assert seen == [("5ca1ab1e", tmp_path)]
 
 
@@ -482,7 +484,7 @@ def test_a_local_audit_github_refuses_says_so(tmp_path, monkeypatch, capsys, err
 
     monkeypatch.setattr(local_ci_run, "audit_posted", refused)
 
-    local_parts(tmp_path).local_audit("5ca1ab1e" * 5)
+    assert local_parts(tmp_path).local_audit("5ca1ab1e" * 5) is False
 
     out = capsys.readouterr().out
     assert re.search(r"\d\d:\d\d 5ca1ab1: local-ci --audit couldn't run: HTTP 502\n", out)

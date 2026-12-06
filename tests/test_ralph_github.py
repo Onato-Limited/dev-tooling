@@ -1034,22 +1034,40 @@ def test_without_local_ci_no_local_result_is_read():
 REFUSED = audit_run("FAILURE", "2026-11-27T09:00:02Z", steps=0)
 
 
+def audited_locally(history, i):
+    """`history` with the app's local audit comment on commit `i`."""
+    nodes = history["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]
+    nodes[i]["comments"] = {"nodes": [local_audit()]}
+    return history
+
+
 @pytest.mark.parametrize(
-    ("history", "sha"),
+    ("history", "shas"),
     [
-        (main_history([REFUSED]), main_sha(0)),
-        (main_history(None, [REFUSED]), main_sha(1)),
-        (main_history([audit_run("FAILURE")]), None),
-        (main_history([audit_run("SUCCESS")]), None),
-        (main_history([REFUSED, audit_run("SUCCESS", "2026-11-27T09:10:00Z", run_id=10)]), None),
-        (commented(main_history([REFUSED]), local_audit()), None),
-        (main_history(None), None),
-        (main_history([audit_run("FAILURE", "2026-11-27T08:55:00Z", run_id=8), REFUSED]), None),
-        (main_history([REFUSED, audit_run(None, "2026-11-27T09:10:00Z", run_id=10)]), None),
+        (main_history([REFUSED]), [main_sha(0)]),
+        (main_history(None, [REFUSED]), [main_sha(1)]),
+        (
+            main_history([REFUSED], [REFUSED], None, [REFUSED]),
+            [main_sha(3), main_sha(1), main_sha(0)],
+        ),
+        (main_history([REFUSED], [audit_run("SUCCESS")], [REFUSED]), [main_sha(0)]),
+        (main_history([REFUSED], [audit_run("FAILURE")], [REFUSED]), [main_sha(0)]),
+        (audited_locally(main_history([REFUSED], [REFUSED], [REFUSED]), 1), [main_sha(0)]),
+        (main_history([audit_run("FAILURE")]), []),
+        (main_history([audit_run("SUCCESS")]), []),
+        (main_history([REFUSED, audit_run("SUCCESS", "2026-11-27T09:10:00Z", run_id=10)]), []),
+        (commented(main_history([REFUSED]), local_audit()), []),
+        (main_history(None), []),
+        (main_history([audit_run("FAILURE", "2026-11-27T08:55:00Z", run_id=8), REFUSED]), []),
+        (main_history([REFUSED, audit_run(None, "2026-11-27T09:10:00Z", run_id=10)]), []),
     ],
     ids=[
         "refused at the head",
         "refused, before a commit with no run",
+        "three refused merges, oldest first",
+        "back to a green audit",
+        "back to an audit that ran and failed",
+        "back to a local audit",
         "ran and failed",
         "green",
         "a green re-run after it",
@@ -1059,8 +1077,8 @@ REFUSED = audit_run("FAILURE", "2026-11-27T09:00:02Z", steps=0)
         "a re-run in progress",
     ],
 )
-def test_the_unaudited_merge_is_the_newest_audited_commit_whose_run_was_refused(history, sha):
+def test_the_unaudited_merges_are_mains_refused_audits_back_to_a_real_result(history, shas):
     gh = FakeGh(history)
 
-    assert adapter(gh).unaudited_merge() == sha
+    assert adapter(gh).unaudited_merges() == shas
     assert " oid" in sent_query(gh.calls[0])

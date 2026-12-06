@@ -570,8 +570,9 @@ uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool ralph --m
   app's `## Checks run locally` comments, one per head), not its check runs, which all fail.
   Whatever the flag, the start gate counts a merge commit with the app's `## Audit run locally`
   comment, from `local-ci --merge`, as audited. With the flag, a merge you made on GitHub, whose
-  audit run Actions refused, doesn't stop the loop: it runs `local-ci --audit` on that commit
-  first, and starts if the audit comment was posted.
+  audit run Actions refused, doesn't stop the loop. It runs `local-ci --audit` on each such
+  merge back to main's newest real audit result, oldest first, and starts if they were all
+  audited. The first one it can't audit stops it, before any newer one, so the gate still holds.
 
 A sub-issue of the milestone with no status on the board, such as one a session split off, is
 moved to Todo, so it is taken; a drafted one still waits for `plan-approved`.
