@@ -46,6 +46,15 @@ def test_ghforge_reads_the_pr_its_repository_and_who_is_running_it_through_gh():
     assert forge.viewer() == "owner"
 
 
+def test_in_a_ralph_session_no_one_is_running_it_but_the_app(monkeypatch):
+    # The session acts as the app, and GitHub refuses `gh api user` to an installation token.
+    monkeypatch.setenv("RALPH_TOKEN_FILE", "/private/token")
+    gh = FakeGh({}, fail="Resource not accessible by integration (HTTP 403)")
+
+    assert GhForge(run=gh).viewer() is None
+    assert gh.calls == []
+
+
 def test_ghforge_raises_what_gh_said():
     with pytest.raises(GitHubError, match="no pull requests found"):
         GhForge(run=FakeGh({}, fail="no pull requests found")).pull(7)

@@ -230,6 +230,25 @@ def test_the_ralph_apps_prs_are_run(caller, tmp_path, capsys):
     assert run_local_ci(forge, tmp_path) == 0
 
 
+def test_in_a_ralph_session_the_ralph_apps_prs_are_run(caller, tmp_path):
+    files = checks('build = "true"\n', "build\n") | {".ralph/config": "app_slug = loop-app\n"}
+    forge = caller(files, author="app/loop-app")
+    forge.viewer = lambda: None
+
+    assert run_local_ci(forge, tmp_path) == 0
+
+
+def test_in_a_ralph_session_a_persons_pr_is_refused(caller, tmp_path, capsys):
+    files = checks('build = "true"\n', "build\n") | {".ralph/config": "app_slug = loop-app\n"}
+    forge = caller(files, author="owner")
+    forge.viewer = lambda: None
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert capsys.readouterr().out == (
+        "PR #7 is by owner. local-ci in a Ralph session runs only the Ralph app's PRs.\n"
+    )
+
+
 def test_a_local_ci_toml_command_sees_no_github_token(caller, tmp_path, monkeypatch):
     monkeypatch.setenv("GH_TOKEN", "ghs_secret")
     monkeypatch.setenv("GITHUB_TOKEN", "ghs_secret")

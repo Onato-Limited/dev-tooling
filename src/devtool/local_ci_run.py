@@ -84,7 +84,7 @@ class PullRequest:
 
 class Forge(Protocol):
     def pull(self, number: int) -> PullRequest: ...
-    def viewer(self) -> str: ...
+    def viewer(self) -> str | None: ...
     def fetch(self, repository: str, path: str, ref: str) -> str: ...
     def query(self, text: str, variables: dict) -> dict: ...
     def reviews(self, repository: str, number: int) -> list[dict]: ...
@@ -219,10 +219,11 @@ RUNNERS: dict[str, Runner] = {
 }
 
 
-def authors(viewer: str, ref: str) -> set[str]:
-    """Who local-ci runs PRs by: the person running it, and the Ralph app if there is one."""
+def authors(viewer: str | None, ref: str) -> set[str]:
+    """Who local-ci runs PRs by: the person running it, if any, and the Ralph app if there is
+    one."""
     slug = app_slug(ref)
-    return {viewer} | ({f"app/{slug}"} if slug else set())
+    return ({viewer} if viewer else set()) | ({f"app/{slug}"} if slug else set())
 
 
 def is_threads(item: tuple) -> bool:
@@ -368,7 +369,14 @@ def fetched(number: int, forge: Forge) -> tuple[PullRequest, str] | None:
         print(f"Can't fetch PR #{number} from origin: {error.stderr.decode().strip()}")
         return None
     base = f"origin/{pr.base}"
-    allowed = authors(forge.viewer(), base)
+    viewer = forge.viewer()
+    allowed = authors(viewer, base)
+    if pr.author not in allowed and viewer is None:
+        print(
+            f"PR #{number} is by {pr.author}. local-ci in a Ralph session runs only the Ralph "
+            "app's PRs."
+        )
+        return None
     if pr.author not in allowed:
         people = " or ".join(sorted(name for name in allowed if not name.startswith("app/")))
         print(
@@ -483,7 +491,11 @@ class GhForge:
             found["body"],
         )
 
-    def viewer(self) -> str:
+    def viewer(self) -> str | None:
+        """Who is running local-ci. None in a Ralph session, which acts as the app: GitHub
+        refuses `user` to an installation token."""
+        if os.environ.get("RALPH_TOKEN_FILE"):
+            return None
         return self._gh("api", "user", "-q", ".login").strip()
 
     def fetch(self, repository: str, path: str, ref: str) -> str:
@@ -595,4 +607,6 @@ class GhForge:
         def rest(method: str, path: str, fields: dict | None = None) -> dict:
             return json.loads(self._as_app(method, path, fields or {}))
 
-        print(main_audit.raise_alarm(repository, alarm, self.viewer(), rest, main_audit.AUDIT))
+        print(
+            main_audit.raise_alarm(repository, alarm, self.viewer() or "", rest, main_audit.AUDIT)
+        )
