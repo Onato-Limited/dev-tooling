@@ -90,6 +90,7 @@ class Forge(Protocol):
     def reviews(self, repository: str, number: int) -> list[dict]: ...
     def labels(self, repository: str, number: int) -> list[str]: ...
     def merged_pr(self, sha: str) -> tuple[int, str] | None: ...
+    def pr_numbers(self, sha: str) -> set[int]: ...
     def posted_results(
         self, repository: str, number: int, head: str, login: str
     ) -> list[tuple[str, str]] | None: ...
@@ -339,13 +340,21 @@ def merge_green(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, b
 
 
 def audit_merge(
-    pr: PullRequest, local: dict[str, str], forge: Forge, sha: str, found_by: str = ""
+    pr: PullRequest,
+    local: dict[str, str],
+    forge: Forge,
+    sha: str,
+    found_by: str = "",
+    earlier: str | None = None,
 ) -> int:
-    """Audits the merge as main-audit would, which can't run when Actions can't. A clean audit
-    is posted on the commit, where the Ralph loop reads it; a violation raises the alarm."""
+    """Audits the merge as main-audit would, which can't run when Actions can't. `earlier` is
+    the commit before `sha` when the same PR's commits put it there. A clean audit is posted on
+    the commit, where the Ralph loop reads it; a violation raises the alarm."""
     merged = main_audit.MergedPR(pr.number, sha, local)
-    commit = main_audit.Commit(sha, forge.parents(pr.repo, sha), merged)
-    violations = main_audit.audit(main_audit.Push(False, sha, [commit]), list(local))
+    commits = [main_audit.Commit(sha, forge.parents(pr.repo, sha), merged)]
+    if earlier:
+        commits.insert(0, main_audit.Commit(earlier, 1, merged))
+    violations = main_audit.audit(main_audit.Push(False, sha, commits), list(local))
     if violations:
         alarm = main_audit.report(
             violations, f"{found_by or f'{LOCAL_CI} --merge'} of PR #{pr.number}"
@@ -459,7 +468,13 @@ def audit_posted(sha: str, forge: Forge) -> int:
         )
         return 1
     local = {name: "SUCCESS" for name, _ in results}
-    return audit_merge(pr, local, forge, sha, f"{LOCAL_CI} --audit {sha}")
+    # A rebase merge's last commit is the PR's merge_commit_sha too: only the commit before it,
+    # if it's the same PR's, tells it from a squash.
+    parent = subprocess.run(
+        ["git", "rev-parse", before], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    earlier = parent if number in forge.pr_numbers(parent) else None
+    return audit_merge(pr, local, forge, sha, f"{LOCAL_CI} --audit {sha}", earlier)
 
 
 def checks_at(number: int, base: str) -> list[tuple[str, Devtool | Shell | Unplannable]] | None:
@@ -610,6 +625,12 @@ class GhForge:
             if merged and merged.startswith(sha):
                 return pr["number"], merged
         return None
+
+    def pr_numbers(self, sha: str) -> set[int]:
+        """Every PR GitHub lists `sha` in."""
+        repo = self._gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+        found = self._gh("api", f"repos/{repo}/commits/{sha}/pulls", "--jq", ".[].number")
+        return {int(number) for number in found.split()}
 
     def posted_results(
         self, repository: str, number: int, head: str, login: str

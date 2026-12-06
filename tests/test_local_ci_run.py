@@ -68,10 +68,14 @@ class FakeForge:
         self.alarms = []
         self.refuse = {}  # an error a merge step raises, by the step's name
         self.merged_as = {}  # a commit on main → the PR that merged as it
+        self.listed = {}  # a commit → every PR GitHub lists it in
 
     def merged_pr(self, sha):
         found = ((number, full) for full, number in self.merged_as.items() if full.startswith(sha))
         return next(found, None)
+
+    def pr_numbers(self, sha):
+        return self.listed.get(sha, set())
 
     def posted_results(self, repository, number, head, login):
         self.asked_for.append((repository, number, head, login))
@@ -1537,3 +1541,25 @@ def test_a_merge_whose_base_required_no_checks_isnt_audited(caller, tmp_path, ca
     assert forge.commit_comments == []
     assert forge.asked_for == []
     assert f"No .github/required-checks at {sha}^" in capsys.readouterr().out
+
+
+def test_a_rebase_merge_of_several_commits_raises_the_alarm(caller, tmp_path):
+    forge = caller(GREEN | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, ("build", "pass"))
+    earlier = git(tmp_path / "origin", "rev-parse", f"{sha}^")
+    forge.listed[earlier] = {3, 7}
+
+    assert audit_posted(sha, forge) == 1
+    assert forge.commit_comments == []
+    [(_, alarm)] = forge.alarms
+    assert f"#7 was rebase-merged: it merged as {sha}, not as this commit" in alarm
+    assert f"Run: devtool local-ci --audit {sha} of PR #7" in alarm
+
+
+def test_a_squash_after_another_prs_commit_is_audited(caller, tmp_path):
+    forge = caller(GREEN | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, ("build", "pass"))
+    forge.listed[git(tmp_path / "origin", "rev-parse", f"{sha}^")] = {3}
+
+    assert audit_posted(sha, forge) == 0
+    assert forge.alarms == []

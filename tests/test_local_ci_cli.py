@@ -494,3 +494,10 @@ def test_an_audit_github_cant_read_fails_with_its_message(monkeypatch, capsys):
 
     assert local_ci.main(["--audit", "5ca1ab1e"]) == 1
     assert capsys.readouterr().out == "Can't audit 5ca1ab1: gh repo view: no access\n"
+
+
+def test_ghforge_lists_every_pr_a_commit_is_in():
+    gh = FakeGh({"repo view": "o/r\n", f"api repos/o/r/commits/{SHA}/pulls": "3\n7\n"})
+
+    assert GhForge(run=gh).pr_numbers(SHA) == {3, 7}
+    assert gh.calls[-1][-2:] == ["--jq", ".[].number"]
