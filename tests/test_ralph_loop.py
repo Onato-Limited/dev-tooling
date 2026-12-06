@@ -2136,3 +2136,19 @@ def test_an_audit_that_ran_and_failed_isnt_audited_locally():
 
     assert audited == []
     assert stop.startswith("Ralph loop stopped: NEEDS_HUMAN: main's latest audit failed")
+
+
+def test_a_gate_still_red_after_every_local_audit_posted_still_stops_the_loop():
+    # The comment may not be in the next read yet, or a re-run with a step may have failed since.
+    github = FakeGitHub([Issue(7, TODO)])
+    refused_audits(github)
+    audited = []
+    session = FakeSession(github, {7: merged_run(40)})
+
+    stop = loop(github, session, local_audit=lambda sha: audited.append(sha) or True)
+
+    assert audited == [OLDER, NEWER]
+    assert session.worked == []
+    assert stop.startswith(
+        f"Ralph loop stopped: NEEDS_HUMAN: main's latest audit failed: {AUDIT_RUN}."
+    )
