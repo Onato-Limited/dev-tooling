@@ -791,7 +791,7 @@ def test_the_loops_worktrees_are_those_on_an_issues_path_and_branch(tmp_path):
         (tmp_path / "checkout-7", branch_name("someone", 7)),
         (tmp_path / "checkout-8", "someone/8-by-hand"),
         (tmp_path / "checkout-update-40", None),
-        (tmp_path / "elsewhere-9", branch_name("someone", 9)),
+        (tmp_path / "elsewhere" / "checkout-9", branch_name("someone", 9)),
         (tmp_path / "checkout-12", branch_name("someone", 12)),
     )
 
