@@ -44,7 +44,7 @@ from devtool.local_ci import (
 )
 from devtool.local_ci_review import OffTheDiff, run_review
 from devtool.merge_decision import PullRequest as MergeView
-from devtool.merge_decision import UpdateBranch, Wait, merge_decision
+from devtool.merge_decision import UpdateBranch, Wait, merge_blockers, merge_decision
 from devtool.merge_when_green import GitHubError
 from devtool.ralph_config import ConfigError
 from devtool.ralph_token import TokenError
@@ -409,6 +409,23 @@ def fetched(number: int, forge: Forge) -> tuple[PullRequest, str] | None:
     return pr, base
 
 
+def mergeable(pr: PullRequest, forge: Forge, base: str) -> bool:
+    """Whether nothing but its checks keeps the PR from merging, so a run doesn't spend its
+    checks on a PR that would wait. Each thing that does is listed."""
+    try:
+        blockers = merge_blockers(forge.merge_view(pr.repo, pr.number), retro_required(base))
+    except (GitHubError, QueryError) as error:
+        print(
+            f"Can't read PR #{pr.number}'s merge state, so no check is run: {error}\n"
+            f"{merge_when_green.REFUSED_FIX}"
+        )
+        return False
+    if blockers:
+        print(f"PR #{pr.number} can't merge, so no check is run:")
+        print("".join(f"- {blocker}\n" for blocker in blockers), end="")
+    return not blockers
+
+
 def merge_step(pr: PullRequest, results: list[tuple[str, str]], forge: Forge, base: str) -> int:
     try:
         return merge_green(pr, results, forge, base)
@@ -513,6 +530,8 @@ def run(number: int, forge: Forge, logs: Path = LOGS, merge: bool = False) -> in
             f"Can't post the results to PR #{number}, and they count only once posted, so no "
             f"check is run: {error}"
         )
+        return 1
+    if merge and not mergeable(pr, forge, base):
         return 1
     print(f"PR #{number} at {pr.head[:7]}, with devtool {version('devtool')}")
     with tempfile.TemporaryDirectory() as scratch:

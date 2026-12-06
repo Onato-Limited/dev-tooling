@@ -1,6 +1,16 @@
 from dataclasses import replace
 
-from devtool.merge_decision import LABEL, Merge, PullRequest, UpdateBranch, Wait, merge_decision
+import pytest
+
+from devtool.merge_decision import (
+    LABEL,
+    Merge,
+    PullRequest,
+    UpdateBranch,
+    Wait,
+    merge_blockers,
+    merge_decision,
+)
 
 REQUIRED = ["lint", "policy / size"]
 
@@ -98,3 +108,52 @@ def test_behind_the_base_updates_the_branch_at_the_head_it_checked():
     decision = merge_decision(green_pr(behind=True), REQUIRED, retro_required=False)
 
     assert decision == UpdateBranch(sha="abc123")
+
+
+def test_every_blocker_the_checks_dont_decide_is_listed_in_the_order_they_are_waited_on():
+    pr = green_pr(
+        labels=[], draft=True, blocking_threads=2, mergeable="CONFLICTING", checks={}, behind=True
+    )
+
+    assert merge_blockers(pr, retro_required=True) == [
+        "no `merge-when-green` label",
+        "a draft; mark it ready for review",
+        "2 blocking review threads",
+        "no `## Retro notes` comment",
+        "conflicts with the base branch; resolve them and push",
+    ]
+
+
+def test_a_pr_only_behind_or_still_being_worked_out_has_no_blocker():
+    assert merge_blockers(green_pr(behind=True, checks={}), retro_required=False) == []
+    assert merge_blockers(green_pr(mergeable="UNKNOWN"), retro_required=False) == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"labels": []},
+        {"draft": True},
+        {"blocking_threads": 1},
+        {"comments": ["no notes"]},
+        {"mergeable": "CONFLICTING"},
+    ],
+)
+def test_with_its_checks_green_a_pr_waits_on_its_first_blocker(changes):
+    pr = green_pr(**changes)
+
+    first = merge_blockers(pr, retro_required=True)[0]
+    assert merge_decision(pr, REQUIRED, retro_required=True) == Wait(first)
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"labels": []}, "no `merge-when-green` label"),
+        ({"draft": True}, "a draft; mark it ready for review"),
+    ],
+)
+def test_a_pr_not_up_for_merging_says_so_before_its_red_checks(changes, reason):
+    pr = green_pr(checks={"lint": "FAILURE"}, blocking_threads=1, **changes)
+
+    assert merge_decision(pr, REQUIRED, retro_required=False) == Wait(reason)

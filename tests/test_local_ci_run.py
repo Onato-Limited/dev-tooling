@@ -1219,7 +1219,7 @@ def test_a_pr_without_the_label_waits_saying_why(caller, tmp_path, capsys):
 
     assert merge_local_ci(forge, tmp_path) == 1
     assert forge.merged == []
-    assert "PR #7 waits: no `merge-when-green` label\n" in capsys.readouterr().out
+    assert "- no `merge-when-green` label\n" in capsys.readouterr().out
 
 
 def test_retro_notes_are_waited_for_when_the_callers_merge_when_green_asks(
@@ -1233,7 +1233,7 @@ def test_retro_notes_are_waited_for_when_the_callers_merge_when_green_asks(
     forge = on_github(caller(GREEN | {".github/workflows/merge.yml": workflow}))
 
     assert merge_local_ci(forge, tmp_path) == 1
-    assert "PR #7 waits: no `## Retro notes` comment\n" in capsys.readouterr().out
+    assert "- no `## Retro notes` comment\n" in capsys.readouterr().out
 
 
 def test_without_merge_nothing_is_merged(caller, tmp_path):
@@ -1261,7 +1261,7 @@ def test_retro_notes_arent_waited_for_when_the_callers_merge_when_green_doesnt_a
 
 @pytest.mark.parametrize(
     ("step", "error"),
-    [("merge_view", QueryError("rate limited")), ("merge", GitHubError("HTTP 403"))],
+    [("merge", GitHubError("HTTP 403"))],
 )
 def test_github_refusing_the_merge_step_says_the_checks_ran_and_what_github_said(
     caller, tmp_path, capsys, step, error
@@ -1586,3 +1586,44 @@ def test_size_counts_a_file_the_pr_marks_as_binary(caller, tmp_path, capsys):
     run_local_ci(forge, tmp_path)
 
     assert "call / size: fail\n" in capsys.readouterr().out
+
+
+def test_merge_lists_every_blocker_and_runs_no_check_when_any_is_there(caller, tmp_path, capsys):
+    workflow = (
+        "on: [workflow_run]\njobs:\n  merge:\n"
+        "    uses: Onato-Limited/dev-tooling/.github/workflows/merge-when-green.yml@v2\n"
+        "    with:\n      require-retro-notes: true\n"
+    )
+    files = checks('build = "touch ../ran"\n', "build\n") | {
+        ".github/workflows/merge.yml": workflow
+    }
+    forge = on_github(caller(files), labels=[], mergeable="CONFLICTING")
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert out.endswith(
+        "PR #7 can't merge, so no check is run:\n"
+        "- no `merge-when-green` label\n"
+        "- no `## Retro notes` comment\n"
+        "- conflicts with the base branch; resolve them and push\n"
+    )
+    assert forge.comments == []
+    assert forge.merged == []
+
+
+def test_without_merge_a_pr_without_the_label_still_has_its_checks_run(caller, tmp_path):
+    forge = on_github(caller(GREEN), labels=[])
+
+    assert run_local_ci(forge, tmp_path) == 0
+    assert len(forge.comments) == 1
+
+
+def test_github_refusing_the_merge_state_stops_before_any_check(caller, tmp_path, capsys):
+    forge = on_github(caller(GREEN))
+    forge.refuse["merge_view"] = QueryError("rate limited")
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "Can't read PR #7's merge state, so no check is run: rate limited\n" in out
+    assert "Contents and Pull requests" in out
+    assert forge.comments == []
