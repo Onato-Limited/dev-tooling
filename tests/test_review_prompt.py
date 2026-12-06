@@ -778,3 +778,4 @@ def test_the_standards_pass_names_the_test_shapes_to_refuse(repo, capsys):
     ):
         assert shape in pass_1
     assert "A test that can't fail is hard; the other shapes are judgement calls." in pass_1
+    assert "or a test that can't fail (below). Wording, clarity, any other smell" in pass_1
