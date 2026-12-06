@@ -1117,6 +1117,7 @@ LINT_RED = "`lint` (https://github.com/owner/repo/actions/runs/9)"
         ([[audit_run("FAILURE", name="lint", steps=0)]], None),
         ([[audit_run("CANCELLED", name="lint")], [audit_run("SUCCESS", name="lint")]], None),
         ([[audit_run("TIMED_OUT", name="lint")]], LINT_RED),
+        ([[audit_run("FAILURE", name="lint", steps=0)], [audit_run("FAILURE", name="lint")]], None),
     ],
     ids=[
         "red",
@@ -1129,6 +1130,7 @@ LINT_RED = "`lint` (https://github.com/owner/repo/actions/runs/9)"
         "refused before any step",
         "cancelled after green",
         "timed out",
+        "red, then refused",
     ],
 )
 def test_main_is_red_when_a_required_checks_newest_completed_run_failed(history, red):

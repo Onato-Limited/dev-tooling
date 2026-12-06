@@ -2291,3 +2291,27 @@ def test_a_red_main_still_heads_the_stop_when_the_hour_runs_out_with_a_pr_open()
         "main's newest push run of each required check is green: revert or fix the PR that "
         "broke it; auto-merge still pending after 60 minutes: PR #40.\n"
     )
+
+
+def test_main_turning_red_in_the_last_session_starts_no_improver_and_heads_the_stop():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: merged_run(40)})
+    session.while_running[7] = lambda: setattr(github, "red", RED)
+
+    stop = loop(github, session, improves=True)
+
+    assert session.improved == []
+    assert stop.startswith(f"Ralph loop stopped: NEEDS_HUMAN: main is red: {RED}.")
+
+
+def test_a_red_main_at_the_iteration_cap_starts_no_improver_and_is_named():
+    github = FakeGitHub([Issue(7, TODO), Issue(8, TODO)])
+    session = FakeSession(github, {7: merged_run(40), 8: merged_run(41)})
+    session.while_running[7] = lambda: setattr(github, "red", RED)
+
+    stop = loop(github, session, max_iterations=1, improves=True)
+
+    assert session.improved == []
+    assert stop.startswith(
+        f"Ralph loop stopped: iteration cap (1) reached; NEEDS_HUMAN: main is red: {RED}."
+    )
