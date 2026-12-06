@@ -9,7 +9,7 @@ import subprocess
 import sys
 from typing import TextIO
 
-from devtool.review_prompt import RULES_DIR
+from devtool.review_prompt import DIFF, RULES_DIR
 
 # The review comment is posted with the job's GITHUB_TOKEN.
 POSTER = "github-actions"
@@ -40,9 +40,11 @@ def last_review(comments: list[dict]) -> tuple[str, str, str] | None:
 
 def rules() -> dict[str, str]:
     """The rules files the prompt step copied from the base branch, by path: each one's text, or
-    a hash of its bytes if it isn't text (a skill can hold an image)."""
-    found = RULES_DIR.rglob("*")
-    return {str(p.relative_to(RULES_DIR)): content(p) for p in found if p.is_file()}
+    a hash of its bytes if it isn't text (a skill can hold an image). Not the PR's diff file: the
+    fingerprint holds the diff already, and the file's hunk offsets move when the branch is
+    brought up to date."""
+    found = (p for p in RULES_DIR.rglob("*") if p.is_file() and p != RULES_DIR / DIFF)
+    return {str(p.relative_to(RULES_DIR)): content(p) for p in found}
 
 
 def content(path) -> str:

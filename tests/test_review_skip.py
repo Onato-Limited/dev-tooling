@@ -50,11 +50,13 @@ def review(verdict, fp, login="github-actions", quoting=""):
     return {"author": {"login": login}, "body": body}
 
 
-def decide(tmp_path, monkeypatch, capsys, repo):
+def decide(tmp_path, monkeypatch, capsys, repo, written=None):
+    """review-skip's outputs, with the rules folder holding the standards and `written`."""
     monkeypatch.chdir(tmp_path)
     rules = tmp_path / ".review-rules"
     rules.mkdir()
-    (rules / "CODING_STANDARDS.md").write_text(RULES["CODING_STANDARDS.md"])
+    for name, text in (RULES | (written or {})).items():
+        (rules / name).write_text(text)
     code = review_skip.main(["--base", "origin/main", "--pr", "7"], run=repo)
     out, err = capsys.readouterr()
     return code, dict(line.split("=", 1) for line in out.splitlines()), err
@@ -179,3 +181,43 @@ def test_a_binary_rules_file_counts_by_its_bytes(tmp_path, monkeypatch):
 
     assert first != review_skip.rules()
     assert first[".claude/skills/swiftui/icon.png"].startswith("sha256:")
+
+
+def test_the_prs_diff_file_isnt_a_rule_but_the_files_left_out_of_it_are(tmp_path, monkeypatch):
+    # pr.diff's hunk offsets move when the branch is brought up to date; the skip hashes the
+    # PR's diff itself, so the review isn't run again for that.
+    monkeypatch.chdir(tmp_path)
+    rules = tmp_path / ".review-rules"
+    rules.mkdir()
+    (rules / "CODING_STANDARDS.md").write_text("standards\n")
+    (rules / "pr.diff").write_text("@@ -1,2 +1,3 @@\n")
+    (rules / "excluded.txt").write_text("vendor/a.py\n")
+    first = review_skip.rules()
+    (rules / "pr.diff").write_text("@@ -11,2 +11,3 @@\n")
+
+    assert review_skip.rules() == first
+    assert "pr.diff" not in first
+    (rules / "excluded.txt").write_text("vendor/b.py\n")
+    assert review_skip.rules() != first
+
+
+@pytest.mark.parametrize("diff", ["@@ -1,2 +1,3 @@\n", "@@ -11,2 +11,3 @@\n"])
+def test_the_review_is_skipped_whatever_the_prs_diff_file_holds(
+    tmp_path, monkeypatch, capsys, diff
+):
+    repo = Repo([review("APPROVE", PRINT)])
+
+    code, outputs, _ = decide(tmp_path, monkeypatch, capsys, repo, {"pr.diff": diff})
+
+    assert (code, outputs["skip"], outputs["fingerprint"]) == (0, "true", PRINT)
+
+
+def test_a_change_to_the_files_left_out_of_the_diff_runs_the_review(tmp_path, monkeypatch, capsys):
+    repo = Repo([review("APPROVE", PRINT)])
+
+    code, outputs, err = decide(
+        tmp_path, monkeypatch, capsys, repo, {"excluded.txt": "vendor/a.py\n"}
+    )
+
+    assert (code, outputs["skip"]) == (0, "false")
+    assert "the diff, title, body or rules changed since the last review" in err
