@@ -341,8 +341,8 @@ class _Loop:
         if stuck:
             holds.append(
                 f"`local-ci --audit` couldn't audit {stuck[:7]}, a merge Actions couldn't audit "
-                f"either. Audit it by hand, then post the app's `{LOCAL_AUDIT}` comment on it, "
-                "and on each newer merge it couldn't reach"
+                f"either. Audit it by hand, then post the app's `{LOCAL_AUDIT}` comment on it; "
+                "the next start audits the newer merges"
             )
         elif url:
             # Most violations fail the same way on a re-run; a newer green run is what lifts it.
