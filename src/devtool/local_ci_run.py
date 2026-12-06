@@ -374,13 +374,20 @@ def audit_merge(
     return 0
 
 
-def fetched(number: int, forge: Forge) -> tuple[PullRequest, str] | None:
-    """The PR and its base, fetched, if local-ci may run it here."""
+def fetch(number: int, forge: Forge) -> PullRequest | None:
+    """The PR, with its base and head fetched from origin."""
     pr = forge.pull(number)
     try:
         git("fetch", "-q", "origin", pr.base, f"refs/pull/{number}/head")
     except subprocess.CalledProcessError as error:
         print(f"Can't fetch PR #{number} from origin: {error.stderr.decode().strip()}")
+        return None
+    return pr
+
+
+def fetched(number: int, forge: Forge) -> tuple[PullRequest, str] | None:
+    """The PR and its base, fetched, if local-ci may run it here."""
+    if not (pr := fetch(number, forge)):
         return None
     base = f"origin/{pr.base}"
     viewer = forge.viewer()
@@ -442,9 +449,10 @@ def audit_posted(sha: str, forge: Forge) -> int:
         print(f"No PR merged as {sha[:7]}: only a PR's squash can be audited. {HAND_AUDIT}")
         return 1
     number, sha = found
-    if not (fetched_pr := fetched(number, forge)):
+    # Unlike a run, an audit runs none of the PR's code, so it's not limited by author: the
+    # trust is in the app's results at the head.
+    if not (pr := fetch(number, forge)):
         return 1
-    pr, _ = fetched_pr
     before = f"{sha}^"
     if (steps := checks_at(number, before)) is None:
         return 1

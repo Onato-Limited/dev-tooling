@@ -1524,13 +1524,13 @@ def test_a_merge_commit_raises_the_alarm_naming_the_audit(caller, tmp_path):
     assert f"Run: devtool local-ci --audit {sha} of PR #7" in alarm
 
 
-def test_a_merge_by_someone_local_ci_doesnt_run_isnt_audited(caller, tmp_path, capsys):
+def test_a_merge_by_anyone_is_audited_from_the_apps_results(caller, tmp_path):
+    # --audit runs none of the PR's code: the trust is in the app's results at the head.
     forge = caller(GREEN | LOOP_APP, author="stranger")
     sha = merged_from_github(forge, tmp_path, ("build", "pass"))
 
-    assert audit_posted(sha, forge) == 1
-    assert forge.commit_comments == []
-    assert "PR #7 is by stranger." in capsys.readouterr().out
+    assert audit_posted(sha, forge) == 0
+    assert len(forge.commit_comments) == 1
 
 
 def test_a_merge_whose_base_required_no_checks_isnt_audited(caller, tmp_path, capsys):
@@ -1563,3 +1563,14 @@ def test_a_squash_after_another_prs_commit_is_audited(caller, tmp_path):
 
     assert audit_posted(sha, forge) == 0
     assert forge.alarms == []
+
+
+def test_a_merge_whose_pr_cant_be_fetched_isnt_audited(caller, tmp_path, capsys):
+    forge = caller(GREEN | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, ("build", "pass"))
+    forge.merged_as[sha] = 8
+
+    assert audit_posted(sha, forge) == 1
+    assert forge.asked_for == []
+    [said] = capsys.readouterr().out.splitlines()
+    assert said.startswith("Can't fetch PR #8 from origin: ")
