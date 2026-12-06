@@ -109,6 +109,7 @@ class GitHub(ReadsBoard, Protocol):
     # The owner's newest comment on the PR since its brief was last edited, by its ID.
     def owner_comment(self, pr: int) -> int | None: ...
     def failed_audit(self) -> str | None: ...  # main's latest audit run's URL, if it is red
+    def red_main(self) -> str | None: ...  # main's red required checks, with their runs
     def unaudited_merges(self) -> list[str]: ...  # those Actions refused, oldest first
     def policy_violations(self) -> list[int]: ...  # the open policy-violation issues
 
@@ -426,6 +427,11 @@ class _Loop:
     def halt(self) -> str | None:
         if self.max_iterations and self.iterations == self.max_iterations:
             return f"iteration cap ({self.max_iterations}) reached"
+        if red := self.github.red_main():
+            return (
+                f"NEEDS_HUMAN: main is red: {red}. The loop takes no issue until main's newest "
+                "push run of each required check is green: revert or fix the PR that broke it"
+            )
         return None
 
     def refresh_pending(self) -> None:

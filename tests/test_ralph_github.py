@@ -1082,3 +1082,62 @@ def test_the_unaudited_merges_are_mains_refused_audits_back_to_a_real_result(his
 
     assert adapter(gh).unaudited_merges() == shas
     assert " oid" in sent_query(gh.calls[0])
+
+
+REQUIRED = "# checks\nlint\npolicy / size\n"
+LINT_RED = "`lint` (https://github.com/owner/repo/actions/runs/9)"
+
+
+@pytest.mark.parametrize(
+    ("history", "red"),
+    [
+        ([[audit_run("FAILURE", name="lint")]], LINT_RED),
+        ([[audit_run("SUCCESS", name="lint")], [audit_run("FAILURE", name="lint")]], None),
+        ([[audit_run(None, name="lint")], [audit_run("FAILURE", name="lint")]], LINT_RED),
+        ([[audit_run("FAILURE", name="build")]], None),
+        (
+            [
+                [
+                    audit_run("FAILURE", name="lint"),
+                    audit_run("FAILURE", name="policy / size", run_id=10),
+                ]
+            ],
+            LINT_RED + ", `policy / size` (https://github.com/owner/repo/actions/runs/10)",
+        ),
+        (
+            [
+                [
+                    audit_run("FAILURE", name="lint"),
+                    audit_run("SUCCESS", "2026-11-27T09:00:00Z", 10, "lint"),
+                ]
+            ],
+            None,
+        ),
+        ([None], None),
+    ],
+    ids=["red", "green since", "still running", "not required", "two", "re-run green", "no runs"],
+)
+def test_main_is_red_when_a_required_checks_newest_completed_run_failed(history, red):
+    gh = FakeGh(REQUIRED, main_history(*history))
+
+    assert adapter(gh).red_main() == red
+    assert gh.calls[0][0] == [
+        "api",
+        "repos/owner/repo/contents/.github/required-checks",
+        "-H",
+        "Accept: application/vnd.github.raw",
+    ]
+
+
+def test_a_repo_without_required_checks_has_no_red_main():
+    gh = FakeGh(GitHubError("gh api: HTTP 404: Not Found"))
+
+    assert adapter(gh).red_main() is None
+    assert len(gh.calls) == 1
+
+
+def test_a_required_checks_read_that_fails_otherwise_is_raised_not_taken_as_none():
+    gh = FakeGh(GitHubError("gh api: HTTP 403: rate limited"))
+
+    with pytest.raises(GitHubError, match="HTTP 403"):
+        adapter(gh).red_main()

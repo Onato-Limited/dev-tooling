@@ -24,6 +24,7 @@ class FakeGitHub:
         self.undrafted = []
         self.plan_asked = 0
         self.audit_failed = None  # the URL of main's latest audit run, if it is red
+        self.red = None  # main's red required checks, as `red_main` names them
         self.unaudited = []  # main's merges whose audit runs Actions refused, oldest first
         self.violations = []  # open policy-violation issues
         self.reviewed = set()  # PRs the owner has approved by review
@@ -81,6 +82,9 @@ class FakeGitHub:
 
     def policy_violations(self):
         return self.violations
+
+    def red_main(self):
+        return self.red
 
     def plan_approved(self, parent):
         assert parent == 2

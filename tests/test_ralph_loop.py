@@ -2233,3 +2233,33 @@ def test_a_merged_prs_worktree_something_is_working_in_stays_and_is_listed():
 
     assert 7 not in session.removed
     assert stop.endswith("- #7: DTServiceHub (pid 412) is working in it")
+
+
+RED = "`lint` (https://github.com/owner/repo/actions/runs/5)"
+
+
+def test_a_red_required_check_on_main_stops_the_loop_before_it_takes_an_issue():
+    github = FakeGitHub([Issue(7, TODO)])
+    github.red = RED
+    session = FakeSession(github, {7: merged_run(40)})
+
+    stop = loop(github, session)
+
+    assert session.worked == []
+    assert stop.startswith(
+        f"Ralph loop stopped: NEEDS_HUMAN: main is red: {RED}. The loop takes no issue until "
+        "main's newest push run of each required check is green: revert or fix the PR that "
+        "broke it.\n"
+    )
+
+
+def test_main_turning_red_during_a_session_lets_it_finish_and_takes_no_next_issue():
+    github = FakeGitHub([Issue(7, TODO), Issue(8, TODO)])
+    session = FakeSession(github, {7: merged_run(40), 8: merged_run(41)})
+    session.while_running[7] = lambda: setattr(github, "red", RED)
+
+    stop = loop(github, session)
+
+    assert session.worked == [7]
+    assert github.prs[40].merged
+    assert stop.startswith(f"Ralph loop stopped: NEEDS_HUMAN: main is red: {RED}.")

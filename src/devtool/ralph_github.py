@@ -6,7 +6,7 @@ import subprocess
 from collections.abc import Callable, Iterator
 
 from devtool import brief, main_audit
-from devtool.gates import approved_by, approved_by_review
+from devtool.gates import approved_by, approved_by_review, load_patterns
 from devtool.local_ci import RESULTS_HEADING
 from devtool.merge_decision import GREEN, RETRO_HEADING
 from devtool.merge_decision import LABEL as MERGE_WHEN_GREEN
@@ -537,6 +537,35 @@ class GitHubAdapter:
             for rows in runs.values()
         ]
         return trailing_failures([FAILURE if f else SUCCESS for f in failed])
+
+    def red_main(self) -> str | None:
+        """main's required checks whose newest completed run on its latest commits failed, each
+        with its run's URL. A repo without .github/required-checks requires none."""
+        path = f"repos/{self._repo()}/contents/.github/required-checks"
+        try:
+            listed = self.run(["api", path, "-H", "Accept: application/vnd.github.raw"], None)
+        except GitHubError as error:
+            if "HTTP 404" in str(error):
+                return None
+            raise
+        newest: dict[str, dict] = {}
+        data = self._graphql(MAIN_AUDIT_QUERY, owner=self.owner, repo=self.repo)
+        for commit in data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]:
+            rollup = commit["statusCheckRollup"]
+            runs = [n for n in (rollup["contexts"]["nodes"] if rollup else []) if n]
+            done = sorted(
+                (run for run in runs if run["conclusion"] not in UNDECIDED),
+                key=lambda run: run["startedAt"],
+                reverse=True,
+            )
+            for run in done:
+                newest.setdefault(run["name"], run)  # history is newest first
+        red = [
+            f"`{name}` ({newest[name]['detailsUrl']})"
+            for name in load_patterns(listed)
+            if name in newest and newest[name]["conclusion"] not in GREEN
+        ]
+        return ", ".join(red) or None
 
     def policy_violations(self) -> list[int]:
         args = ["issue", "list", "-R", self._repo(), "--label", main_audit.LABEL]
