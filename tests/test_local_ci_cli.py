@@ -501,3 +501,38 @@ def test_ghforge_lists_every_pr_a_commit_is_in():
 
     assert GhForge(run=gh).pr_numbers(SHA) == {3, 7}
     assert gh.calls[-1][-2:] == ["--jq", ".[].number"]
+
+
+APPLE_GIT = "git version 2.39.5 (Apple Git-154)\n"
+
+
+@pytest.mark.parametrize("argv", [["7"], ["7", "--merge"], ["--audit", "5ca1ab1e"]])
+def test_local_ci_refuses_a_git_too_old_to_read_the_bases_attributes(monkeypatch, capsys, argv):
+    ran = []
+    monkeypatch.setattr(local_ci, "git_version", lambda: APPLE_GIT)
+    monkeypatch.setattr(local_ci_run, "run", lambda *a, **k: ran.append(a) or 0)
+    monkeypatch.setattr(local_ci_run, "audit_posted", lambda *a: ran.append(a) or 0)
+
+    assert local_ci.main(argv) == 1
+    assert ran == []
+    assert capsys.readouterr().out == (
+        "local-ci needs git 2.41 or newer, to read .gitattributes from the PR's base; this is "
+        "git version 2.39.5 (Apple Git-154). Install a newer git, such as Homebrew's, and put it "
+        "first on PATH.\n"
+    )
+
+
+@pytest.mark.parametrize("version", ["git version 2.41.0\n", "git version 3.0.1\n"])
+def test_local_ci_runs_on_git_2_41_or_newer(monkeypatch, version):
+    monkeypatch.setattr(local_ci, "git_version", lambda: version)
+    monkeypatch.setattr(local_ci_run, "run", lambda number, forge, merge: 0)
+
+    assert local_ci.main(["7"]) == 0
+
+
+def test_the_git_version_is_gits_own_answer():
+    assert local_ci.git_version().startswith("git version ")
+
+
+def test_a_git_version_it_cant_read_isnt_refused():
+    assert local_ci.too_old("git version (custom build)") is None

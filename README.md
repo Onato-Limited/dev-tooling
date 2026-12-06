@@ -501,6 +501,10 @@ When Actions can't run a PR's checks, for example because a private repo's minut
 uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool local-ci 154
 ```
 
+It needs git 2.41 or newer, to read `.gitattributes` from the PR's base: Apple's git, from Xcode,
+is older, so install one such as Homebrew's and put it first on `PATH`. Self-hosted runners need
+the same.
+
 Run it from your checkout of the project. It fetches the PR, checks out its head in a temporary
 worktree, and runs each check in the base's `.github/required-checks`, in order. `review-threads`
 runs last. It then posts a `## Checks run locally` comment on the PR, as the project's app, with

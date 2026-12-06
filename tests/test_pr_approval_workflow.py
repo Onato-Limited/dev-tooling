@@ -43,7 +43,8 @@ def test_pr_policys_approval_jobs_run_unless_the_caller_turns_them_off():
 
 def test_size_counts_a_file_the_pr_marks_as_binary(tmp_path):
     def git(*args):
-        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]  # a runner has neither
+        subprocess.run(["git", *who, *args], cwd=tmp_path, check=True, capture_output=True)
 
     git("init", "-q", "-b", "main")
     git("commit", "-q", "--allow-empty", "-m", "base")

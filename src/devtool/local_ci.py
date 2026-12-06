@@ -301,6 +301,21 @@ def plan(ref: str) -> list[tuple[str, Devtool | Shell | Unplannable]]:
     return planned
 
 
+MIN_GIT = (2, 41)  # git --attr-source
+
+
+def git_version() -> str:
+    return subprocess.run(["git", "version"], capture_output=True, text=True, check=True).stdout
+
+
+def too_old(version: str) -> str | None:
+    """`git version`'s answer, if it is older than local-ci needs."""
+    found = re.search(r"(\d+)\.(\d+)", version)
+    if found and (int(found[1]), int(found[2])) < MIN_GIT:
+        return version.strip()
+    return None
+
+
 def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     parser = argparse.ArgumentParser(prog="devtool local-ci", description=__doc__)
     parser.add_argument("pr", type=int, nargs="?", help="the PR whose checks to run")
@@ -315,6 +330,13 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
         help="audit a commit on main that a PR merged as, from the results posted at its head",
     )
     args = parser.parse_args(argv)
+    if (args.audit is not None or not args.plan) and (old := too_old(git_version())):
+        print(
+            f"local-ci needs git {'.'.join(map(str, MIN_GIT))} or newer, to read .gitattributes "
+            f"from the PR's base; this is {old}. Install a newer git, such as Homebrew's, and put "
+            "it first on PATH."
+        )
+        return 1
     if args.audit is not None:
         for given, name in (
             (args.pr, f"the {args.pr}"),

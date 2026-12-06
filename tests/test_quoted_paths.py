@@ -209,3 +209,16 @@ def test_every_git_diff_in_pr_policy_reads_the_bases_attributes():
 
     assert len(diffs) == 4
     assert all('git --attr-source="origin/$BASE_REF" -c' in run for run in diffs)
+
+
+def test_pr_shape_sees_a_change_the_pr_marks_as_binary(tmp_path):
+    repo = scratch_repo(tmp_path, "x.sql")
+    (repo / ".gitattributes").write_text("db/x.sql -diff\n")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    for args in (["add", "-A"], ["commit", "-q", "-m", "hide it"]):
+        subprocess.run([*git, *args], cwd=repo, check=True, capture_output=True)
+
+    diff = changed_by("Check the PR's title, body, diff and author", repo)
+
+    assert "Binary files" not in diff
+    assert "+Mutex lock;\n" in diff
