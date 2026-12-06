@@ -93,12 +93,17 @@ def test_local_ci_with_a_pr_number_runs_its_checks_through_github(monkeypatch):
     monkeypatch.setattr(
         local_ci_run,
         "run",
-        lambda number, forge, merge: seen.append((number, forge, merge)) or 0,
+        lambda number, forge, merge, blockers_first: (
+            seen.append((number, forge, merge, blockers_first)) or 0
+        ),
     )
 
     assert local_ci.main(["7"]) == 0
     assert local_ci.main(["7", "--merge"]) == 0
-    assert [(number, merge) for number, _, merge in seen] == [(7, False), (7, True)]
+    assert [(n, merge, first) for n, _, merge, first in seen] == [
+        (7, False, False),
+        (7, True, True),
+    ]
     assert isinstance(seen[0][1], GhForge)
 
 
@@ -525,7 +530,7 @@ def test_local_ci_refuses_a_git_too_old_to_read_the_bases_attributes(monkeypatch
 @pytest.mark.parametrize("version", ["git version 2.41.0\n", "git version 3.0.1\n"])
 def test_local_ci_runs_on_git_2_41_or_newer(monkeypatch, version):
     monkeypatch.setattr(local_ci, "git_version", lambda: version)
-    monkeypatch.setattr(local_ci_run, "run", lambda number, forge, merge: 0)
+    monkeypatch.setattr(local_ci_run, "run", lambda number, forge, merge, blockers_first: 0)
 
     assert local_ci.main(["7"]) == 0
 

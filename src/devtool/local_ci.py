@@ -367,7 +367,9 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
         from devtool import local_ci_run
 
         try:
-            return local_ci_run.run(args.pr, local_ci_run.GhForge(), merge=args.merge)
+            return local_ci_run.run(
+                args.pr, local_ci_run.GhForge(), merge=args.merge, blockers_first=args.merge
+            )
         except GitHubError as error:
             print(f"Can't run PR #{args.pr}'s checks: {error}")
             return 1

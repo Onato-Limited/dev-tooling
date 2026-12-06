@@ -130,20 +130,20 @@ def test_a_pr_only_behind_or_still_being_worked_out_has_no_blocker():
 
 
 @pytest.mark.parametrize(
-    "changes",
+    ("changes", "reason"),
     [
-        {"labels": []},
-        {"draft": True},
-        {"blocking_threads": 1},
-        {"comments": ["no notes"]},
-        {"mergeable": "CONFLICTING"},
+        ({"labels": []}, "no `merge-when-green` label"),
+        ({"draft": True}, "a draft; mark it ready for review"),
+        ({"blocking_threads": 1}, "1 blocking review threads"),
+        ({"comments": ["no notes"]}, "no `## Retro notes` comment"),
+        ({"mergeable": "CONFLICTING"}, "conflicts with the base branch; resolve them and push"),
     ],
 )
-def test_with_its_checks_green_a_pr_waits_on_its_first_blocker(changes):
-    pr = green_pr(**changes)
+def test_with_its_checks_green_a_pr_waits_on_its_one_blocker(changes, reason):
+    pr = green_pr(**{"comments": ["## Retro notes\nIt went fine."], **changes})
 
-    first = merge_blockers(pr, retro_required=True)[0]
-    assert merge_decision(pr, REQUIRED, retro_required=True) == Wait(first)
+    assert merge_blockers(pr, retro_required=True) == [reason]
+    assert merge_decision(pr, REQUIRED, retro_required=True) == Wait(reason)
 
 
 @pytest.mark.parametrize(

@@ -417,7 +417,7 @@ def mergeable(pr: PullRequest, forge: Forge, base: str) -> bool:
     except (GitHubError, QueryError) as error:
         print(
             f"Can't read PR #{pr.number}'s merge state, so no check is run: {error}\n"
-            f"{merge_when_green.REFUSED_FIX}"
+            "The `gh` login running local-ci needs to read the PR. Run it again once it can."
         )
         return False
     if blockers:
@@ -517,7 +517,16 @@ def checks_at(number: int, base: str) -> list[tuple[str, Devtool | Shell | Unpla
     return None
 
 
-def run(number: int, forge: Forge, logs: Path = LOGS, merge: bool = False) -> int:
+def run(
+    number: int,
+    forge: Forge,
+    logs: Path = LOGS,
+    merge: bool = False,
+    blockers_first: bool = False,
+) -> int:
+    """With `blockers_first`, a merge that would wait on something the checks don't decide
+    stops before them. The Ralph loop leaves it off: it runs a head in full once, then only the
+    merge step, so a blocked head needs its results posted."""
     if not (found := fetched(number, forge)):
         return 1
     pr, base = found
@@ -531,7 +540,7 @@ def run(number: int, forge: Forge, logs: Path = LOGS, merge: bool = False) -> in
             f"check is run: {error}"
         )
         return 1
-    if merge and not mergeable(pr, forge, base):
+    if blockers_first and not mergeable(pr, forge, base):
         return 1
     print(f"PR #{number} at {pr.head[:7]}, with devtool {version('devtool')}")
     with tempfile.TemporaryDirectory() as scratch:

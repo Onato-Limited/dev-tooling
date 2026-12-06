@@ -517,7 +517,8 @@ the jobs that couldn't start as failed. A failed check's whole log is kept under
   [merge when green](#merge-when-green) would, with the local results in place of the check runs.
   Before running any check, it lists everything else that would keep the PR waiting (no label, a
   draft, blocking review threads, no `## Retro notes` comment when required, conflicts) and stops
-  if there is any, so one run names them all. After the merge it [audits](#main-audit) the merge commit. A clean audit is posted on the
+  if there is any, so one run names them all. The Ralph loop's own runs don't stop early: they
+  post the results, so a blocked head gets only the merge step later. After the merge it [audits](#main-audit) the merge commit. A clean audit is posted on the
   commit as the app's `## Audit run locally` comment, and a violation raises the
   [alarm](#main-alarm).
 - `devtool local-ci --audit <sha>` audits a commit on main that a PR merged as some other way,
