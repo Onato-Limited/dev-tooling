@@ -948,6 +948,45 @@ def test_without_local_ci_the_streak_still_comes_from_githubs_check_runs():
     assert adapter(gh).pull_request(40).ci_failure_streak == 4
 
 
+REVIEW_REFUSED = [commit(claude_review="FAILURE", ci="FAILURE")] * 3
+
+
+def test_with_local_ci_githubs_failed_review_jobs_arent_review_rounds():
+    comments = [
+        results(head, ("build", "pass"), ("claude-review", "pass"))
+        for head in (HEAD_A, HEAD_B, HEAD_C)
+    ]
+    gh = FakeGh(pr_reply(commits=REVIEW_REFUSED, comments=comments))
+
+    assert adapter(gh, local_ci=True).pull_request(40).changes_requested == 0
+
+
+def test_with_local_ci_each_head_whose_local_review_failed_is_a_review_round():
+    comments = [
+        results(HEAD_A, ("build", "pass"), ("claude-review", "fail")),
+        results(HEAD_B, ("build", "pass"), ("claude-review", "fail")),
+        results(HEAD_B, ("build", "pass"), ("claude-review", "fail")),
+        results(HEAD_C, ("build", "fail"), ("claude-review", "fail")),
+    ]
+    gh = FakeGh(pr_reply(commits=[commit(ci="SUCCESS")], comments=comments))
+
+    assert adapter(gh, local_ci=True).pull_request(40).changes_requested == 3
+
+
+def test_with_local_ci_a_review_that_didnt_run_isnt_a_review_round():
+    comments = [results(HEAD_A, ("build", "pass"), ("claude-review", "not run: no model"))]
+    gh = FakeGh(pr_reply(commits=[commit(ci="SUCCESS")], comments=comments))
+
+    assert adapter(gh, local_ci=True).pull_request(40).changes_requested == 0
+
+
+def test_without_local_ci_review_rounds_still_come_from_githubs_check_runs():
+    comments = [results(HEAD_A, ("claude-review", "pass"))]
+    gh = FakeGh(pr_reply(commits=REVIEW_REFUSED, comments=comments))
+
+    assert adapter(gh).pull_request(40).changes_requested == 3
+
+
 def test_the_streak_reads_the_results_comment_local_ci_writes():
     def posted(head, result):
         pr = LocalPullRequest(7, "owner/repo", head, "main", "app/the-app", "t", "b")
