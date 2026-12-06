@@ -74,12 +74,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
+          # The PR's head, not the merge ref checked out: inline comments go on its lines.
+          HEAD: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
           STANDARDS: ${{ inputs.standards }}
           SPEC: ${{ inputs.spec }}
         run: |
           uv run --quiet --frozen --no-dev --project .devtool devtool review-prompt \
-            --base "origin/$BASE_REF" --repo "$GITHUB_REPOSITORY" --pr "$PR" \
+            --base "origin/$BASE_REF" --head "$HEAD" --repo "$GITHUB_REPOSITORY" --pr "$PR" \
             --standards "$STANDARDS" --spec "$SPEC" > "$RUNNER_TEMP/prompt.md"
           delimiter="PROMPT_$(openssl rand -hex 16)"
           {

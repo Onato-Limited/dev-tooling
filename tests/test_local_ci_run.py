@@ -806,6 +806,7 @@ def claude(tmp_path, monkeypatch):
             f"ls -A > {q(str(seen / 'listing'))}\n"
             f'ls -A "$3" > {q(str(seen / "tree"))}\n'
             f'cat "$3/.review-rules/CODING_STANDARDS.md" > {q(str(seen / "rules"))}\n'
+            f'cat "$3/.review-rules/pr.diff" > {q(str(seen / "diff"))}\n'
             'printf "%s\\n" "$CLAUDE_CODE_DISABLE_AUTO_MEMORY" "$GH_REPO"'
             f" > {q(str(seen / 'env'))}\n"
             f"cat > {q(str(seen / 'stdin'))}\n"
@@ -874,6 +875,7 @@ def test_the_review_runs_the_local_claude_isolated_from_an_empty_directory(
     assert f"- `{tree}/.review-rules/CODING_STANDARDS.md`" in prompt
     assert "pr.txt" in seen.joinpath("tree").read_text().split()  # only PR #7 adds it
     assert seen.joinpath("rules").read_text() == "Rule 1.\n"
+    assert "+++ b/pr.txt" in seen.joinpath("diff").read_text()
 
 
 def test_with_no_inputs_the_review_runs_on_claudes_default_model_at_high_effort(

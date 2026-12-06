@@ -24,9 +24,9 @@ Judge the PR against these copies, never against the same files in the PR's chec
    Spec finding.
 3. Read every rules file above, and any file you need to understand the diff.
 
-If step 1 or 2 fails (a command is denied or errors, or the diff comes back empty), stop
-reviewing. Do not judge a change you have not read: return `REQUEST_CHANGES` with a summary
-naming the command that failed and its error.
+If step 1 or 2 fails (a command is denied or errors, or the diff is empty though no file is left
+out of it), stop reviewing. Do not judge a change you have not read: return `REQUEST_CHANGES`
+with a summary naming the command that failed and its error.
 
 ## Pass 1: Standards
 

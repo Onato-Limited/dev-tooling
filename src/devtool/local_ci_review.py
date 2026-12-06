@@ -149,7 +149,16 @@ def run_review(ctx, step) -> int:
             "sign in, then run local-ci again."
         )
         return 1
-    argv = ["--base", ctx.base, "--repo", ctx.pr.repo, "--pr", str(ctx.pr.number)]
+    argv = [
+        "--base",
+        ctx.base,
+        "--head",
+        ctx.pr.head,
+        "--repo",
+        ctx.pr.repo,
+        "--pr",
+        str(ctx.pr.number),
+    ]
     argv += ["--standards", step.inputs["standards"], "--spec", step.inputs["spec"]]
     # Earlier findings came from CI's reviewer, or from local runs posted as the Ralph app.
     for reviewer in (review_prompt.REVIEWER, app_slug(ctx.base)):

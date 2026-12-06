@@ -1,6 +1,7 @@
 """Copy a review's rule files from the base branch and print the Claude review prompt."""
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from typing import TextIO
 
 import yaml
 
+from devtool.gates import load_patterns, matches_any, paths
 from devtool.review_threads import (
     REVIEWER,
     Query,
@@ -42,7 +44,17 @@ CI_INLINE = (
 LOCAL_INLINE = (
     "Return each finding that concerns specific lines in the structured output's `inline`\n  list."
 )
-CI_GATHER = "`gh pr view {pr} --json title,body,files` and `gh pr diff {pr}`."
+CI_GATHER = (
+    "`gh pr view {pr} --json title,body`, and the PR's diff at `{diff}`: "
+    "`git diff {base}...{head}`, made before the review, since GitHub serves no diff of more "
+    "than 300 files."
+)
+LEFT_OUT = (
+    "\n   The diff leaves out {n} {files} that the base branch's `.github/pr-size-exclude` marks "
+    "as vendored or generated, listed in `{listed}`. Don't review their contents; raise a "
+    "`[Standards]` finding only for one that plainly isn't vendored or generated."
+)
+DIFF, EXCLUDED = "pr.diff", "excluded.txt"
 LOCAL = """
 ## Running locally
 
@@ -96,6 +108,58 @@ def copy_rules(base: str, paths: list[str], rules_dir: Path) -> list[str]:
         if path == "REVIEW.md":
             pending += includes(text)
     return copied
+
+
+def write_diff(base: str, head: str, rules_dir: Path) -> list[str]:
+    """Writes the PR's diff into `rules_dir`, leaving out what the base branch's size exclusions
+    match: those are vendored or generated, and a PR can't hide its own code by adding one.
+    Gives the files left out."""
+
+    def diff(*args: str) -> bytes:
+        return subprocess.run(
+            # The same patch on any machine, whatever the owner's diff, color and prefix config.
+            [
+                "git",
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "--no-ext-diff",
+                "--no-color",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                *args,
+            ],
+            capture_output=True,
+            check=True,
+        ).stdout
+
+    rules = from_base(base, ".github/pr-size-exclude")
+    excludes = load_patterns(rules) if rules else []
+    # Names keep their bytes, so a pathspec still matches; `top`: names are from the repo's root,
+    # and a pathspec would otherwise be read from the current directory.
+    # --no-renames for the names alone: both sides of a move are checked and passed. With both
+    # in the pathspec, the diff itself still shows the move as a rename.
+    changed = paths(os.fsdecode(diff("--no-renames", "-z", "--name-only", f"{base}...{head}")))
+    left_out = [path for path in changed if matches_any(path, excludes)]
+    kept = [path for path in changed if path not in left_out]
+    spec = [f":(top,literal){path}" for path in kept]
+    text = diff(f"{base}...{head}", "--", *spec) if kept else b""
+    rules_dir.mkdir(parents=True, exist_ok=True)
+    # Valid UTF-8, with each line's ending as it is: the review reads it, and so does
+    # review-skip. A file in another encoding shows its odd bytes as U+FFFD.
+    (rules_dir / DIFF).write_text(text.decode(errors="replace"), newline="")
+    if left_out:
+        listed = b"".join(os.fsencode(path) + b"\n" for path in left_out)
+        (rules_dir / EXCLUDED).write_text(listed.decode(errors="replace"))
+    return left_out
+
+
+def gather(pr: int, base: str, head: str, rules_dir: Path, left_out: list[str]) -> str:
+    said = CI_GATHER.format(pr=pr, diff=rules_dir / DIFF, base=base, head=head)
+    if left_out:
+        files = "file" if len(left_out) == 1 else "files"
+        said += LEFT_OUT.format(n=len(left_out), files=files, listed=rules_dir / EXCLUDED)
+    return said
 
 
 def copy_skills(base: str, rules_dir: Path) -> list[tuple[str, str | None]]:
@@ -187,6 +251,9 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
         help="the app login (a Bot) whose threads are the review's; repeatable, `claude` if none",
     )
     parser.add_argument(
+        "--head", default="HEAD", help="the PR's head, whose diff from --base is reviewed"
+    )
+    parser.add_argument(
         "--local",
         type=lambda tree: Path(tree).resolve(),
         help="the PR's tree, for a review local-ci runs",
@@ -200,6 +267,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
     rules_dir = args.local / RULES_DIR if args.local else RULES_DIR
     copied = copy_rules(args.base, [args.standards, "CLAUDE.md", args.spec, "REVIEW.md"], rules_dir)
     skills = copy_skills(args.base, rules_dir)
+    left_out = write_diff(args.base, args.head, rules_dir)
     try:
         earlier = earlier_threads(args.repo, args.pr, query, tuple(args.reviewer or [REVIEWER]))
     except QueryError as error:
@@ -220,7 +288,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, query: Query = gh_graphql) 
         where=f"The PR branch is checked out at `{args.local}`." if args.local else CI_WHERE,
         inline=LOCAL_INLINE if args.local else CI_INLINE,
         local=LOCAL.format(tree=args.local, rules=rules_dir) if args.local else "",
-        gather=CI_GATHER.format(pr=args.pr),
+        gather=gather(args.pr, args.base, args.head, rules_dir, left_out),
     )
     print(prompt, end="")
     return 0
