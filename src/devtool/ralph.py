@@ -402,8 +402,10 @@ class _Loop:
             red = (halt or "").startswith(RED_MAIN)  # getting main green comes first
             if red and stop is not None and stop != Stop(halt):
                 return Stop(f"{halt}; {stop.headline}")
-            # This run's PRs merged: main may have turned red since `halt` was read, or it wasn't.
-            if stop == Stop(halt) and not red and (found := self.red_main()):
+            # main may have turned red since `halt` was read, or it wasn't read.
+            if stop is not None and not red and (found := self.red_main()):
+                if stop != Stop(halt):  # the wait ran out
+                    return Stop(f"{found}; {stop.headline}")
                 return Stop(found if halt is None else f"{halt}; {found}")
             merged = stop == Stop(halt) and self.merged  # merged, not timed out
             if merged and self.improves and not red:
