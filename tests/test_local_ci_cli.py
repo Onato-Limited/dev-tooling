@@ -102,6 +102,57 @@ def test_local_ci_with_a_pr_number_runs_its_checks_through_github(monkeypatch):
     assert isinstance(seen[0][1], GhForge)
 
 
+def test_local_ci_audit_audits_a_commit_on_main_through_github(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        local_ci_run, "audit_posted", lambda sha, forge: seen.append((sha, forge)) or 0
+    )
+
+    assert local_ci.main(["--audit", "5ca1ab1e"]) == 0
+    assert [sha for sha, _ in seen] == ["5ca1ab1e"]
+    assert isinstance(seen[0][1], GhForge)
+
+
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        (["7", "--audit", "5ca1ab1e"], "--audit audits a commit on main: drop the 7"),
+        (["--audit", "5ca1ab1e", "--merge"], "--audit audits a commit on main: drop --merge"),
+        (["--audit", "5ca1ab1e", "--plan"], "--audit audits a commit on main: drop --plan"),
+        (["--audit", "5ca1ab1e", "--base", "x"], "--audit audits a commit on main: drop --base"),
+    ],
+)
+def test_local_ci_audit_takes_no_pr_merge_or_plan(argv, error, capsys):
+    with pytest.raises(SystemExit):
+        local_ci.main(argv)
+
+    assert error in capsys.readouterr().err
+
+
+SHA = "5ca1ab1e" * 5
+
+
+def pulls(*prs):
+    """`commits/<sha>/pulls` as GitHub answers it: every PR the commit belongs to."""
+    return json.dumps([{"number": n, "merge_commit_sha": merged} for n, merged in prs])
+
+
+@pytest.mark.parametrize("given", [SHA, SHA[:7]])
+def test_ghforge_finds_the_pr_that_merged_as_the_commit(given):
+    reply = pulls((11, None), (12, "d" * 40), (13, SHA))
+    gh = FakeGh({"repo view": "o/r\n", f"api repos/o/r/commits/{given}/pulls": reply})
+
+    assert GhForge(run=gh).merged_pr(given) == (13, SHA)
+
+
+def test_ghforge_finds_no_pr_for_a_commit_its_prs_didnt_merge_as():
+    # A rebase merge lists the PR on each of its commits, but merges as the last one only.
+    reply = pulls((12, "d" * 40))
+    gh = FakeGh({"repo view": "o/r\n", f"api repos/o/r/commits/{SHA}/pulls": reply})
+
+    assert GhForge(run=gh).merged_pr(SHA) is None
+
+
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
@@ -436,3 +487,17 @@ def test_ghforge_reads_the_apps_newest_results_at_the_head():
 
     assert posted == [("build", "pass"), ("claude / review", "pass")]
     assert GhForge(run=gh).posted_results("o/r", 7, "c" * 40, "loop-app[bot]") is None
+
+
+def test_an_audit_github_cant_read_fails_with_its_message(monkeypatch, capsys):
+    monkeypatch.setattr(local_ci_run, "GhForge", lambda: GhForge(run=FakeGh({}, fail="no access")))
+
+    assert local_ci.main(["--audit", "5ca1ab1e"]) == 1
+    assert capsys.readouterr().out == "Can't audit 5ca1ab1: gh repo view: no access\n"
+
+
+def test_ghforge_lists_every_pr_a_commit_is_in():
+    gh = FakeGh({"repo view": "o/r\n", f"api repos/o/r/commits/{SHA}/pulls": "3\n7\n"})
+
+    assert GhForge(run=gh).pr_numbers(SHA) == {3, 7}
+    assert gh.calls[-1][-2:] == ["--jq", ".[].number"]

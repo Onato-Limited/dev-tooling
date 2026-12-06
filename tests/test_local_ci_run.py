@@ -18,6 +18,7 @@ from devtool.local_ci_run import (
     SIZE_DIFF,
     OffTheDiff,
     PullRequest,
+    audit_posted,
     merge_posted,
     run,
 )
@@ -66,6 +67,15 @@ class FakeForge:
         self.asked_for = []
         self.alarms = []
         self.refuse = {}  # an error a merge step raises, by the step's name
+        self.merged_as = {}  # a commit on main → the PR that merged as it
+        self.listed = {}  # a commit → every PR GitHub lists it in
+
+    def merged_pr(self, sha):
+        found = ((number, full) for full, number in self.merged_as.items() if full.startswith(sha))
+        return next(found, None)
+
+    def pr_numbers(self, sha):
+        return self.listed.get(sha, set())
 
     def posted_results(self, repository, number, head, login):
         self.asked_for.append((repository, number, head, login))
@@ -1423,3 +1433,144 @@ def test_a_shell_checks_base_diffs_to_the_prs_files_in_its_tree(caller, tmp_path
 
     assert run_local_ci(forge, tmp_path) == 0
     assert seen.read_text().splitlines() == ["b.txt", "pr.txt"]
+
+
+LOOP_APP = {".ralph/config": "app_slug = loop-app\n"}
+
+
+def merged_from_github(forge, tmp_path, *rows, required=None):
+    """PR #7, squash-merged on origin's main some other way than local-ci --merge, with the
+    app's results at its head; `required` is the squash's new .github/required-checks. Gives
+    the merge commit."""
+    origin = tmp_path / "origin"
+    (origin / "pr.txt").write_text("the PR\n")
+    if required is not None:
+        (origin / ".github/required-checks").write_text(required)
+    git(origin, "add", "-A")
+    git(origin, "commit", "-q", "-m", "t (#7)")
+    sha = git(origin, "rev-parse", "HEAD")
+    forge.merged_as[sha] = 7
+    if rows:
+        forge.posted[forge.pr.head] = list(rows)
+    return sha
+
+
+def test_a_merge_audited_from_the_results_posted_at_its_head_records_the_audit(
+    caller, tmp_path, capsys
+):
+    forge = caller(checks(f'build = "touch {tmp_path}/ran"\n', "build\n") | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, ("build", "pass"))
+
+    assert audit_posted(sha[:7], forge) == 0
+    [(repo, commented, body)] = forge.commit_comments
+    assert (repo, commented) == ("o/r", sha)
+    assert body.startswith(f"## Audit run locally\n\nPR #7 merged as {sha} by squash, at ")
+    assert forge.asked_for == [("o/r", 7, forge.pr.head, "loop-app[bot]")]
+    assert forge.merged == []
+    assert not (tmp_path / "ran").exists()
+
+
+def test_the_checks_are_the_ones_the_base_required_before_the_merge(caller, tmp_path):
+    forge = caller(GREEN | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, ("build", "pass"), required="build\nlint\n")
+
+    assert audit_posted(sha, forge) == 0
+    assert len(forge.commit_comments) == 1
+
+
+HAND_AUDIT = "Audit it by hand, then post the app's `## Audit run locally` comment on it."
+
+
+@pytest.mark.parametrize(
+    ("rows", "said"),
+    [
+        ((("build", "fail"),), "without every check green: build: fail."),
+        ((), "PR #7 has no local-ci results at"),
+        ((("lint", "pass"),), "required other checks than PR #7's results at"),
+    ],
+    ids=["a check failed", "no results at the head", "other checks"],
+)
+def test_a_merge_whose_results_at_its_head_arent_all_green_isnt_audited(
+    caller, tmp_path, capsys, rows, said
+):
+    forge = caller(GREEN | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, *rows)
+
+    assert audit_posted(sha, forge) == 1
+    assert forge.commit_comments == []
+    out = capsys.readouterr().out
+    assert said in out
+    assert HAND_AUDIT in out
+
+
+def test_a_commit_no_pr_merged_as_isnt_audited(caller, capsys):
+    forge = caller(GREEN | LOOP_APP)
+
+    assert audit_posted(MERGED_AS, forge) == 1
+    assert forge.commit_comments == []
+    out = capsys.readouterr().out
+    assert f"No PR merged as {MERGED_AS[:7]}" in out
+    assert HAND_AUDIT in out
+
+
+def test_a_merge_commit_raises_the_alarm_naming_the_audit(caller, tmp_path):
+    forge = caller(GREEN | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, ("build", "pass"))
+    forge.merge_parents = 2
+
+    assert audit_posted(sha, forge) == 1
+    assert forge.commit_comments == []
+    [(_, alarm)] = forge.alarms
+    assert f"Run: devtool local-ci --audit {sha} of PR #7" in alarm
+
+
+def test_a_merge_by_anyone_is_audited_from_the_apps_results(caller, tmp_path):
+    # --audit runs none of the PR's code: the trust is in the app's results at the head.
+    forge = caller(GREEN | LOOP_APP, author="stranger")
+    sha = merged_from_github(forge, tmp_path, ("build", "pass"))
+
+    assert audit_posted(sha, forge) == 0
+    assert len(forge.commit_comments) == 1
+
+
+def test_a_merge_whose_base_required_no_checks_isnt_audited(caller, tmp_path, capsys):
+    forge = caller({".github/local-ci.toml": "[checks]\n"} | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, ("build", "pass"))
+
+    assert audit_posted(sha, forge) == 1
+    assert forge.commit_comments == []
+    assert forge.asked_for == []
+    assert f"No .github/required-checks at {sha}^" in capsys.readouterr().out
+
+
+def test_a_rebase_merge_of_several_commits_raises_the_alarm(caller, tmp_path):
+    forge = caller(GREEN | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, ("build", "pass"))
+    earlier = git(tmp_path / "origin", "rev-parse", f"{sha}^")
+    forge.listed[earlier] = {3, 7}
+
+    assert audit_posted(sha, forge) == 1
+    assert forge.commit_comments == []
+    [(_, alarm)] = forge.alarms
+    assert f"#7 was rebase-merged: it merged as {sha}, not as this commit" in alarm
+    assert f"Run: devtool local-ci --audit {sha} of PR #7" in alarm
+
+
+def test_a_squash_after_another_prs_commit_is_audited(caller, tmp_path):
+    forge = caller(GREEN | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, ("build", "pass"))
+    forge.listed[git(tmp_path / "origin", "rev-parse", f"{sha}^")] = {3}
+
+    assert audit_posted(sha, forge) == 0
+    assert forge.alarms == []
+
+
+def test_a_merge_whose_pr_cant_be_fetched_isnt_audited(caller, tmp_path, capsys):
+    forge = caller(GREEN | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, ("build", "pass"))
+    forge.merged_as[sha] = 8
+
+    assert audit_posted(sha, forge) == 1
+    assert forge.asked_for == []
+    [said] = capsys.readouterr().out.splitlines()
+    assert said.startswith("Can't fetch PR #8 from origin: ")
