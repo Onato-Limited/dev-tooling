@@ -2120,8 +2120,10 @@ def test_a_merge_the_local_audit_refuses_stops_the_loop_before_any_newer_one_is_
 
     assert audited == [OLDER]
     assert session.worked == []
-    assert stop.startswith(
-        f"Ralph loop stopped: NEEDS_HUMAN: main's latest audit failed: {AUDIT_RUN}."
+    assert stop == (
+        f"Ralph loop stopped: NEEDS_HUMAN: `local-ci --audit` couldn't audit {OLDER[:7]}, a merge "
+        "Actions couldn't audit either. Audit it by hand, then post the app's "
+        "`## Audit run locally` comment on it, and on each newer merge it couldn't reach."
     )
 
 

@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Protocol
 
 from devtool import brief
+from devtool.main_audit import LOCAL_AUDIT
 
 TODO, IN_PROGRESS, IN_REVIEW, DONE = "Todo", "In progress", "In review", "Done"
 NO_STATUS = "No status"  # on the milestone, but given no status on the board
@@ -331,14 +332,19 @@ class _Loop:
         """Why `main` can't be trusted: it took a push that bypassed the policy."""
         holds = []
         url = self.github.failed_audit()
+        stuck = None
         if url and self.local_audit and (merges := self.github.unaudited_merges()):
             # Oldest first, stopping at one it can't audit: the gate reads main's newest audit,
             # so a newer one audited would hide it.
-            for sha in merges:
-                if not self.local_audit(sha):
-                    break
+            stuck = next((sha for sha in merges if not self.local_audit(sha)), None)
             url = self.github.failed_audit()
-        if url:
+        if stuck:
+            holds.append(
+                f"`local-ci --audit` couldn't audit {stuck[:7]}, a merge Actions couldn't audit "
+                f"either. Audit it by hand, then post the app's `{LOCAL_AUDIT}` comment on it, "
+                "and on each newer merge it couldn't reach"
+            )
+        elif url:
             # Most violations fail the same way on a re-run; a newer green run is what lifts it.
             holds.append(
                 f"main's latest audit failed: {url}. The loop starts again once main's newest "
