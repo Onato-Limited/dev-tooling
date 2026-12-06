@@ -119,9 +119,11 @@ def review(args, inputs: dict[str, str], repo: str, work: Path) -> int:
         given.joinpath("diff.patch").write_text(git("diff", f"{args.base}...HEAD").stdout)
         rules_dir = tree / review_prompt.RULES_DIR
         rules = [inputs["standards"], "CLAUDE.md", inputs["spec"], "REVIEW.md"]
+        copied = review_prompt.copy_rules(args.base, rules, rules_dir)
         prompt = review_prompt.render(
             rules_dir,
-            review_prompt.copy_rules(args.base, rules, rules_dir),
+            copied,
+            review_prompt.copy_skills(args.base, rules_dir),
             repo=repo,
             pr="none yet",
             earlier="No earlier review threads.",
