@@ -474,6 +474,8 @@ def test_a_skill_with_no_readable_description_is_listed_by_its_path(repo, capsys
             ".claude/skills/broken/SKILL.md": "---\ndescription: [unclosed\n---\n",
             ".claude/skills/late/SKILL.md": "# Late\n---\ndescription: Not frontmatter.\n---\n",
             ".claude/skills/dated/SKILL.md": "---\nupdated: 2025-02-30\ndescription: x\n---\n",
+            ".claude/skills/blank/SKILL.md": "---\ndescription:\n---\n",
+            ".claude/skills/listed/SKILL.md": "---\n- a list\n---\n",
         }
     )
 
@@ -484,6 +486,8 @@ def test_a_skill_with_no_readable_description_is_listed_by_its_path(repo, capsys
     assert "- `.review-rules/.claude/skills/broken/SKILL.md`\n" in out
     assert "- `.review-rules/.claude/skills/late/SKILL.md`\n" in out
     assert "- `.review-rules/.claude/skills/dated/SKILL.md`\n" in out
+    assert "- `.review-rules/.claude/skills/blank/SKILL.md`\n" in out
+    assert "- `.review-rules/.claude/skills/listed/SKILL.md`\n" in out
 
 
 def test_a_local_review_lists_the_skills_in_the_prs_tree(repo, capsys, tmp_path_factory):
