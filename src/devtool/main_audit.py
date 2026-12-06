@@ -189,7 +189,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, rest: Rest = gh_rest) -> in
     return 1
 
 
-def raise_alarm(repo: str, alarm: str, assignee: str, rest: Rest, wording: Wording) -> str:
+def raise_alarm(repo: str, alarm: str, assignee: str | None, rest: Rest, wording: Wording) -> str:
     """Comment on the open policy-violation issue, or open one; say which."""
     already = rest("GET", f"repos/{repo}/issues?labels={LABEL}&state=open")
     if already:
@@ -201,10 +201,10 @@ def raise_alarm(repo: str, alarm: str, assignee: str, rest: Rest, wording: Wordi
         "title": wording.title,
         "body": f"{wording.opening}\n\n{alarm}",
         "labels[]": LABEL,
-        "assignees[]": assignee,
-    }
+    } | ({"assignees[]": assignee} if assignee else {})
     opened = rest("POST", f"repos/{repo}/issues", issue)
-    return f"{wording.command}: opened #{opened['number']} for {assignee}."
+    whom = f" for {assignee}" if assignee else ""
+    return f"{wording.command}: opened #{opened['number']}{whom}."
 
 
 def report(violations: list[Violation], run_url: str) -> str:

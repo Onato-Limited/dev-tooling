@@ -390,6 +390,23 @@ def test_ghforge_raises_the_alarm_as_the_app_for_whoever_runs_it(caller_repo, ca
     assert capsys.readouterr().out == "main-audit: opened #12 for owner.\n"
 
 
+def test_in_a_ralph_session_the_alarm_is_raised_with_no_assignee(caller_repo, capsys, monkeypatch):
+    monkeypatch.setenv("RALPH_TOKEN_FILE", "/private/token")
+    gh = AppGh(
+        {
+            "api -X GET repos/o/r/issues?labels=policy-violation": "[]",
+            "api -X POST repos/o/r/issues": '{"number": 12}',
+        }
+    )
+    forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
+
+    forge.raise_alarm("o/r", "- **PRs merge by squash** (5ca1ab1e): ...")
+
+    opened = [args for args in gh.calls if args[3:5] == ["POST", "repos/o/r/issues"]]
+    assert not any(arg.startswith("assignees[]") for arg in opened[0])
+    assert capsys.readouterr().out == "main-audit: opened #12.\n"
+
+
 def results_body(head, result):
     return (
         f"## Checks run locally\n\nOn Darwin arm64, at {head}, with devtool 2.35.0.\n\n"

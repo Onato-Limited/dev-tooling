@@ -607,6 +607,4 @@ class GhForge:
         def rest(method: str, path: str, fields: dict | None = None) -> dict:
             return json.loads(self._as_app(method, path, fields or {}))
 
-        print(
-            main_audit.raise_alarm(repository, alarm, self.viewer() or "", rest, main_audit.AUDIT)
-        )
+        print(main_audit.raise_alarm(repository, alarm, self.viewer(), rest, main_audit.AUDIT))
