@@ -2263,3 +2263,14 @@ def test_main_turning_red_during_a_session_lets_it_finish_and_takes_no_next_issu
     assert session.worked == [7]
     assert github.prs[40].merged
     assert stop.startswith(f"Ralph loop stopped: NEEDS_HUMAN: main is red: {RED}.")
+
+
+def test_a_red_main_starts_no_improver_session():
+    github = FakeGitHub([Issue(7, TODO), Issue(8, TODO)])
+    session = FakeSession(github, {7: merged_run(40), 8: merged_run(41)})
+    session.while_running[7] = lambda: setattr(github, "red", RED)
+
+    stop = loop(github, session, improves=True)
+
+    assert session.improved == []
+    assert stop.startswith(f"Ralph loop stopped: NEEDS_HUMAN: main is red: {RED}.")

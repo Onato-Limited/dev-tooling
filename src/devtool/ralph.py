@@ -82,6 +82,9 @@ class Improvement:
     left_in_place: str | None = None  # why its worktree could not be removed
 
 
+RED_MAIN = "NEEDS_HUMAN: main is red"
+
+
 class GitHubError(Exception):
     """A GitHub call failed; the message names the command and its error."""
 
@@ -396,7 +399,9 @@ class _Loop:
         if issue is None or halt:
             # No more sessions, but the open PRs still need merging before the loop stops.
             stop = self.wait_for_merges(Stop(halt))
-            if stop == Stop(halt) and self.merged and self.improves:  # merged, not timed out
+            red = (halt or "").startswith(RED_MAIN)  # getting main green comes first
+            merged = stop == Stop(halt) and self.merged  # merged, not timed out
+            if merged and self.improves and not red:
                 self.improve()
                 return None  # its PRs need merging before the loop stops
             return stop
@@ -429,7 +434,7 @@ class _Loop:
             return f"iteration cap ({self.max_iterations}) reached"
         if red := self.github.red_main():
             return (
-                f"NEEDS_HUMAN: main is red: {red}. The loop takes no issue until main's newest "
+                f"{RED_MAIN}: {red}. The loop takes no issue until main's newest "
                 "push run of each required check is green: revert or fix the PR that broke it"
             )
         return None

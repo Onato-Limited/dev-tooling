@@ -553,8 +553,13 @@ class GitHubAdapter:
         for commit in data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]:
             rollup = commit["statusCheckRollup"]
             runs = [n for n in (rollup["contexts"]["nodes"] if rollup else []) if n]
+            # A cancelled run, or one Actions refused before any step, checked nothing.
             done = sorted(
-                (run for run in runs if run["conclusion"] not in UNDECIDED),
+                (
+                    run
+                    for run in runs
+                    if run["conclusion"] in RED | GREEN and run["steps"]["totalCount"]
+                ),
                 key=lambda run: run["startedAt"],
                 reverse=True,
             )
@@ -563,7 +568,7 @@ class GitHubAdapter:
         red = [
             f"`{name}` ({newest[name]['detailsUrl']})"
             for name in load_patterns(listed)
-            if name in newest and newest[name]["conclusion"] not in GREEN
+            if name in newest and newest[name]["conclusion"] in RED
         ]
         return ", ".join(red) or None
 
@@ -584,6 +589,7 @@ class GitHubAdapter:
 
 
 UNDECIDED = {None, "SKIPPED"}
+RED = {"FAILURE", "TIMED_OUT"}
 
 
 def newest_runs(commit: dict) -> dict[str, dict]:

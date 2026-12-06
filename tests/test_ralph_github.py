@@ -1114,8 +1114,22 @@ LINT_RED = "`lint` (https://github.com/owner/repo/actions/runs/9)"
             None,
         ),
         ([None], None),
+        ([[audit_run("FAILURE", name="lint", steps=0)]], None),
+        ([[audit_run("CANCELLED", name="lint")], [audit_run("SUCCESS", name="lint")]], None),
+        ([[audit_run("TIMED_OUT", name="lint")]], LINT_RED),
     ],
-    ids=["red", "green since", "still running", "not required", "two", "re-run green", "no runs"],
+    ids=[
+        "red",
+        "green since",
+        "still running",
+        "not required",
+        "two",
+        "re-run green",
+        "no runs",
+        "refused before any step",
+        "cancelled after green",
+        "timed out",
+    ],
 )
 def test_main_is_red_when_a_required_checks_newest_completed_run_failed(history, red):
     gh = FakeGh(REQUIRED, main_history(*history))
