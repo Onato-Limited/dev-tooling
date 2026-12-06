@@ -179,3 +179,21 @@ def test_a_binary_rules_file_counts_by_its_bytes(tmp_path, monkeypatch):
 
     assert first != review_skip.rules()
     assert first[".claude/skills/swiftui/icon.png"].startswith("sha256:")
+
+
+def test_the_prs_diff_file_isnt_a_rule_but_the_files_left_out_of_it_are(tmp_path, monkeypatch):
+    # pr.diff's hunk offsets move when the branch is brought up to date; the skip hashes the
+    # PR's diff itself, so the review isn't run again for that.
+    monkeypatch.chdir(tmp_path)
+    rules = tmp_path / ".review-rules"
+    rules.mkdir()
+    (rules / "CODING_STANDARDS.md").write_text("standards\n")
+    (rules / "pr.diff").write_text("@@ -1,2 +1,3 @@\n")
+    (rules / "excluded.txt").write_text("vendor/a.py\n")
+    first = review_skip.rules()
+    (rules / "pr.diff").write_text("@@ -11,2 +11,3 @@\n")
+
+    assert review_skip.rules() == first
+    assert "pr.diff" not in first
+    (rules / "excluded.txt").write_text("vendor/b.py\n")
+    assert review_skip.rules() != first
