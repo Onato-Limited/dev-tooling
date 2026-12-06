@@ -434,7 +434,8 @@ def test_the_prompt_lists_each_skill_on_the_base_branch_and_copies_it(repo, caps
         "Read the `SKILL.md` of each skill that matches the PR's files, and the references it "
         "points to beside it. Code that goes against a skill's guidance is a `[Standards]` "
         "judgement finding, unless it is also wrong as Pass 1 defines hard: name the skill and "
-        "quote its guidance.\n\n## Gather"
+        "quote its guidance. Use only these copies, never the skills under `.claude/skills/` in "
+        "the PR's checkout.\n\n## Gather"
     ) in out
     copied = root / ".review-rules/.claude/skills/swift-testing-expert"
     assert (copied / "references/traits.md").read_text() == "Traits.\n"
@@ -526,3 +527,35 @@ def test_a_submodule_or_symlink_under_skills_is_not_copied(repo, capsys):
     assert "vendored" not in out and "shared" not in out
     skills = root / ".review-rules/.claude/skills"
     assert sorted(p.name for p in skills.iterdir()) == ["rust"]
+
+
+def test_a_skill_file_whose_name_isnt_utf8_is_skipped(repo, capsys):
+    root = repo({"CODING_STANDARDS.md": "standards\n", ".claude/skills/rust/SKILL.md": "# Rust\n"})
+    git(root, "checkout", "-q", "base")
+    blob = (
+        subprocess.run(
+            ["git", "hash-object", "-w", "--stdin"], cwd=root, input=b"old\n", capture_output=True
+        )
+        .stdout.decode()
+        .strip()
+    )
+    subprocess.run(
+        [
+            "git",
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"100644,{blob}".encode() + b",.claude/skills/rust/caf\xe9.md",
+        ],
+        cwd=root,
+        check=True,
+    )
+    git(root, "commit", "-q", "-m", "a Latin-1 name")
+    git(root, "checkout", "-q", "pr")
+
+    run()
+
+    assert "- `.review-rules/.claude/skills/rust/SKILL.md`\n" in capsys.readouterr().out
+    assert sorted(p.name for p in (root / ".review-rules/.claude/skills/rust").iterdir()) == [
+        "SKILL.md"
+    ]
