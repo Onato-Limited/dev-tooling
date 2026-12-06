@@ -123,7 +123,8 @@ def diff(ctx: Context, args: list[str]) -> str:
     """The PR's diff from where it left its base, as its job's step reads it. A line that isn't
     UTF-8 comes through as surrogate escapes, which pr-shape expects."""
     return subprocess.run(
-        ["git", *args, f"{ctx.base}...HEAD"],
+        # The base's .gitattributes: the PR's could mark its own code `-diff`.
+        ["git", f"--attr-source={ctx.base}", *args, f"{ctx.base}...HEAD"],
         cwd=ctx.tree,
         check=True,
         capture_output=True,

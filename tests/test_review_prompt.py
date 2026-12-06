@@ -745,3 +745,17 @@ def test_the_diff_is_a_plain_patch_whatever_the_git_config(repo, capsys):
     assert "diff --git a/app.py b/app.py\n" in diff
     assert "\x1b[" not in diff
     assert "not-a-patch" not in diff
+
+
+def test_a_pr_cant_mark_its_own_change_as_binary_to_hide_it(repo, capsys):
+    root = repo({"CODING_STANDARDS.md": "standards\n", "app.py": "x = 1\n"})
+    (root / ".gitattributes").write_text("app.py -diff\n")
+    (root / "app.py").write_text("x = 2\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "hide it")
+
+    run()
+
+    diff = (root / ".review-rules/pr.diff").read_text()
+    assert "Binary files" not in diff
+    assert "+x = 2\n" in diff

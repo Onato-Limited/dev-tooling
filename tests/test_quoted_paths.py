@@ -23,14 +23,14 @@ def test_every_git_diff_in_pr_policy_prints_paths_unquoted():
     diffs = [run for run in steps().values() if "git diff" in run or "quotePath" in run]
 
     assert len(diffs) == 4
-    assert all("git -c core.quotePath=false diff" in " ".join(run.split()) for run in diffs)
+    assert all("-c core.quotePath=false diff" in " ".join(run.split()) for run in diffs)
 
 
 def test_every_path_listing_in_pr_policy_is_nul_separated():
     listings = [run for run in steps().values() if "--name-only" in run or "--numstat" in run]
 
     assert len(listings) == 3
-    assert all("git -c core.quotePath=false diff -z " in " ".join(r.split()) for r in listings)
+    assert all("-c core.quotePath=false diff -z " in " ".join(r.split()) for r in listings)
 
 
 def changed_by(step: str, repo: Path) -> str:
@@ -201,3 +201,24 @@ def test_an_added_crlf_line_matches_a_pattern_anchored_at_its_end(tmp_path, caps
 def test_a_quoted_name_holding_a_byte_that_isnt_utf8_is_read_as_written():
     # Python reads such a byte as a lone surrogate under a C or C.UTF-8 locale.
     assert header_path('"a\udce9\\"b"') == 'a\udce9"b'
+
+
+def test_every_git_diff_in_pr_policy_reads_the_bases_attributes():
+    # The PR's .gitattributes could mark its own code `-diff`, hiding it from size and shape.
+    diffs = [run for run in steps().values() if "quotePath" in run]
+
+    assert len(diffs) == 4
+    assert all('git --attr-source="origin/$BASE_REF" -c' in run for run in diffs)
+
+
+def test_pr_shape_sees_a_change_the_pr_marks_as_binary(tmp_path):
+    repo = scratch_repo(tmp_path, "x.sql")
+    (repo / ".gitattributes").write_text("db/x.sql -diff\n")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    for args in (["add", "-A"], ["commit", "-q", "-m", "hide it"]):
+        subprocess.run([*git, *args], cwd=repo, check=True, capture_output=True)
+
+    diff = changed_by("Check the PR's title, body, diff and author", repo)
+
+    assert "Binary files" not in diff
+    assert "+Mutex lock;\n" in diff

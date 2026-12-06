@@ -120,6 +120,8 @@ def write_diff(base: str, head: str, rules_dir: Path) -> list[str]:
             # The same patch on any machine, whatever the owner's diff, color and prefix config.
             [
                 "git",
+                # The base's .gitattributes: the PR's could mark its own code `-diff`.
+                f"--attr-source={base}",
                 "-c",
                 "core.quotePath=false",
                 "diff",
