@@ -340,3 +340,22 @@ def test_devtool_review_local_runs_from_the_cli(branch, claude, monkeypatch):
 
     assert cli(["review", "--local"]) == 0
     assert (seen / "args").exists()
+
+
+def test_the_prompt_lists_the_skills_on_the_base(branch, claude):
+    seen = claude()
+    skill = branch / ".claude/skills/rust/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: rust\ndescription: Idiomatic Rust.\n---\n")
+    git(branch, "add", "-A")
+    git(branch, "commit", "-qm", "Add the Rust skill")
+    (branch / "app.py").write_text("x = 3\n")
+    git(branch, "commit", "-qam", "x = 3")
+
+    review("--base", "HEAD~1")
+
+    prompt = seen.joinpath("stdin").read_text()
+    tree = seen.joinpath("args").read_text().splitlines()[2]
+    assert f"- `{tree}/.review-rules/.claude/skills/rust/SKILL.md`: Idiomatic Rust.\n" in prompt
+    copied = seen / "tree/.review-rules/.claude/skills/rust/SKILL.md"
+    assert copied.read_text() == skill.read_text()

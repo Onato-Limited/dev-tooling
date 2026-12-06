@@ -215,7 +215,11 @@ jobs:
 
 The rules come from the PR's **base branch**, so a PR can't loosen the rules it is reviewed
 against: `standards` (required), `CLAUDE.md`, `spec` and `REVIEW.md` when present, and any file
-`REVIEW.md` includes with a line that is only `@<path>`. The review makes a Standards pass over
+`REVIEW.md` includes with a line that is only `@<path>`. Agent skills under `.claude/skills/`
+come from the base branch too: the prompt lists each `SKILL.md` with its `description`, and the
+review reads the skills that match the PR's files and treats code that goes against one as a
+Standards finding. A skill a PR adds guides reviews only once it has merged. The review makes a
+Standards pass over
 the diff and PR body, and a Spec pass against the issue the PR closes and the spec. Every inline
 finding starts with a label, `[Standards]` or `[Spec]` then `hard:` or `judgement:`. Hard is for
 what is wrong: a bug, a broken rule, a claim in the PR body the diff contradicts. A hard finding

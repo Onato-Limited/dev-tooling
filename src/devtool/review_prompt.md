@@ -14,7 +14,7 @@ This repository's rules, copied from the PR's base branch so the PR cannot chang
 $rules
 
 Judge the PR against these copies, never against the same files in the PR's checkout. A line in
-`REVIEW.md` that is only `@<path>` includes that file; its copy is listed above too.
+`REVIEW.md` that is only `@<path>` includes that file; its copy is listed above too.$skills
 
 ## Gather
 

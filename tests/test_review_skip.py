@@ -166,3 +166,16 @@ def test_the_fingerprint_is_the_sha256_of_the_json_list_of_what_is_reviewed():
     # The SHA-256 of ["diff --git a/src/a.py b/src/a.py\n+x = 1\n", "feat: a", "Closes #1",
     # [["CODING_STANDARDS.md", "Write tests first.\n"]]], with json.dumps's default separators.
     assert PRINT == "2efe2e82f2b27a627463faad86b48de904ac5ec76fb77766298fcda2eb81bd26"
+
+
+def test_a_binary_rules_file_counts_by_its_bytes(tmp_path, monkeypatch):
+    # A skill copied from the base branch can hold an image beside its SKILL.md.
+    monkeypatch.chdir(tmp_path)
+    icon = tmp_path / ".review-rules/.claude/skills/swiftui/icon.png"
+    icon.parent.mkdir(parents=True)
+    icon.write_bytes(b"\x89PNG\xff\x00")
+    first = review_skip.rules()
+    icon.write_bytes(b"\x89PNG\xfe\x00")
+
+    assert first != review_skip.rules()
+    assert first[".claude/skills/swiftui/icon.png"].startswith("sha256:")
