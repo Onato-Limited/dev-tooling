@@ -1668,6 +1668,8 @@ def test_merge_lists_every_blocker_and_runs_no_check_when_any_is_there(caller, t
         "- no `merge-when-green` label\n"
         "- no `## Retro notes` comment\n"
         "- conflicts with the base branch; resolve them and push\n"
+        "Fix each, then run local-ci --merge again. `devtool local-ci 7` without --merge "
+        "runs the checks, and its review-threads log names each blocking thread.\n"
     )
     assert not ran.exists()
     assert forge.comments == []
@@ -1691,13 +1693,14 @@ def test_without_merge_a_pr_without_the_label_still_has_its_checks_run(caller, t
     assert len(forge.comments) == 1
 
 
-def test_github_refusing_the_merge_state_stops_before_any_check(caller, tmp_path, capsys):
+@pytest.mark.parametrize("error", [QueryError("rate limited"), GitHubError("HTTP 403")])
+def test_github_refusing_the_merge_state_stops_before_any_check(caller, tmp_path, capsys, error):
     forge = on_github(caller(GREEN))
-    forge.refuse["merge_view"] = QueryError("rate limited")
+    forge.refuse["merge_view"] = error
 
     assert merge_by_hand(forge, tmp_path) == 1
     assert capsys.readouterr().out == (
-        "Can't read PR #7's merge state, so no check is run: rate limited\n"
+        f"Can't read PR #7's merge state, so no check is run: {error}\n"
         "The `gh` login running local-ci needs to read the PR. Run it again once it can.\n"
     )
     assert forge.comments == []
@@ -1760,4 +1763,17 @@ def test_a_run_by_hand_lists_a_blocker_that_came_with_the_update(caller, tmp_pat
     assert len(forge.comments) == 1  # only the first head's checks ran
     assert capsys.readouterr().out.endswith(
         "PR #7 can't merge, so no check is run:\n- 1 blocking review threads\n"
+        "Fix each, then run local-ci --merge again. `devtool local-ci 7` without --merge "
+        "runs the checks, and its review-threads log names each blocking thread.\n"
     )
+
+
+def test_the_merge_step_alone_passes_its_sleep_on_when_it_runs_the_checks(caller, tmp_path):
+    files = checks('build = "true"\nlint = "true"\n', "build\nlint\n")
+    forge = on_github(caller(files | {".ralph/config": "app_slug = loop-app\n"}), behind=True)
+    update_on_origin(forge, tmp_path)
+    forge.posted[forge.pr.head] = [("build", "pass")]
+    waited = []
+
+    assert merge_posted(7, forge, sleep=waited.append) == 0
+    assert waited == [5]
