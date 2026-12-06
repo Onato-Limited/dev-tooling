@@ -506,7 +506,7 @@ def test_ghforge_lists_every_pr_a_commit_is_in():
 APPLE_GIT = "git version 2.39.5 (Apple Git-154)\n"
 
 
-@pytest.mark.parametrize("argv", [["7"], ["7", "--merge"], ["--audit", "5ca1ab1e"]])
+@pytest.mark.parametrize("argv", [["7"], ["7", "--merge"]])
 def test_local_ci_refuses_a_git_too_old_to_read_the_bases_attributes(monkeypatch, capsys, argv):
     ran = []
     monkeypatch.setattr(local_ci, "git_version", lambda: APPLE_GIT)
@@ -536,3 +536,10 @@ def test_the_git_version_is_gits_own_answer():
 
 def test_a_git_version_it_cant_read_isnt_refused():
     assert local_ci.too_old("git version (custom build)") is None
+
+
+def test_an_audit_runs_no_diff_so_any_git_will_do(monkeypatch):
+    monkeypatch.setattr(local_ci, "git_version", lambda: APPLE_GIT)
+    monkeypatch.setattr(local_ci_run, "audit_posted", lambda sha, forge: 0)
+
+    assert local_ci.main(["--audit", "5ca1ab1e"]) == 0

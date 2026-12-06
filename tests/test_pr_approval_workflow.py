@@ -1,5 +1,6 @@
 """pr-approval runs pr-policy's two approval jobs on their own, for review events."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -63,7 +64,7 @@ def test_size_counts_a_file_the_pr_marks_as_binary(tmp_path):
         if s.get("name") == "Count changed lines"
     )
     env = {
-        "PATH": f"{stub.parent}:/usr/bin:/bin",
+        "PATH": f"{stub.parent}:{os.environ['PATH']}",
         "RUNNER_TEMP": str(tmp_path),
         "HOME": str(tmp_path),
     }

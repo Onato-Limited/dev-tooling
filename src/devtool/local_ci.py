@@ -330,7 +330,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
         help="audit a commit on main that a PR merged as, from the results posted at its head",
     )
     args = parser.parse_args(argv)
-    if (args.audit is not None or not args.plan) and (old := too_old(git_version())):
+    if args.audit is None and not args.plan and (old := too_old(git_version())):
         print(
             f"local-ci needs git {'.'.join(map(str, MIN_GIT))} or newer, to read .gitattributes "
             f"from the PR's base; this is {old}. Install a newer git, such as Homebrew's, and put "
