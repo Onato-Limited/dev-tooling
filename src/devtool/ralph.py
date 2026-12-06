@@ -82,6 +82,9 @@ class Improvement:
     left_in_place: str | None = None  # why its worktree could not be removed
 
 
+RED_MAIN = "NEEDS_HUMAN: main is red"
+
+
 class GitHubError(Exception):
     """A GitHub call failed; the message names the command and its error."""
 
@@ -109,6 +112,7 @@ class GitHub(ReadsBoard, Protocol):
     # The owner's newest comment on the PR since its brief was last edited, by its ID.
     def owner_comment(self, pr: int) -> int | None: ...
     def failed_audit(self) -> str | None: ...  # main's latest audit run's URL, if it is red
+    def red_main(self) -> str | None: ...  # main's red required checks, with their runs
     def unaudited_merges(self) -> list[str]: ...  # those Actions refused, oldest first
     def policy_violations(self) -> list[int]: ...  # the open policy-violation issues
 
@@ -395,7 +399,11 @@ class _Loop:
         if issue is None or halt:
             # No more sessions, but the open PRs still need merging before the loop stops.
             stop = self.wait_for_merges(Stop(halt))
-            if stop == Stop(halt) and self.merged and self.improves:  # merged, not timed out
+            red = (halt or "").startswith(RED_MAIN)  # getting main green comes first
+            if red and stop is not None and stop != Stop(halt):
+                return Stop(f"{halt}; {stop.headline}")
+            merged = stop == Stop(halt) and self.merged  # merged, not timed out
+            if merged and self.improves and not red:
                 self.improve()
                 return None  # its PRs need merging before the loop stops
             return stop
@@ -426,6 +434,11 @@ class _Loop:
     def halt(self) -> str | None:
         if self.max_iterations and self.iterations == self.max_iterations:
             return f"iteration cap ({self.max_iterations}) reached"
+        if red := self.github.red_main():
+            return (
+                f"{RED_MAIN}: {red}. The loop takes no issue until main's newest "
+                "push run of each required check is green: revert or fix the PR that broke it"
+            )
         return None
 
     def refresh_pending(self) -> None:
