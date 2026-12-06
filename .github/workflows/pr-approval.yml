@@ -56,7 +56,8 @@ jobs:
           APPROVER: ${{ inputs.approver }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
         run: >
-          git -c core.quotePath=false diff -z --numstat "origin/$BASE_REF...HEAD"
+          git --attr-source="origin/$BASE_REF" -c core.quotePath=false diff -z --numstat
+          "origin/$BASE_REF...HEAD"
           | uv run --quiet --frozen --no-dev --project .devtool devtool pr-size
           --limit "$LIMIT" --reviews "$RUNNER_TEMP/reviews.json" --author "$AUTHOR"
           ${APPROVER:+--approver "$APPROVER"}
@@ -109,7 +110,7 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
         run: >
-          git -c core.quotePath=false diff -z --name-only --no-renames "origin/$BASE_REF...HEAD"
+          git --attr-source="origin/$BASE_REF" -c core.quotePath=false diff -z --name-only --no-renames "origin/$BASE_REF...HEAD"
           | uv run --quiet --frozen --no-dev --project .devtool devtool codeowners
           --codeowners "$RUNNER_TEMP/CODEOWNERS" --reviews "$RUNNER_TEMP/reviews.json"
           --author "$AUTHOR"

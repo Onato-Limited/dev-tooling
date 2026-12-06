@@ -545,7 +545,8 @@ def test_each_runners_git_diff_is_its_jobs(job, diff):
     workflow = yaml.safe_load((WORKFLOWS / "pr-policy.yml").read_text())
     runs = " ".join(step.get("run", "") for step in workflow["jobs"][job]["steps"])
 
-    assert f'git {shlex.join(diff)} "origin/$BASE_REF...HEAD"' in " ".join(runs.split())
+    expected = f'git --attr-source="origin/$BASE_REF" {shlex.join(diff)} "origin/$BASE_REF...HEAD"'
+    assert expected in " ".join(runs.split())
 
 
 @pytest.mark.parametrize(
@@ -1576,3 +1577,12 @@ def test_a_merge_whose_pr_cant_be_fetched_isnt_audited(caller, tmp_path, capsys)
     assert forge.asked_for == []
     [said] = capsys.readouterr().out.splitlines()
     assert said.startswith("Can't fetch PR #8 from origin: ")
+
+
+def test_size_counts_a_file_the_pr_marks_as_binary(caller, tmp_path, capsys):
+    pr_files = TEN_LINES | {".gitattributes": "big.txt -diff\n"}
+    forge = caller(policy("size", "      limit: 5\n"), pr_files=pr_files)
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / size: fail\n" in capsys.readouterr().out
