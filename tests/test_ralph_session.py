@@ -868,4 +868,4 @@ def test_a_project_prompt_gets_the_test_shapes_in_place_of_its_placeholder(tmp_p
     claude.work(Issue(7, "In progress"), nothing)
 
     shapes = files("devtool").joinpath("test_shapes.md").read_text()
-    assert processes.claude()[0][2].startswith(f"Issue 7. Avoid:\n{shapes}End.\n")
+    assert processes.claude()[0][2] == f"Issue 7. Avoid:\n{shapes}End.\n"
