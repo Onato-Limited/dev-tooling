@@ -127,6 +127,7 @@ class ClaudeSession:
             ("issue", str(issue.number)),
             ("branch", branch),
             ("approver", self.approver),
+            ("test_shapes", files("devtool").joinpath("test_shapes.md").read_text()),
         ):
             prompt = prompt.replace("{" + name + "}", value)
         if self.local_ci:
