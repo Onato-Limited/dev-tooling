@@ -21,6 +21,15 @@ def test_the_default_prompt_names_no_project_and_has_the_placeholders_and_the_li
     assert "GH_TOKEN" not in prompt  # the session's gh reads a token file; there's none to read
 
 
+def test_the_default_prompt_runs_the_mutation_test_and_kills_survivors_with_tests():
+    prompt = " ".join(files("devtool").joinpath("ralph_prompt.md").read_text().split())
+
+    assert "lists `make mutation-test`, also run `make mutation-test BASE=origin/main`" in prompt
+    assert "for each mutant it reports, add a test that fails on it" in prompt
+    assert "Never weaken a test, or mark code `no mutate`, to kill one" in prompt
+    assert "say why in the PR body" in prompt
+
+
 def test_the_branch_name_is_the_prefix_then_the_issue():
     assert branch_name("someone", 7) == "someone/7-ralph"
 
