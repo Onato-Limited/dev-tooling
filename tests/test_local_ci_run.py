@@ -1777,3 +1777,35 @@ def test_the_merge_step_alone_passes_its_sleep_on_when_it_runs_the_checks(caller
 
     assert merge_posted(7, forge, sleep=waited.append) == 0
     assert waited == [5]
+
+
+def from_file(text):
+    return reviewed("") | {".github/review-model": text}
+
+
+def test_the_review_runs_on_the_base_branchs_review_model_and_its_fallback(
+    caller, tmp_path, claude
+):
+    seen = claude(output=None, status=1, stderr=LIMIT, fallback=APPROVED)
+    forge = caller(from_file(f"model=claude-opus-5-5\nfallback-model={FALLBACK}\n"))
+
+    assert run_local_ci(forge, tmp_path) == 0
+    assert seen.joinpath("models").read_text().split() == ["claude-opus-5-5", FALLBACK]
+
+
+def test_the_workflows_model_input_wins_over_the_review_model_file(caller, tmp_path, claude):
+    seen = claude()
+    files = reviewed("    with:\n      model: claude-opus-5-5\n")
+    forge = caller(files | {".github/review-model": "model=claude-haiku-5-5\n"})
+
+    assert run_local_ci(forge, tmp_path) == 0
+    assert seen.joinpath("models").read_text().split() == ["claude-opus-5-5"]
+
+
+def test_a_review_model_file_local_ci_cant_read_fails_the_review_saying_why(
+    caller, tmp_path, claude, capsys
+):
+    claude()
+
+    assert run_local_ci(caller(from_file("modle=claude-opus-5-5\n")), tmp_path) == 1
+    assert "has an unknown key, modle, on line 1" in capsys.readouterr().out

@@ -27,12 +27,16 @@ def expr(value):
     return found[1] if found else str(value)
 
 
-def context(fallback="", review=None, fallback_run=None, cancelled=False, prompt="success"):
-    """`review` and `fallback_run` are each step's outputs; None means the step didn't run."""
+def context(
+    fallback="", review=None, fallback_run=None, cancelled=False, prompt="success", models="success"
+):
+    """`review` and `fallback_run` are each step's outputs; None means the step didn't run.
+    `fallback` is the fallback model review-models chose."""
     return {
-        "inputs": {"fallback-model": fallback},
+        "inputs": {},
         "steps": {
             "prompt": {"outcome": prompt},
+            "models": {"outcome": models, "outputs": {"fallback-model": fallback}},
             "review": {"outputs": review or {}},
             "fallback": {"outputs": fallback_run or {}},
         },
@@ -82,14 +86,15 @@ def test_the_fallback_doesnt_review_without_a_prompt():
 
 def test_the_fallback_reviews_as_the_first_does_on_the_fallback_model():
     first, second = step("review"), step("fallback")
-    model_line = "${{ inputs.model != '' && format('--model {0}', inputs.model) || '' }}"
+    chosen = "steps.models.outputs.model"
+    model_line = f"${{{{ {chosen} != '' && format('--model {{0}}', {chosen}) || '' }}}}"
 
     assert second["uses"] == first["uses"]
     assert model_line in first["with"]["claude_args"]
     assert second["with"] == {
         **first["with"],
         "claude_args": first["with"]["claude_args"].replace(
-            model_line, "--model ${{ inputs.fallback-model }}"
+            model_line, "--model ${{ steps.models.outputs.fallback-model }}"
         ),
     }
 
@@ -118,7 +123,10 @@ def verdict_says(tmp_path, outcome, execution_file="/a"):
     """What the verdict step prints, run with `uv` stubbed, after a fallback with `outcome`."""
     verdict = step("Fail unless the review approves")
     given = context("claude-opus-5-5", fallback_run={}) | {
-        "steps": {**context()["steps"], "fallback": {"outcome": outcome, "outputs": {}}}
+        "steps": {
+            **context("claude-opus-5-5")["steps"],
+            "fallback": {"outcome": outcome, "outputs": {}},
+        }
     }
     env = {key: str(evaluate(expr(value), given) or "") for key, value in verdict["env"].items()}
     stub = tmp_path / "uv"
@@ -231,3 +239,98 @@ def test_the_prompt_diffs_the_prs_head_where_inline_comments_go(tmp_path):
 
     assert "--head abc123" in (tmp_path / "args").read_text()
     assert prompt["env"]["HEAD"] == "${{ github.event.pull_request.head.sha }}"
+
+
+def test_review_models_runs_after_the_prompt_with_the_inputs_and_writes_its_outputs(tmp_path):
+    models = step("models")
+    stub = tmp_path / "uv"
+    stub.write_text('#!/bin/sh\necho "$*" > "$RUNNER_TEMP/args"\necho model=big\n')
+    stub.chmod(0o755)
+    output = tmp_path / "output"
+    env = {"RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(output), "PATH": f"{tmp_path}:/bin"}
+    env |= {"BASE_REF": "main", "MODEL": "", "FALLBACK_MODEL": "small"}
+
+    subprocess.run(["bash", "-c", models["run"]], env=env, check=True)
+
+    steps = [s.get("id") for s in workflow()["jobs"]["review"]["steps"]]
+    assert steps.index("prompt") < steps.index("models") < steps.index("review")
+    assert (tmp_path / "args").read_text() == (
+        "run --quiet --frozen --no-dev --project .devtool devtool review-models "
+        "--base origin/main --model  --fallback-model small\n"
+    )
+    assert output.read_text() == "model=big\n"
+    assert models["env"]["MODEL"] == "${{ inputs.model }}"
+    assert models["env"]["FALLBACK_MODEL"] == "${{ inputs.fallback-model }}"
+
+
+@pytest.mark.parametrize("step_id", ["fallback", "Fail unless the review approves"])
+def test_a_failed_review_models_stops_the_fallback_and_the_verdict(step_id):
+    review_said_nothing = {"execution_file": "/a"}
+
+    assert runs(step_id, context("small", review_said_nothing))
+    assert not runs(step_id, context("small", review_said_nothing, models="failure"))
+
+
+def test_the_verdict_names_the_fallback_review_models_chose():
+    verdict = step("Fail unless the review approves")
+
+    assert evaluate(expr(verdict["env"]["FALLBACK_MODEL"]), context("small")) == "small"
+
+
+def verdict_without_a_run(tmp_path, changed):
+    """The verdict step's output when Claude didn't run, on a PR that changes the calling workflow
+    if `changed`, in a repository with the base and the PR's head."""
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    caller = tmp_path / ".github" / "workflows" / "claude.yml"
+    caller.parent.mkdir(parents=True)
+    caller.write_text("on: pull_request\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    (caller if changed else tmp_path / "other.txt").write_text("changed\n")
+    git("add", ".")
+    git("commit", "-qm", "pr")
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True
+    ).stdout.strip()
+    verdict = step("Fail unless the review approves")
+    env = {"EXECUTION_FILE": "", "SKIP": "", "FALLBACK_OUTCOME": "", "PATH": "/usr/bin:/bin"}
+    env |= {"BASE_REF": "main", "HEAD": head, "GITHUB_REPOSITORY": "owner/repo"}
+    env |= {"CALLER": "owner/repo/.github/workflows/claude.yml@refs/pull/7/merge"}
+    done = subprocess.run(
+        ["bash", "-e", "-c", verdict["run"]], cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+    assert done.returncode == 1
+    return done.stdout
+
+
+def test_when_the_pr_changes_the_calling_workflow_the_verdict_says_that_is_why(tmp_path):
+    assert verdict_without_a_run(tmp_path, changed=True) == (
+        "Review: Claude did not run because this PR changes .github/workflows/claude.yml, the\n"
+        "workflow that starts the review. claude-code-action runs only when that file matches the\n"
+        "default branch's copy, so no PR can change its own reviewer. To change the review's\n"
+        "model, set it in .github/review-model on the base branch instead. A PR that must change\n"
+        "the workflow merges without this review.\n"
+    )
+
+
+def test_when_the_pr_leaves_the_calling_workflow_alone_the_verdict_gives_the_usual_causes(
+    tmp_path,
+):
+    said = verdict_without_a_run(tmp_path, changed=False)
+
+    assert said.startswith("Review: Claude did not run, so there is no review.")
+
+
+def test_the_verdict_reads_the_calling_workflow_base_and_head_from_github():
+    env = step("Fail unless the review approves")["env"]
+
+    assert env["CALLER"] == "${{ github.workflow_ref }}"
+    assert env["BASE_REF"] == "${{ github.base_ref }}"
+    assert env["HEAD"] == "${{ github.event.pull_request.head.sha }}"
