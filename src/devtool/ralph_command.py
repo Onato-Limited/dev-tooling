@@ -99,6 +99,8 @@ def assemble(
         environ=environ,
         now=datetime.now,
         say=say,
+        model=config.model,
+        fallback_model=config.fallback_model,
         # The session runs local-ci with the devtool running this loop, so their versions match.
         local_ci=sys.argv[0] if local_ci else None,
     )

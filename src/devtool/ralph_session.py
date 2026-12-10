@@ -114,6 +114,10 @@ class ClaudeSession:
     # Issues whose last session the limit ended → that session's resume note, if it had one.
     cut_off: dict[int, str] = field(default_factory=dict)
     say: Callable[[str], None] = lambda _: None  # a progress line for the terminal
+    model: str | None = None
+    fallback_model: str | None = None
+    # When the model's usage limit resets: until then, sessions start on the fallback.
+    fallback_until: float | None = None
     local_ci: str | None = None  # with --local-ci: the devtool the session runs it with
 
     def work(self, issue: Issue, while_running: Callable[[], None]) -> Outcome:
@@ -132,7 +136,7 @@ class ClaudeSession:
             prompt = prompt.replace("{" + name + "}", value)
         if self.local_ci:
             prompt += LOCAL_CI.replace("{devtool}", self.local_ci)
-        note = ""
+        note, base = "", prompt
         if issue.number in self.cut_off:
             note = self.cut_off.pop(issue.number)
             prompt += CONTINUED_RESUME + note if note else CONTINUING
@@ -143,7 +147,13 @@ class ClaudeSession:
             prompt += note
         started = f"#{issue.number} started: {issue.title}"
         text, log = self._claude(prompt, worktree, str(issue.number), while_running, started)
-        if (resets := limit_resets(log, self.now())) is not None:
+        resets = limit_resets(log, self.now())
+        if resets is not None and self._fall_back(resets):
+            prompt = base + (CONTINUED_RESUME + note if note else CONTINUING)
+            carries_on = f"#{issue.number} carries on with {self._models()[1]}"
+            text, log = self._claude(prompt, worktree, str(issue.number), while_running, carries_on)
+            resets = limit_resets(log, self.now())
+        if resets is not None:
             self.cut_off[issue.number] = note
             return Outcome(pr=None, limit_resets=resets)
         if text is None:
@@ -300,6 +310,30 @@ class ClaudeSession:
             prs=numbers("PR", text), proposals=numbers("PROPOSED", text), left_in_place=left
         )
 
+    def _on_fallback(self) -> bool:
+        return self.fallback_until is not None and self.now().timestamp() < self.fallback_until
+
+    def _fall_back(self, resets: float) -> bool:
+        """Whether sessions move to the fallback until `resets`: not if there is none, or they're
+        on it already."""
+        if not self.fallback_model or self._on_fallback():
+            return False
+        self.fallback_until = resets
+        until = datetime.fromtimestamp(resets)
+        self.say(f"usage limit reached; sessions run on {self.fallback_model} until {until:%H:%M}")
+        return True
+
+    def _models(self) -> list[str]:
+        """`--model` and `--fallback-model` for the next session. On the fallback, its first model
+        is the session's and the rest are its fallbacks."""
+        model, fallback = self.model, self.fallback_model
+        if self._on_fallback():
+            model, _, fallback = self.fallback_model.partition(",")
+        return [
+            *(["--model", model.strip()] if model else []),
+            *(["--fallback-model", fallback.strip()] if fallback else []),
+        ]
+
     def _add_worktree(self, worktree: Path, start: list[str]) -> str | None:
         return self._git(["fetch", "origin"]) or self._git(
             ["worktree", "add", str(worktree), *start]
@@ -346,7 +380,7 @@ class ClaudeSession:
             token = TokenFile(private / "token", self.tokens.current, self.now)
             environ = with_session_path(self.session_path, without_token(own_environ(self.environ)))
             process = self.start(
-                ["claude", "-p", prompt, *STREAM],
+                ["claude", "-p", prompt, *self._models(), *STREAM],
                 cwd=worktree,
                 env={
                     **with_token_file(private / "bin", environ),
