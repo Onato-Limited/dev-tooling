@@ -43,4 +43,5 @@ All from the repo root.
 | `make test` | All tests |
 | `make lint` | ruff lint and format check |
 | `make coverage` | Tests with the 100% branch coverage gate |
+| `make mutation-test BASE=origin/main` | mutmut on the functions changed since `BASE`; every surviving mutant fails it |
 | `uv run devtool <command>` | Run the CLI from the checkout |
