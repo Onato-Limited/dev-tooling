@@ -118,6 +118,7 @@ class ClaudeSession:
     fallback_model: str | None = None
     # When the model's usage limit resets: until then, sessions start on the fallback.
     fallback_until: float | None = None
+    started_on_fallback: bool = False  # the last session's
     local_ci: str | None = None  # with --local-ci: the devtool the session runs it with
 
     def work(self, issue: Issue, while_running: Callable[[], None]) -> Outcome:
@@ -314,9 +315,9 @@ class ClaudeSession:
         return self.fallback_until is not None and self.now().timestamp() < self.fallback_until
 
     def _fall_back(self, resets: float) -> bool:
-        """Whether sessions move to the fallback until `resets`: not if there is none, or they're
-        on it already."""
-        if not self.fallback_model or self._on_fallback():
+        """Whether sessions move to the fallback until `resets`: not if there is none, or the
+        session cut off started on it. Not judged by the clock: a session can outlast the reset."""
+        if not self.fallback_model or self.started_on_fallback:
             return False
         self.fallback_until = resets
         until = datetime.fromtimestamp(resets)
@@ -379,6 +380,7 @@ class ClaudeSession:
             private = Path(tmp)
             token = TokenFile(private / "token", self.tokens.current, self.now)
             environ = with_session_path(self.session_path, without_token(own_environ(self.environ)))
+            self.started_on_fallback = self._on_fallback()
             process = self.start(
                 ["claude", "-p", prompt, *self._models(), *STREAM],
                 cwd=worktree,
