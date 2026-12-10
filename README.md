@@ -618,6 +618,8 @@ the stop lists it under "Still without your approval".
 A session Claude's usage limit cuts off doesn't need you. Its issue stays In progress, the loop
 prints when the limit resets and starts nothing before then, and the same issue runs again in its
 worktree, told to carry on from what the worktree holds.
+With `fallback_model` set (see [`.ralph/config`](#ralphconfig)), the loop carries on with the
+fallback at once instead, and waits only if that is cut off too.
 
 Nor does a job GitHub cancelled before any step ran, as when no runner picked it up. When a PR
 the loop waits on has one on its head commit, the loop re-runs that run's failed jobs once

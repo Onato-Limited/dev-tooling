@@ -1,6 +1,7 @@
 import contextlib
 import json
 import subprocess
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from importlib.resources import files
@@ -957,7 +958,16 @@ def test_a_resumed_session_carried_on_with_the_fallback_still_points_at_the_ruli
     )
 
 
-def test_the_switch_to_the_fallback_is_said_with_its_model_and_until_when(tmp_path):
+@pytest.fixture
+def utc(monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_the_switch_to_the_fallback_is_said_with_its_model_and_until_when(tmp_path, utc):
     processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
     then(processes, result("PR: #52"))
     repo, claude = session(tmp_path, processes, model="big", fallback_model="small,tiny")
@@ -967,10 +977,9 @@ def test_the_switch_to_the_fallback_is_said_with_its_model_and_until_when(tmp_pa
     claude.work(Issue(7, "Todo", title="Sessions per device"), nothing)
 
     log = f"log {repo}/.ralph/logs/20261123-010203-7.log, worktree {tmp_path}/checkout-7"
-    until = f"{datetime.fromtimestamp(1796275800):%H:%M}"
     assert said == [
         f"#7 started: Sessions per device\n{log}",
-        f"usage limit reached; sessions run on small,tiny until {until}",
+        "usage limit reached; sessions run on small,tiny until 05:30",  # 1796275800 in UTC
         f"#7 carries on with small\n{log}",
     ]
 
