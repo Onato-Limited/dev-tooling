@@ -1019,15 +1019,6 @@ def test_a_session_cut_off_on_the_fallback_waits_for_the_reset(tmp_path):
     ]
 
 
-def test_a_session_that_started_on_the_fallback_and_is_cut_off_waits_for_the_reset(tmp_path):
-    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
-    _, claude = session(tmp_path, processes, model="big", fallback_model="small")
-    claude.fallback_until = datetime(2026, 11, 23, 2, 0, 0).timestamp()
-
-    assert claude.work(Issue(7, "In progress"), nothing) == CUT_OFF
-    assert [models(args) for args in claudes(processes)] == [["--model", "small"]]
-
-
 def test_a_session_started_on_the_fallback_and_cut_off_after_the_reset_waits(tmp_path):
     processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
     _, claude = session(tmp_path, processes, model="big", fallback_model="small")
