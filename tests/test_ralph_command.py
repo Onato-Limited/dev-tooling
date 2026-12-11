@@ -73,6 +73,12 @@ def test_the_check_before_the_loop_mints_a_token(tmp_path):
     assert minted == [1]
 
 
+def test_the_sessions_model_and_fallback_come_from_the_config(tmp_path):
+    built = parts(tmp_path, replace(CONFIG, model="big", fallback_model="small"))
+
+    assert (built.session.model, built.session.fallback_model) == ("big", "small")
+
+
 def test_a_session_path_entry_starting_with_a_tilde_is_from_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", "/home/someone")
 
