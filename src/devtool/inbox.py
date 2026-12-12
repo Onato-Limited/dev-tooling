@@ -19,6 +19,9 @@ STYLE = (
 STALE = "This form is out of date, or wasn't sent from this page. Open the page again and retry."
 PAGE = re.compile("/([^/]+/[^/]+)/pull/([0-9]{1,10})")  # [0-9]: \d takes non-ASCII digits too
 PASSED = ("success", "skipped", "neutral")
+# Nothing can be decided on a PR whose checks are still going: the loop rewrites its brief once
+# they finish.
+RUNNING = ("queued", "in_progress", "pending", "waiting", "requested", "expected")
 
 
 @dataclass(frozen=True)
@@ -43,6 +46,7 @@ class Listed:
     number: int
     title: str
     brief: str | None
+    checks: tuple[Check, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -133,7 +137,13 @@ class Inbox:
             pulls = github.open_pulls()
         except GitHubError as error:
             return f"{heading}\n<p>{escape(f'GitHub said no: {error}')}</p>"
-        waiting = [pull for pull in pulls if pull.brief and brief.needs_owner(pull.brief)]
+        waiting = [
+            pull
+            for pull in pulls
+            if pull.brief
+            and brief.needs_owner(pull.brief)
+            and not any(check.state in RUNNING for check in pull.checks)
+        ]
         items = "".join(
             f'<li><a href="/{escape(repo)}/pull/{pull.number}">{escape(pull.title)}</a>: '
             f"{escape(brief.parse(pull.brief).sections.get(brief.HEADINGS[0], ''))}</li>\n"
