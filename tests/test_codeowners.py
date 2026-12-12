@@ -397,7 +397,12 @@ def test_a_file_the_base_review_md_includes_is_owner_only_and_the_heads_includes
 
     assert code == 1
     assert claude.prompts == []
-    assert f"so the assessor didn't run: {rules}\n" in capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        "Owned files without an approving review from one of their owners:\n"
+        f"  {rules}  (@onato)\n"
+        f"Owner-only files changed, so the assessor didn't run: {rules}\n"
+        "Ask one of each file's owners to approve the PR.\n"
+    )
 
     (tmp_path / "2").mkdir()
     code, claude = gated(tmp_path / "2", monkeypatch, f"{CI}\n", base=base, head=head)
