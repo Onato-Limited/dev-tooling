@@ -1162,3 +1162,63 @@ def test_a_session_started_on_the_fallback_and_cut_off_after_the_reset_waits(tmp
 
     assert claude.work(Issue(7, "In progress"), nothing) == CUT_OFF
     assert [models(args) for args in claudes(processes)] == [["--model", "small"]]
+
+
+LINT_NOTE = (
+    "Back in Todo: main's `lint` failed (https://github.com/owner/repo/actions/runs/5) after "
+    "PR #40 merged, and the loop is reverting PR #40."
+)
+
+
+def test_a_session_on_a_reverted_issue_is_told_why_and_to_start_from_the_reverted_work(tmp_path):
+    processes = FakeProcesses(result("PR: #52"))
+    repo, claude = session(tmp_path, processes)
+
+    claude.work(Issue(7, "In progress", reverted=LINT_NOTE), nothing)
+
+    prompt = processes.claude()[0][2]
+    assert prompt.startswith("Work on issue #7 on branch someone/7-ralph.\n")
+    assert prompt.endswith(
+        "\nReverted: " + LINT_NOTE + "\nStart from that PR's work, on this branch cut from "
+        "the new main: revert its revert, then find and fix what turned main red before you "
+        "open a PR again.\n"
+    )
+
+
+def test_a_session_on_an_issue_never_reverted_has_no_reverted_note(tmp_path):
+    processes = FakeProcesses(result("PR: #52"))
+    repo, claude = session(tmp_path, processes)
+
+    claude.work(Issue(7, "In progress"), nothing)
+
+    assert "Reverted:" not in processes.claude()[0][2]
+
+
+def test_the_session_carried_on_with_the_fallback_still_calls_while_running(tmp_path):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    polled = []
+
+    def fallback_polls_once(_):
+        processes.events = (result("PR: #52"),)
+        if len(claudes(processes)) == 2 and not polled:
+            polled.append(True)
+            processes.polls = len(processes.waits) + 1
+
+    processes.on_wait = fallback_polls_once
+    _, claude = session(tmp_path, processes, model="big", fallback_model="small")
+    calls = []
+
+    outcome = claude.work(Issue(7, "In progress"), lambda: calls.append(len(claudes(processes))))
+
+    assert outcome == Outcome(pr=52)
+    assert calls == [2]  # once, while the fallback ran
+
+
+def test_a_fallback_session_cut_off_by_a_limit_message_waits_for_that_reset(tmp_path):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    then(processes, limited())
+    _, claude = session(tmp_path, processes, model="big", fallback_model="small")
+
+    outcome = claude.work(Issue(7, "In progress"), nothing)
+
+    assert outcome.pr is None and outcome.limit_resets is not None

@@ -44,6 +44,7 @@ class Issue:
     open_blockers: tuple[int, ...] = ()
     draft: bool = False  # proposed for the milestone; waits for the owner's plan-approved
     title: str = ""
+    reverted: str = ""  # its latest revert note, for the session that tries it again
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,7 @@ class Improvement:
 
 
 RED_MAIN = "NEEDS_HUMAN: main is red"
+REVERT_NOTE = "Back in Todo: main's"  # how the loop's comment on a reverted issue starts
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,11 @@ class GitHub(ReadsBoard, Protocol):
     def is_open(self, issue: int) -> bool: ...
     def set_status(self, issue: int, status: str) -> None: ...
     def reopen(self, issue: int) -> None: ...
+
+    def revert_notes(self, issue: int) -> list[str]:
+        """The loop's revert notes on the issue, oldest first."""
+        ...
+
     def comment(self, issue: int, body: str) -> str: ...  # the comment's URL
     def plan_approved(self, parent: int) -> bool: ...  # the owner added plan-approved last
     def approved(self, pr: int) -> bool: ...  # the owner's latest deciding review approves
@@ -319,6 +326,7 @@ class _Loop:
     still_red: set[int] = field(default_factory=set)  # fix PRs main stayed red after
     fix_needs: list[str] = field(default_factory=list)  # why a fix-main session stopped
     reverted: list[str] = field(default_factory=list)  # each blamed PR, its fix, its issues
+    twice: list[str] = field(default_factory=list)  # issues a second revert sent to the owner
 
     def run(self) -> str:
         if off := workflows_off(self.github):
@@ -421,7 +429,7 @@ class _Loop:
             return None  # the issue is Todo again; the next pass reads the board afresh
         self.refresh_pending()
         # With no issue left, main is still read while a merged fix's checks may be running.
-        halt = self.halt() if issue is not None or self.reverts else None
+        halt = self.halt() if issue is not None or self.reverts or self.twice else None
         if issue is None or halt:
             if (halt is None or halt.startswith(RED_MAIN)) and self.fix_red_main():
                 return None  # its PRs need merging, and main's checks re-reading
@@ -450,7 +458,7 @@ class _Loop:
         if self.improves and len(self.merged) >= IMPROVE_AFTER:
             self.improve()
             return None
-        self.work(issue)
+        self.work(self.retried(issue))
         return None
 
     def improve(self) -> None:
@@ -471,7 +479,14 @@ class _Loop:
         self.say(text)
         self.notify(f"Ralph loop: {text}.")
 
+    def retried(self, issue: Issue) -> Issue:
+        """The issue, with its latest revert note if the loop reverted its work before."""
+        notes = self.github.revert_notes(issue.number)
+        return replace(issue, reverted=notes[-1]) if notes else issue
+
     def halt(self) -> str | None:
+        if self.twice:
+            return "NEEDS_HUMAN: " + "; ".join(self.twice)
         if self.max_iterations and self.iterations == self.max_iterations:
             return f"iteration cap ({self.max_iterations}) reached"
         return self.red_main()
@@ -499,6 +514,9 @@ class _Loop:
             return False
         pr = check.pr
         for issue in check.issues:
+            if self.github.revert_notes(issue):  # tried again once already: the owner decides
+                self.twice.append(f"#{issue} was reverted twice: `{check.name}`")
+                continue
             self.github.reopen(issue)
             self.move(issue, TODO, f"PR #{pr} turned main red")
             why = f"main's `{check.name}` failed ({check.url}) after PR #{pr} merged"

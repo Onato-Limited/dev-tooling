@@ -3,7 +3,13 @@
 from dataclasses import replace
 
 from devtool.brief import NOTHING_YET
-from devtool.ralph import REQUIRED_WORKFLOWS, GitHubError, Improvement, PullRequest
+from devtool.ralph import (
+    REQUIRED_WORKFLOWS,
+    REVERT_NOTE,
+    GitHubError,
+    Improvement,
+    PullRequest,
+)
 
 
 class FakeGitHub:
@@ -16,6 +22,7 @@ class FakeGitHub:
         self.comments = []
         self.workflows = {name: True for name in REQUIRED_WORKFLOWS}
         self.prs = {}
+        self.notes = {}  # issue → revert notes from before the run
         self.open_prs = set()  # issues an open PR closes or works on
         self.updates = []  # PRs brought up to date with main, in order
         self.pr_fails = []  # errors the next PR reads raise, one each
@@ -104,6 +111,10 @@ class FakeGitHub:
         self.moves.append((issue, status))
         self.issues[issue] = replace(self.issues[issue], status=status)
 
+    def revert_notes(self, issue):
+        posted = [body for n, body in self.comments if n == issue and body.startswith(REVERT_NOTE)]
+        return [*self.notes.get(issue, ()), *posted]
+
     def reopen(self, issue):
         self.reopened.append(issue)
         self.issues[issue] = replace(self.issues[issue], is_open=True)
@@ -162,6 +173,7 @@ class FakeSession:
         self.fix = Improvement(prs=(70,))
         self.fix_merges = True  # whether the fix-main PR merges at once
         self.fix_unmerged = ()  # fix-main PRs that stay open even so
+        self.given = []  # each issue a session was given, as given
         self.fix_pr = {}  # the rest of the fix-main PR's state, such as its failed checks
         self.red_after_fix = []  # main's red checks once the fix-main PR merges
 
@@ -209,6 +221,7 @@ class FakeSession:
 
     def work(self, issue, while_running):
         self.worked.append(issue.number)
+        self.given.append(issue)
         if issue.number not in self.trees:  # a session leaves its worktree, as the real one does
             self.trees.append(issue.number)
         self.status_at_start.append(self.github.issues[issue.number].status)

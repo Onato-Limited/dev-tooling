@@ -817,6 +817,12 @@ messages you which PR reverts it, and waits for that PR to merge and for `main`'
 it, for up to an hour each, even when no issue is left to take. Each blamed PR gets one fix-main
 session a run, and the stop summary lists them under "Reverted or fixed forward".
 
+The session that takes a reverted issue again gets the issue's latest revert comment in its
+prompt, after `Reverted:`. It starts from the reverted work, on a branch cut from the new `main`.
+An issue is tried again only once. If the PR that closed it is blamed again, the loop still
+reverts that PR, but leaves the issue closed and stops with
+`NEEDS_HUMAN: #<n> was reverted twice: <check>`.
+
 The loop stops with `NEEDS_HUMAN: main is red: …` when there is no PR to blame, when the
 fix-main session needs you or opens no PR, when its PR doesn't merge within the hour, or when
 `main` is still red an hour after it merged. Its open PRs still get their hour to merge first.

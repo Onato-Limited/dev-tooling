@@ -34,6 +34,10 @@ CONTINUING = (
     " Commit or carry forward what the worktree holds.\n"
 )
 # With `devtool ralph --local-ci`, Actions can't run the PR's checks; `{devtool}` is this devtool.
+REVERTED = (
+    "\nReverted: {note}\nStart from that PR's work, on this branch cut from the new main: revert "
+    "its revert, then find and fix what turned main red before you open a PR again.\n"
+)
 LOCAL_CI = (
     "\nThis project's Actions can't run, so no check or review runs on GitHub. In step 6, don't"
     " wait for `gh pr checks`: run `{devtool} local-ci <number>` from the worktree. It runs the"
@@ -145,6 +149,8 @@ class ClaudeSession:
             prompt = prompt.replace("{" + name + "}", value)
         if self.local_ci:
             prompt += LOCAL_CI.replace("{devtool}", self.local_ci)
+        if issue.reverted:
+            prompt += REVERTED.format(note=issue.reverted)
         note, base = "", prompt
         if issue.number in self.cut_off:
             note = self.cut_off.pop(issue.number)
