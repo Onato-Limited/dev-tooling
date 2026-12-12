@@ -1903,7 +1903,7 @@ def test_a_merge_after_the_checks_waits_for_retro_notes_when_the_caller_asks(
 
     assert merge_local_ci(forge, tmp_path) == 1
     assert forge.merged == []
-    assert "PR #7 waits: " in capsys.readouterr().out
+    assert "PR #7 waits: no `## Retro notes` comment\n" in capsys.readouterr().out
 
 
 def test_the_merge_step_alone_names_the_pr_whose_base_has_no_required_checks(
