@@ -141,10 +141,12 @@ def test_open_prs_and_their_briefs_come_from_one_graphql_call():
         Listed(43, "PR 43", None),
     ]
     (args, stdin), = gh.calls  # fmt: skip
-    assert args[:2] == ["api", "graphql"] and stdin is None
-    assert {"-f", "owner=owner", "name=repo"} <= set(args)
-    assert args[-2:] == ["--jq", ".data.repository.pullRequests.nodes"]
-    query = next(arg for arg in args if arg.startswith("query="))
+    assert stdin is None
+    assert args == [
+        "api", "graphql", "-f", f"query={inbox_command.OPEN_PULLS}", "-f", "owner=owner",
+        "-f", "name=repo", "--jq", ".data.repository.pullRequests.nodes",
+    ]  # fmt: skip
+    query = args[3]
     assert "pullRequests(states: OPEN, first: 100, " in query
     assert "comments(first: 100)" in query
 
