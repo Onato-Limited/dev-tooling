@@ -806,7 +806,9 @@ before it decides. A newest run Actions refused before any step means Actions no
 get their hour to merge, and then it stops with `NEEDS_HUMAN: main is red: …`, naming each red
 check, its run, and the PR that turned it red with the issues that PR closed: the PR that merged
 the oldest commit of the check's red streak, back to its last green run. When main's last 20
-commits show no green run of it, or that commit came from no PR, it says there is no PR to blame.
+commits show no green run of it, that commit came from no PR, or a commit between it and the
+green run has no run of the check (none, refused or cancelled), so either could have broken it,
+it says there is no PR to blame.
 Revert or fix the PR that broke `main`, then start the loop again.
 
 After every pass the loop removes the worktree and branch of each closed issue, however its PR

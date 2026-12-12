@@ -678,17 +678,20 @@ def ci_conclusion(runs: dict[str, str], review: str) -> str:
 def blame(name: str, commits: list[dict], deciding: list[dict[str, dict]]) -> tuple:
     """The PR that merged the oldest commit of `name`'s red streak, and the issues it closed: the
     streak runs back, over commits with no run or a refused one, to a green run. With no green
-    run in `commits`, the streak may be older, so there is no PR to blame."""
-    streak = []  # the red commits, newest first; the newest counted run is red
+    run in `commits`, the streak may be older, so there is no PR to blame. Nor is there when an
+    unchecked commit sits between the oldest red one and the green: either could have broken it."""
+    streak = []  # the red commits and their places, newest first; the newest counted run is red
     for i, commit in enumerate(commits):
         run = deciding[i].get(name)
         if run is None or not run["steps"]["totalCount"]:
             continue
         if run["conclusion"] in GREEN:
-            prs = streak[-1]["associatedPullRequests"]["nodes"]
-            if not prs:
+            place, oldest = streak[-1]
+            prs = oldest["associatedPullRequests"]["nodes"]
+            # Any commit between the oldest red one and this green one went unchecked.
+            if i > place + 1 or not prs:
                 return None, ()
             closes = prs[0]["closingIssuesReferences"]["nodes"]
             return prs[0]["number"], tuple(issue["number"] for issue in closes)
-        streak.append(commit)
+        streak.append((i, commit))
     return None, ()

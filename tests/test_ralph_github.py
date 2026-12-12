@@ -1181,15 +1181,28 @@ LINT = "https://github.com/owner/repo/actions/runs/9"
                     None,
                     [audit_run("FAILURE", name="lint")],
                     [audit_run("FAILURE", name="lint", steps=0)],
-                    [audit_run("FAILURE", name="lint")],
                     [audit_run("CANCELLED", name="lint")],
+                    [audit_run("FAILURE", name="lint")],
                     [audit_run("SUCCESS", name="lint")],
                     [audit_run("FAILURE", name="lint")],
                 ),
-                4,
+                5,
                 38,
             ),
             RedCheck("lint", LINT, 38, ()),
+        ),
+        (
+            merged_by(
+                main_history(
+                    [audit_run("FAILURE", name="lint")],
+                    [audit_run("CANCELLED", name="lint")],
+                    [audit_run("SUCCESS", name="lint")],
+                ),
+                0,
+                40,
+                12,
+            ),
+            RedCheck("lint", LINT, None),
         ),
         (
             merged_by(main_history([audit_run("FAILURE", name="lint")]), 0, 40, 12),
@@ -1203,6 +1216,7 @@ LINT = "https://github.com/owner/repo/actions/runs/9"
     ids=[
         "red since one commit",
         "the oldest of a red streak",
+        "an unchecked commit below the oldest red one",
         "no green run in the commits read",
         "a commit with no PR",
     ],
@@ -1227,8 +1241,21 @@ def test_a_red_check_blames_the_pr_that_merged_the_oldest_commit_of_its_red_stre
     ],
     ids=["with issues", "closing none", "no PR"],
 )
-def test_red_main_names_each_red_check_with_the_pr_it_blames(check, text):
+def test_a_red_checks_text_names_the_pr_it_blames(check, text):
     assert str(check) == text
+
+
+def test_red_main_names_each_red_check_with_the_pr_it_blames():
+    history = main_history(
+        [audit_run("FAILURE", name="lint"), audit_run("FAILURE", name="policy / size", run_id=10)],
+        [audit_run("SUCCESS", name="lint")],
+    )
+    gh = FakeGh(REQUIRED, merged_by(history, 0, 40, 12))
+
+    assert adapter(gh).red_main() == (
+        f"`lint` ({LINT}), turned red by PR #40 (closes #12), "
+        "`policy / size` (https://github.com/owner/repo/actions/runs/10), with no PR to blame"
+    )
 
 
 def test_a_repo_without_required_checks_has_no_red_main():
