@@ -37,10 +37,11 @@ def test_a_failed_audit_with_none_stuck_is_named_and_so_is_each_violation():
 
     hold = loop.audit_hold()
 
-    assert hold.startswith(
-        "main's latest audit failed: https://github.com/owner/repo/actions/runs/9."
+    assert hold == (
+        "main's latest audit failed: https://github.com/owner/repo/actions/runs/9. The loop "
+        "starts again once main's newest audit run is green (the next merged PR's, or a re-run "
+        "of this one); policy-violation issue #12, #13 is open. Close it once it's dealt with"
     )
-    assert hold.endswith("policy-violation issue #12, #13 is open. Close it once it's dealt with")
 
 
 def test_a_device_whose_issue_is_open_does_not_stop_a_later_closed_ones_being_pruned():
