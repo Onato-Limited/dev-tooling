@@ -105,13 +105,17 @@ def failure(stderr: str, result: dict) -> str:
 FIELDS = {"path", "line", "body"}
 
 
+UNREADABLE = "  The review returned an `inline` local-ci can't read; run local-ci again."
+
+
 def post_inline(ctx, findings: object) -> int:
     """Posts each finding at its line, or on its file when GitHub can't place it there."""
     # The JSON schema should rule these out; a review that slips past it fails rather than crashes.
     if not isinstance(findings, list):
         print("Review: the review's `inline` isn't a list of comments.")
+        print(UNREADABLE)
         return 1
-    failed = 0
+    unreadable = refused = False
     for number, found in enumerate(findings, 1):
         # `line` goes to `gh api -F`, which reads a value starting with `@` as a file to send.
         if not (isinstance(found, dict) and found.keys() >= FIELDS and type(found["line"]) is int):
@@ -119,7 +123,7 @@ def post_inline(ctx, findings: object) -> int:
                 f"Review: can't post inline comment {number}: it needs a path, a whole-number line "
                 "and a body."
             )
-            failed = 1
+            unreadable = True
             continue
         path, line, body = found["path"], found["line"], found["body"]
         try:
@@ -132,13 +136,15 @@ def post_inline(ctx, findings: object) -> int:
             print(
                 f"Review: can't post the comment on {path}:{line} to PR #{ctx.pr.number}: {error}"
             )
-            failed = 1
-    if failed:
+            refused = True
+    if refused:
         print(
             "  Give the app read and write access to pull requests, or fix what GitHub names, then "
             "run local-ci again. Comments already posted are posted again."
         )
-    return failed
+    if unreadable:
+        print(UNREADABLE)
+    return int(unreadable or refused)
 
 
 def run_review(ctx, step) -> int:

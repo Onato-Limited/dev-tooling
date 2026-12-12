@@ -60,6 +60,7 @@ class FakeForge:
         self.inline = []
         self.files = []
         self.off_the_diff = set()  # (path, line)s GitHub can't place a comment on
+        self.refused_at = {}  # (path, line) → what GitHub says refusing a comment there
         self.refuse_inline = None
         self.github_view = None  # the PR as merge-when-green would see it
         self.merged = []
@@ -122,6 +123,8 @@ class FakeForge:
     def inline_comment(self, repository, number, commit, path, line, body):
         if self.refuse_inline:
             raise GitHubError(self.refuse_inline)
+        if (path, line) in self.refused_at:
+            raise GitHubError(self.refused_at[path, line])
         if (path, line) in self.off_the_diff:
             raise OffTheDiff(f"{path}:{line} isn't in the diff")
         self.inline.append((repository, number, commit, path, line, body))
@@ -1099,6 +1102,40 @@ def test_an_inline_comment_that_cant_be_posted_fails_the_review(caller, tmp_path
         "  Give the app read and write access to pull requests, or fix what GitHub names, then "
         "run local-ci again. Comments already posted are posted again." in review_log(tmp_path)
     )
+
+
+UNREADABLE = "  The review returned an `inline` local-ci can't read; run local-ci again.\n"
+ACCESS = "Give the app read and write access to pull requests"
+
+
+@pytest.mark.parametrize(
+    "inline",
+    [[{"path": "pr.txt", "line": 1}], "pr.txt:1"],
+    ids=["a malformed entry", "inline that isn't a list"],
+)
+def test_an_unreadable_inline_says_to_run_again_and_not_to_give_access(
+    caller, tmp_path, claude, inline
+):
+    claude(APPROVED | {"inline": inline})
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 1
+    assert UNREADABLE in review_log(tmp_path)
+    assert ACCESS not in review_log(tmp_path)
+
+
+def test_after_a_refused_comment_and_a_malformed_entry_the_next_ones_are_still_posted(
+    caller, tmp_path, claude
+):
+    inline = [finding("pr.txt", 1, "a"), finding("pr.txt", 2, "b"), {"path": "pr.txt"}]
+    claude(APPROVED | {"inline": [*inline, finding("pr.txt", 3, "c")]})
+    forge = caller(reviewed())
+    forge.refused_at = {("pr.txt", 1): "HTTP 422"}
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert [found[3:] for found in forge.inline] == [("pr.txt", 2, "b"), ("pr.txt", 3, "c")]
+    log = review_log(tmp_path)
+    assert ACCESS in log
+    assert UNREADABLE in log
 
 
 def bot_thread(login, body):
