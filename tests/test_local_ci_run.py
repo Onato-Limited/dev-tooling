@@ -1809,3 +1809,23 @@ def test_a_review_model_file_local_ci_cant_read_fails_the_review_saying_why(
 
     assert run_local_ci(caller(from_file("modle=claude-opus-5-5\n")), tmp_path) == 1
     assert "has an unknown key, modle, on line 1" in capsys.readouterr().out
+
+
+def test_codeowners_runs_the_base_owner_gate_at_the_prs_head(caller, tmp_path, capsys, monkeypatch):
+    prompts = []
+
+    def claude(argv, prompt, timeout):
+        prompts.append(prompt)
+        answer = {"verdict": "low-risk", "reason": "It adds a line of prose."}
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"structured_output": answer}), "")
+
+    monkeypatch.setattr("devtool.codeowners.run_claude", claude)
+    files = policy("codeowners") | {
+        ".github/CODEOWNERS": "pr.txt @boss\n",
+        ".github/owner-gate": "pr.txt\n",
+    }
+
+    run_local_ci(caller(files), tmp_path)
+
+    assert "call / codeowners: pass\n" in capsys.readouterr().out
+    assert len(prompts) == 1 and "+the PR" in prompts[0]

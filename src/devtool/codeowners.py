@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import TextIO
 
-from devtool import owner_gate
+from devtool import owner_gate, review_models
 from devtool.gates import approved_by_review, codeowners_matcher, paths
 from devtool.review_prompt import from_base
 
@@ -58,7 +58,13 @@ def assessed(base: str, waiting: list[str], args: argparse.Namespace) -> tuple[b
         "--",
         *waiting,
     )
-    verdict, reason = owner_gate.assess(diff, run_claude, args.model, args.fallback_model)
+    given = {"model": args.model or "", "fallback-model": args.fallback_model or ""}
+    try:
+        models = review_models.resolve(given, from_base(base, review_models.PATH))
+    except review_models.ReviewModelError as error:
+        return False, f"The assessor didn't run: {error}"
+    model, fallback = models["model"] or None, models["fallback-model"] or None
+    verdict, reason = owner_gate.assess(diff, run_claude, model, fallback)
     if verdict == "low-risk":
         return True, f"The assessor found nothing that weakens a check: {reason}"
     return False, f"The assessor says an owner must approve: {reason}"

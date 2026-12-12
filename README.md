@@ -67,7 +67,7 @@ jobs:
 |---|---|---|
 | `size` | More than `limit` changed lines, unless `approver`'s latest review approves the PR | `limit` (400), `approver`; `.github/pr-size-exclude` (gitignore-style paths not counted, and left out of the Claude review's diff, so list only vendored or generated files there) |
 | `protected-paths` | Changing, moving or deleting a file that matches a pattern | `protected-paths`: gitignore-style patterns, one per line (none by default, so it passes) |
-| `codeowners` | Changing, moving or deleting a file that `CODEOWNERS` gives owners, until one of its owners approves the PR | `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS`, read from the base branch (none, so it passes) |
+| `codeowners` | Changing, moving or deleting a file that `CODEOWNERS` gives owners, until one of its owners approves the PR or [the owner gate](#asking-the-owner-only-when-a-change-could-weaken-a-check) passes it | `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS`, and `.github/owner-gate`, read from the base branch (none, so it passes); the `CLAUDE_CODE_OAUTH_TOKEN` secret for the gate |
 | `required-checks` | A name in `.github/required-checks` that no job reports on a PR, or a missing file | `.github/required-checks`: one check name per line, `#` comments |
 | `secrets` | gitleaks finding a possible secret in the PR's commits (redacted; each finding with its fingerprint and the fix) | `.gitleaks.toml` (extra rules) and `.gitleaksignore` (fingerprints of false positives), read from your repo root |
 | `pr-shape` | A title that isn't a conventional commit or `Structural: …`; a body that closes no issue (`Closes #12`, or any GitHub closing keyword); added lines matching `concurrency-pattern` without a `## Concurrency notes` section; a PR opened by `approver`, who can't then approve it, unless it has the `opened-by-owner` label | `concurrency-pattern` (a regex, none by default, so that rule is off), `concurrency-paths` (gitignore-style, one per line, default all files), `approver` (none by default, so that rule is off) |
@@ -161,6 +161,43 @@ Where `main` can be protected, turn on "Require review from Code Owners" and you
 The check counts an approving review from any one of a file's owners, as GitHub does. It reads
 `CODEOWNERS` from the base branch, so a PR can't drop its own owners. It can't tell who is in a
 team or behind an email, so it fails on files only those own.
+
+### Asking the owner only when a change could weaken a check
+
+Some files are owned only so that a change which weakens a check gets a person's eyes. List
+those in `.github/owner-gate` on the base branch, one pattern per line in `CODEOWNERS` syntax.
+`policy / codeowners` then passes a PR without an owner's approval when every unapproved owned
+file it changes is listed there, and an assessor finds nothing in their diff that weakens or
+bypasses a check or gate:
+
+```
+# Owned files the assessor may judge
+/.github/workflows/
+/scripts/ci/
+```
+
+- Any other owned file still needs its owner, and no model runs.
+- Some files always need their owner, even when the gate file lists them:
+  - `.github/owner-gate` itself
+  - `.github/required-checks`
+  - `CODEOWNERS`
+  - `.github/review-model`
+  - `REVIEW.md` and the files it includes
+  - every workflow that calls `pr-policy.yml`, `pr-approval.yml`, `claude-review.yml` or `review-threads.yml`, as the base or the PR has it
+- The assessor is a fresh `claude -p` with no tools, started outside the PR's checkout. It reads
+  only the owned files' diff, never the PR's title or body. Its model and fallback come from the
+  base branch's `.github/review-model`.
+- It can only refuse. An error, a timeout, no token or an unreadable answer each mean an owner
+  must approve, and the check says which one happened. An owner's approval passes the check as
+  before.
+- Pass the token, as you do for the review: `secrets: inherit`, or
+  `secrets: { CLAUDE_CODE_OAUTH_TOKEN: ... }`, to `pr-policy.yml` or `pr-approval.yml`. Claude
+  Code is installed only when the base has a `.github/owner-gate`.
+
+To let this check decide, turn off "Require review from Code Owners" and list
+`policy / codeowners` (or `approval / codeowners`) in `.github/required-checks` and in `main`'s
+required checks. With no `.github/owner-gate`, nothing changes. The Ralph loop asks for your
+review only when the check fails, so a PR the assessor passes doesn't wait for you.
 
 ### Re-running them after an approval
 

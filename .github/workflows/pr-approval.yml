@@ -13,6 +13,10 @@ on:
         description: The only login whose approving review passes an oversized PR
         type: string
         default: ""
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: Claude Code's token, for the owner gate's assessor
+        required: false
 permissions: {}
 jobs:
   size:
@@ -104,13 +108,27 @@ jobs:
             fi
           done
           rm -f "$RUNNER_TEMP/CODEOWNERS"
-      # --no-renames lists a moved file's old path too, so moving an owned file counts.
+      # Only a base with an owner gate needs the assessor. Installed outside the PR's checkout, so
+      # nothing the PR adds there can change what is installed.
+      - name: Install Claude Code for the owner gate
+        working-directory: ${{ runner.temp }}
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          if git -C "$GITHUB_WORKSPACE" cat-file -e "origin/$BASE_REF:.github/owner-gate" 2>/dev/null; then
+            curl -fsSL https://claude.ai/install.sh | bash
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+      # --no-renames lists a moved file's old path too, so moving an owned file counts. With the
+      # token in this step, --no-config keeps a uv.toml the PR adds from steering uv.
       - name: Check code owners' approvals
+        timeout-minutes: 25
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: >
           git --attr-source="origin/$BASE_REF" -c core.quotePath=false diff -z --name-only --no-renames "origin/$BASE_REF...HEAD"
-          | uv run --quiet --frozen --no-dev --project .devtool devtool codeowners
+          | uv run --no-config --quiet --frozen --no-dev --project .devtool devtool codeowners
           --codeowners "$RUNNER_TEMP/CODEOWNERS" --reviews "$RUNNER_TEMP/reviews.json"
-          --author "$AUTHOR"
+          --author "$AUTHOR" --base "origin/$BASE_REF"

@@ -374,6 +374,26 @@ def test_the_assessor_gets_its_prompt_on_stdin():
     assert (done.returncode, done.stdout) == (0, "the prompt")
 
 
+def test_without_model_flags_the_assessor_runs_on_the_base_review_model(tmp_path, monkeypatch):
+    base = {".github/review-model": "model=big\nfallback-model=small\n"}
+
+    _, claude = gated(tmp_path, monkeypatch, f"{CI}\n", base=base)
+
+    assert claude.argvs[0][claude.argvs[0].index("--model") + 1] == "big"
+
+
+def test_an_unreadable_review_model_file_needs_the_owner_and_names_the_line(
+    tmp_path, monkeypatch, capsys
+):
+    base = {".github/review-model": "modle=big\n"}
+
+    code, claude = gated(tmp_path, monkeypatch, f"{CI}\n", base=base)
+
+    assert code == 1
+    assert claude.prompts == []
+    assert "has an unknown key, modle, on line 1" in capsys.readouterr().out
+
+
 def test_the_assessor_starts_in_an_empty_directory_not_the_prs_checkout(tmp_path, monkeypatch):
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "settings.local.json").write_text("{}")
