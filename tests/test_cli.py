@@ -73,7 +73,10 @@ def test_help_names_the_program_and_lists_each_command_with_its_summary(capsys):
     assert out.startswith("usage: devtool [-h] [--version] command ...\n")
     # argparse wraps each summary, at a hyphen too, so whitespace is left out of the comparison.
     flat = "".join(out.split())
+    assert "pr-sizeFailwhenaPRchangesmorelinesthanthelimit." in flat
+    assert "protected-pathsFailwhenaPRchangesafileunderaprotectedpath." in flat
     for name, module in COMMANDS.items():
+        assert module.__doc__, f"{name} has no summary"
         assert name + "".join(module.__doc__.split()) in flat
 
 
@@ -82,8 +85,10 @@ def test_no_command_exits_2_and_asks_for_one(capsys):
         main([])
 
     assert exit_.value.code == 2
-    err = capsys.readouterr().err
-    assert err.endswith("devtool: error: the following arguments are required: command\n")
+    assert capsys.readouterr().err == (
+        "usage: devtool [-h] [--version] command ...\n"
+        "devtool: error: the following arguments are required: command\n"
+    )
 
 
 def test_a_commands_help_is_its_own(capsys):
