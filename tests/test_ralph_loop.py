@@ -2523,15 +2523,29 @@ def test_with_no_issue_left_the_loop_waits_for_main_s_checks_on_the_merged_rever
     session = FakeSession(github, {})
     session.red_after_fix = [RedCheck("lint", RUN_5, 40)]
     clock = Clock()
-
-    def checks_finish():
-        if len(clock.sleeps) == 3:
-            github.red = []
-
-    clock.on_sleep = checks_finish
+    clock.on_sleep = lambda: len(clock.sleeps) == 3 and setattr(github, "red", [])  # checks done
 
     stop = loop(github, session, clock=clock)
 
     assert len(session.fixed_main) == 1
     assert len(clock.sleeps) >= 3
-    assert stop.startswith("Ralph loop stopped: milestone complete.\n")
+    assert stop == (
+        "Ralph loop stopped: milestone complete.\nReverted or fixed forward:\n- PR #40 by PR #70"
+    )
+
+
+def test_a_later_red_main_names_no_revert_main_went_green_after():
+    github = red_with_blame()
+    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
+    session.while_running[12] = lambda: setattr(github, "red", UNBLAMED)
+    clock = Clock()
+
+    stop = loop(github, session, clock=clock)
+
+    assert session.worked == [7, 12]
+    assert clock.sleeps == []
+    assert stop.splitlines()[0] == (
+        f"Ralph loop stopped: NEEDS_HUMAN: main is red: {RED}. The loop takes no issue until "
+        "main's newest push run of each required check is green: revert or fix the PR that "
+        "broke it."
+    )

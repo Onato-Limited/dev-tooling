@@ -478,6 +478,8 @@ class _Loop:
 
     def red_main(self) -> str | None:
         if not (checks := self.github.red_checks()):
+            # main went green after its fixes: a later red owes them nothing.
+            self.reverts, self.fix_merged_at, self.still_red, self.fix_needs = {}, {}, set(), []
             return None
         stopped = self.fix_needs + [
             f"main is still red an hour after PR #{n} merged" for n in sorted(self.still_red)
