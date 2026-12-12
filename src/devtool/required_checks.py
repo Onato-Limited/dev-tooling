@@ -37,7 +37,7 @@ PR_EVENTS = {"pull_request", "pull_request_target"}
 def runs_on_pull_requests(workflow: dict) -> bool:
     # YAML 1.1 reads the bare key `on` as the boolean True.
     triggers = workflow.get("on", workflow.get(True))
-    events = {triggers} if isinstance(triggers, str) else set(triggers)
+    events = {triggers} if isinstance(triggers, str) else set(triggers or ())
     return bool(events & PR_EVENTS)
 
 

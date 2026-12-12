@@ -6,7 +6,9 @@ import shlex
 import subprocess
 import sys
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from pathlib import PurePosixPath
 from typing import TextIO
 
 import yaml
@@ -153,7 +155,8 @@ def read_at(ref: str, path: str) -> str | None:
 
 def app_slug(ref: str) -> str | None:
     """The Ralph app's slug, from `.ralph/config` at `ref`, if the project has one."""
-    found = re.search(r"^\s*app_slug\s*=\s*(\S+)", read_at(ref, ".ralph/config") or "", re.M)
+    config = read_at(ref, ".ralph/config")
+    found = config and re.search(r"^\s*app_slug\s*=\s*(\S+)", config, re.M)
     return found.group(1) if found else None
 
 
@@ -166,27 +169,36 @@ def workflow_files(ref: str) -> list[str]:
     return sorted(path for path in result.stdout.split("\0") if path.endswith((".yml", ".yaml")))
 
 
+def workflows(ref: str) -> Iterator[tuple[str, dict]]:
+    """Each workflow at `ref`, by its file's name, as YAML: an empty file is an empty dict."""
+    for path in workflow_files(ref):
+        yield PurePosixPath(path).name, yaml.safe_load(read_at(ref, path) or "") or {}
+
+
 LOCAL = re.compile(r"^\./\.github/workflows/([\w.-]+)$")
 
 
 def is_dev_tooling(ref: str) -> bool:
     """Whether the base is dev-tooling itself. A pyproject.toml it can't read says it isn't."""
+    if (pyproject := read_at(ref, "pyproject.toml")) is None:
+        return False
     try:
-        project = tomllib.loads(read_at(ref, "pyproject.toml") or "").get("project")
+        project = tomllib.loads(pyproject).get("project")
     except tomllib.TOMLDecodeError:
         return False
     return isinstance(project, dict) and project.get("name") == "devtool"
 
 
-def called_workflow(uses: str, ref: str, here_is_dev_tooling: bool) -> tuple[str, str] | None:
-    """The dev-tooling workflow file a `uses:` calls, and the ref it's called at."""
+def called_workflow(uses: str, here_is_dev_tooling: bool) -> tuple[str, str | None] | None:
+    """The dev-tooling workflow file a `uses:` calls, and the ref it's called at: None for a
+    call by path, which is at the caller's own ref."""
     match = DEV_TOOLING.match(uses)
     if match:
         return match.group(1), match.group(2)
     # dev-tooling calls its own workflows by path; anywhere else, a same-named file isn't them.
     match = LOCAL.match(uses)
     if match and here_is_dev_tooling:
-        return match.group(1), ref
+        return match.group(1), None
     return None
 
 
@@ -195,13 +207,13 @@ def wrong_version(ref: str, running: str) -> str | None:
     run is one devtool version. Every call counts, whatever its workflow's triggers and whether
     or not its inputs can be planned; dev-tooling's own `./` calls are always the running one."""
     major = running.split(".")[0]
-    found: dict[tuple[str, str], None] = {}  # (file, ref), in file order, each once
-    for path in workflow_files(ref):
-        workflow = yaml.safe_load(read_at(ref, path) or "") or {}
+    found: list[tuple[str, str]] = []  # (file, ref), in file order, each once
+    for file, workflow in workflows(ref):
         for job in (workflow.get("jobs") or {}).values():
-            match = DEV_TOOLING.match(str(job.get("uses", "")))
-            if match and not re.fullmatch(rf"v{major}(\.\d+)*", match.group(2)):
-                found[path.rsplit("/", 1)[-1], match.group(2)] = None
+            match = DEV_TOOLING.match(str(job.get("uses")))
+            call = (file, match.group(2)) if match else None
+            if call and not re.fullmatch(rf"v{major}(\.\d+)*", call[1]) and call not in found:
+                found.append(call)
     if not found:
         return None
     (file, called_at), *rest = found
@@ -217,10 +229,9 @@ def wrong_version(ref: str, running: str) -> str | None:
 def retro_required(ref: str) -> bool:
     """Whether a workflow at `ref` calls merge-when-green with `require-retro-notes`."""
     here_is_dev_tooling = is_dev_tooling(ref)
-    for path in workflow_files(ref):
-        workflow = yaml.safe_load(read_at(ref, path) or "") or {}
+    for _, workflow in workflows(ref):
         for job in (workflow.get("jobs") or {}).values():
-            call = called_workflow(str(job.get("uses", "")), ref, here_is_dev_tooling)
+            call = called_workflow(str(job.get("uses")), here_is_dev_tooling)
             if call and call[0] == "merge-when-green.yml":
                 return str((job.get("with") or {}).get("require-retro-notes")).lower() == "true"
     return False
@@ -230,50 +241,54 @@ def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:
     """Each check a dev-tooling job reports on a PR, by name, with what it would run."""
     planned: dict[str, Devtool | Unplannable] = {}
     here_is_dev_tooling = is_dev_tooling(ref)
-    for path in workflow_files(ref):
-        workflow = yaml.safe_load(read_at(ref, path) or "") or {}
+    for caller, workflow in workflows(ref):
         if not runs_on_pull_requests(workflow):
             continue
         for job_id, job in (workflow.get("jobs") or {}).items():
-            call = called_workflow(str(job.get("uses", "")), ref, here_is_dev_tooling)
+            call = called_workflow(str(job.get("uses")), here_is_dev_tooling)
             if not call or call[0] not in JOBS:
                 continue
             file, called_at = call
-            called = JOBS[file]
             raw = job.get("with") or {}
-            # A key with no value is null in YAML, and arrives on GitHub as empty.
-            given = {key: "" if value is None else str(value) for key, value in raw.items()}
-            for called_job, spec in called.jobs.items():
+            for called_job, spec in JOBS[file].jobs.items():
                 name = f"{job_label(job_id, job)} / {called_job}"
-                computed = [
-                    key
-                    for key, flag in spec.flags.items()
-                    if flag and EXPRESSION.search(given.get(key, ""))
-                ]
-                if computed:
-                    planned[name] = Unplannable(
-                        f"{path.rsplit('/', 1)[-1]} sets `{computed[0]}` from an expression, "
-                        "which local-ci can't work out. Give it a literal value."
-                    )
-                    continue
-                # The table keeps defaults as text; required-checks reads the YAML's values.
-                defaults = {spec.switch: called.defaults.get(spec.switch) == "True"}
-                gate = {"if": f"inputs.{spec.switch}"} if spec.switch else {}
-                if switched_off(gate, defaults, raw):
-                    planned[name] = Unplannable(
-                        f"{path.rsplit('/', 1)[-1]} sets `{spec.switch}` off, so {file} doesn't "
-                        "run it. Take it out of .github/required-checks, or turn it on."
-                    )
-                    continue
-                inputs = {key: given.get(key, called.defaults[key]) for key in spec.flags}
-                if file == "claude-review.yml":
-                    try:
-                        inputs = review_models.resolve(inputs, read_at(ref, review_models.PATH))
-                    except review_models.ReviewModelError as error:
-                        planned[name] = Unplannable(str(error))
-                        continue
-                planned[name] = Devtool(file, called_at, spec, inputs)
+                planned[name] = planned_job(ref, caller, file, called_at or ref, spec, raw)
     return planned
+
+
+def planned_job(
+    ref: str, caller: str, file: str, called_at: str, spec: Job, raw: dict
+) -> Devtool | Unplannable:
+    """What one of `file`'s jobs would run, as the `caller` workflow at `ref` calls it with
+    `raw`, its `with:`."""
+    called = JOBS[file]
+    # A key with no value is null in YAML, and arrives on GitHub as empty.
+    given = {key: "" if value is None else str(value) for key, value in raw.items()}
+    computed = [
+        key
+        for key, flag in spec.flags.items()
+        if flag and key in given and EXPRESSION.search(given[key])
+    ]
+    if computed:
+        return Unplannable(
+            f"{caller} sets `{computed[0]}` from an expression, which local-ci can't work out. "
+            "Give it a literal value."
+        )
+    # The table keeps defaults as text; required-checks reads the YAML's values.
+    defaults = {spec.switch: called.defaults.get(spec.switch) == "True"}
+    gate = {"if": f"inputs.{spec.switch}"} if spec.switch else {}
+    if switched_off(gate, defaults, raw):
+        return Unplannable(
+            f"{caller} sets `{spec.switch}` off, so {file} doesn't run it. Take it out of "
+            ".github/required-checks, or turn it on."
+        )
+    inputs = {key: given.get(key, called.defaults[key]) for key in spec.flags}
+    if file == "claude-review.yml":
+        try:
+            inputs = review_models.resolve(inputs, read_at(ref, review_models.PATH))
+        except review_models.ReviewModelError as error:
+            return Unplannable(str(error))
+    return Devtool(file, called_at, spec, inputs)
 
 
 class NoRequiredChecks(Exception):
