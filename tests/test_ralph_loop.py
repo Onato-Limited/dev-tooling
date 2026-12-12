@@ -2619,3 +2619,22 @@ def test_every_issue_reverted_a_second_time_is_named_in_the_stop():
         "Ralph loop stopped: NEEDS_HUMAN: #12 was reverted twice: `lint`; "
         "#13 was reverted twice: `lint`.\n"
     )
+
+
+def test_on_a_second_revert_only_the_issues_reopened_are_said_to_be_back_in_todo():
+    done = [Issue(n, "Done", is_open=False) for n in (12, 13)]
+    github = FakeGitHub([Issue(7, TODO), *done])
+    github.red = [RedCheck("lint", RUN_5, 40, (12, 13))]
+    github.notes = {12: [EARLIER_NOTE]}
+    session = FakeSession(github, {7: merged_run(41), 13: merged_run(43)})
+    notes = []
+
+    stop = loop(github, session, notes=notes)
+
+    assert session.fixed_main[0][0] == RedCheck("lint", RUN_5, 40, (13,))
+    assert github.reopened == [13]
+    assert (
+        "Ralph loop: main's `lint` is red since PR #40: PR #70 reverts or fixes it, "
+        "and #13 is back in Todo."
+    ) in notes
+    assert "- PR #40 by PR #70 (#13 back in Todo)" in stop.splitlines()

@@ -513,10 +513,10 @@ class _Loop:
         if (check := next(unfixed, None)) is None:
             return False
         pr = check.pr
+        twice = [n for n in check.issues if self.github.revert_notes(n)]  # the owner decides
+        self.twice += [f"#{n} was reverted twice: `{check.name}`" for n in twice]
+        check = replace(check, issues=tuple(n for n in check.issues if n not in twice))
         for issue in check.issues:
-            if self.github.revert_notes(issue):  # tried again once already: the owner decides
-                self.twice.append(f"#{issue} was reverted twice: `{check.name}`")
-                continue
             self.github.reopen(issue)
             self.move(issue, TODO, f"PR #{pr} turned main red")
             why = f"main's `{check.name}` failed ({check.url}) after PR #{pr} merged"
