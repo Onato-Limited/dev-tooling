@@ -1867,6 +1867,7 @@ def test_mutation_test_runs_the_prs_make_target_with_its_base_and_no_github_toke
     assert f"mutation / mutation-test: {result}\n" in capsys.readouterr().out
     if exit_code:
         log = (tmp_path / "logs" / "7" / "mutation-mutation-test.log").read_text()
-        # Run under make, as `make test` does, the nested make names itself make[1].
-        error = r"make(\[\d+\])?: \*\*\* \[mutation-test\] Error 1\n"
+        # Run under make, as `make test` does, the nested make names itself make[1]; GNU make 4
+        # names the makefile and line, make 3.81 (macOS's) doesn't.
+        error = r"make(\[\d+\])?: \*\*\* \[(Makefile:\d+: )?mutation-test\] Error 1\n"
         assert re.fullmatch("base=origin/main token=\nto stderr\n" + error, log)

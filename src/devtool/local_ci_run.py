@@ -768,8 +768,7 @@ class GhForge:
         return posted
 
     def merge_view(self, repository: str, number: int) -> MergeView:
-        # `owner/name` holds one slash, which rpartition would split just the same.
-        owner, _, name = repository.partition("/")  # pragma: no mutate
+        owner, name = re.fullmatch(r"([^/]+)/([^/]+)", repository).groups()
         variables = {"owner": owner, "name": name, "number": number}
         node = self.query(MERGE_VIEW_QUERY, variables)["repository"]["pullRequest"]
 
