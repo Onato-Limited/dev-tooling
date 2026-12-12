@@ -260,6 +260,21 @@ the review's token.
 | `spec` | `SPEC.md` | Skipped when the base branch has none |
 | `allowed-bots` | none | Comma-separated bot logins whose PRs are reviewed too, usually the Ralph loop's app slug (no `[bot]`): without it, the action fails every PR a bot opens |
 
+The models can live in `.github/review-model` on the base branch instead, so changing them never
+touches the calling workflow, which a PR can't change and still get a review. One `name=value` per
+line, `#` starting a comment:
+
+```
+model=claude-opus-5-5
+fallback-model=claude-sonnet-5-5
+```
+
+A `model` or `fallback-model` input that is set wins over the file's line. The file is read from the
+base branch, like the standards, so a PR can't choose its own reviewer. A key the file doesn't know,
+or a line that isn't `name=value`, fails the check saying which line. `local-ci` and
+`devtool review --local` read it the same way. When a PR does change the calling workflow, the
+check says so: Claude didn't run because the PR edits the workflow that starts the review.
+
 Before the first review:
 - Install the [Claude GitHub App](https://github.com/apps/claude) on the repo, and set the
   `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token` makes one).
