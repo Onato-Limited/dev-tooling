@@ -29,7 +29,10 @@ What to do:
 
 {test_shapes}
 3. Before each commit, run the project's test, lint and coverage commands (its `CLAUDE.md` lists
-   them). They must pass with zero warnings.
+   them). They must pass with zero warnings. When the `CLAUDE.md` lists `make mutation-test`,
+   also run `make mutation-test BASE=origin/main`: for each mutant it reports, add a test that
+   fails on it. Never weaken a test, or mark code `no mutate`, to kill one. When no test could
+   tell a mutant from the code (it behaves the same), say why in the PR body.
 4. Keep the PR to the project's size limit. If the issue won't fit, split it: make each part a
    sub-issue of the issue's parent, with its own tests to write first, and set `Blocked by`
    between them. Then cut this issue down to the first part and carry on with it; the loop takes
