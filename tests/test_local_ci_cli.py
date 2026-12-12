@@ -137,7 +137,8 @@ def test_local_ci_help_says_what_it_does_and_what_each_option_is_for(capsys, mon
 
     assert exit_.value.code == 0
     assert capsys.readouterr().out == (
-        f"{USAGE}\n{local_ci.__doc__}\n\n"
+        f"{USAGE}\nRun a PR's required checks on this machine, as CI runs them, for when Actions "
+        "can't.\n\n"
         "positional arguments:\n"
         "  pr           the PR whose checks to run\n\n"
         "options:\n"
