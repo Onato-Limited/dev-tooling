@@ -14,7 +14,15 @@ from pathlib import Path
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
-from devtool.ralph import POLL_SECONDS, Improvement, Issue, Outcome, PullRequest, branch_name
+from devtool.ralph import (
+    POLL_SECONDS,
+    Improvement,
+    Issue,
+    Outcome,
+    PullRequest,
+    RedCheck,
+    branch_name,
+)
 from devtool.ralph_token import TokenError, TokenFile
 
 STREAM = ["--permission-mode", "auto", "--output-format", "stream-json", "--verbose"]
@@ -296,19 +304,37 @@ class ClaudeSession:
         return None
 
     def improve(self, prs: tuple[int, ...], while_running: Callable[[], None]) -> Improvement:
-        worktree = self.repo.parent / f"{self.repo.name}-improve-{self.now():%Y%m%d-%H%M%S}"
-        if failed := self._add_worktree(worktree, ["--detach", "origin/main"]):
-            return Improvement(needs_human=failed)
         named = "PRs " + ", ".join(f"#{n}" for n in prs)
         prompt = (self.repo / ".ralph" / "IMPROVE.md").read_text().replace("{prs}", named)
-        text, log = self._claude(prompt, worktree, "improve", while_running, "Improver started")
+        return self._off_main(prompt, "improve", while_running, "Improver started")
+
+    def fix_main(self, check: RedCheck, while_running: Callable[[], None]) -> Improvement:
+        prompt = (
+            files("devtool")
+            .joinpath("ralph_fix_main.md")
+            .read_text()
+            .format(check=check.name, run=check.url, pr=check.pr)
+        )
+        return self._off_main(prompt, "fix-main", while_running, "Fix-main session started")
+
+    def _off_main(
+        self, prompt: str, kind: str, while_running: Callable[[], None], started: str
+    ) -> Improvement:
+        """A session in a detached worktree of main, which is removed after it."""
+        worktree = self.repo.parent / f"{self.repo.name}-{kind}-{self.now():%Y%m%d-%H%M%S}"
+        if failed := self._add_worktree(worktree, ["--detach", "origin/main"]):
+            return Improvement(needs_human=failed)
+        text, log = self._claude(prompt, worktree, kind, while_running, started)
         left = self._git(["worktree", "remove", str(worktree)])
         if text is None:
             return Improvement(
                 needs_human=f"the session ended without a result; see {log}", left_in_place=left
             )
         return Improvement(
-            prs=numbers("PR", text), proposals=numbers("PROPOSED", text), left_in_place=left
+            prs=numbers("PR", text),
+            proposals=numbers("PROPOSED", text),
+            needs_human=outcome(text).needs_human,
+            left_in_place=left,
         )
 
     def _on_fallback(self) -> bool:
