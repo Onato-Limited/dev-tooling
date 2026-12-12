@@ -3,13 +3,65 @@
 import argparse
 import json
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import TextIO
 
+from devtool import owner_gate
 from devtool.gates import approved_by_review, codeowners_matcher, paths
+from devtool.review_prompt import from_base
 
 FIX = "Ask one of each file's owners to approve the PR."
+
+
+def run_claude(argv: list[str], prompt: str, timeout: int) -> subprocess.CompletedProcess:
+    # Not in the PR's checkout: claude reads settings and instructions from its working directory,
+    # and a PR's own could run code beside the token.
+    with tempfile.TemporaryDirectory() as empty:
+        return subprocess.run(
+            argv, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=empty
+        )
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+def workflows(base: str) -> list[tuple[str, str]]:
+    """Each workflow file as the base has it and as the checked-out head has it."""
+    listed = git("ls-tree", "-r", "-z", "--name-only", base, "--", ".github/workflows")
+    found = [(path, from_base(base, path) or "") for path in listed.split("\0") if path]
+    heads = sorted(p for p in Path(".github/workflows").glob("*") if p.is_file())
+    return found + [(p.as_posix(), p.read_text(errors="replace")) for p in heads]
+
+
+def assessed(base: str, waiting: list[str], args: argparse.Namespace) -> tuple[bool, str]:
+    """Whether the base's owner gate lets the assessor pass these unapproved owned files, and
+    what the gate says."""
+    tier = from_base(base, owner_gate.PATH)
+    if tier is None:
+        return False, ""
+    gates = owner_gate.gate_files(from_base(base, "REVIEW.md"), workflows(base))
+    held = [p for p in waiting if owner_gate.owner_only(p, owner_gate.patterns(tier), gates)]
+    if held:
+        return False, f"Owner-only files changed, so the assessor didn't run: {', '.join(held)}"
+    diff = git(
+        f"--attr-source={base}",
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-ext-diff",
+        "--no-color",
+        f"{base}...HEAD",
+        "--",
+        *waiting,
+    )
+    verdict, reason = owner_gate.assess(diff, run_claude, args.model, args.fallback_model)
+    if verdict == "low-risk":
+        return True, f"The assessor found nothing that weakens a check: {reason}"
+    return False, f"The assessor says an owner must approve: {reason}"
 
 
 def rules(text: str) -> list[tuple[str, list[str]]]:
@@ -42,6 +94,9 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     parser.add_argument("--codeowners", type=Path, required=True, help="the base branch's file")
     parser.add_argument("--reviews", type=Path, required=True, help="the PR's reviews, as JSON")
     parser.add_argument("--author", help="the PR's author, who can't approve their own PR")
+    parser.add_argument("--base", help="the base branch's ref, for its owner gate")
+    parser.add_argument("--model", help="the assessor's model")
+    parser.add_argument("--fallback-model", help="the assessor's model when the first can't answer")
     args = parser.parse_args(argv)
 
     if not args.codeowners.exists():
@@ -67,8 +122,17 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
         print("Owned files, each approved by one of its owners:")
         print("\n".join(f"  {path}  ({', '.join(owners)})" for path, owners in owned))
         return 0
+    passed, note = assessed(args.base, [p for p, _ in waiting], args) if args.base else (False, "")
+    listed = "\n".join(f"  {path}  ({', '.join(owners)})" for path, owners in waiting)
+    if passed:
+        print("Owned files the assessor may judge, changed without an owner's approval:")
+        print(listed)
+        print(note)
+        return 0
     print("Owned files without an approving review from one of their owners:")
-    print("\n".join(f"  {path}  ({', '.join(owners)})" for path, owners in waiting))
+    print(listed)
+    if note:
+        print(note)
     print(FIX)
     unknown = dict.fromkeys(o for _, owners in waiting for o in owners if person(o) is None)
     if unknown:
