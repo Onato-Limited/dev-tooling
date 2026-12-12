@@ -1,10 +1,12 @@
 from ralph_fakes import Clock, FakeDevices, FakeGitHub, FakeSession
 
-from devtool.ralph import PullRequest, _Loop
+from devtool.ralph import Improvement, Issue, PullRequest, _Loop
 
 
 def test_the_stop_message_lists_every_section_with_each_entry():
-    github = FakeGitHub([])
+    # Built directly: reaching every section at once through `run` would take a whole scenario
+    # per section, and this test is about how the message lays each one out.
+    github = FakeGitHub([Issue(5, "Todo"), Issue(6, "Blocked")], blocked_by={6: [5]})
     for number in (50, 51):
         github.prs[number] = PullRequest(number=number, has_retro_notes=False)
     clock = Clock()
@@ -21,6 +23,11 @@ def test_the_stop_message_lists_every_section_with_each_entry():
         lambda _: None,
     )
     loop.opened = [50, 51]
+    loop.stuck = {1: "CI failed", 2: "no PR"}
+    loop.improvements = [
+        Improvement(prs=(80,), proposals=(90,), needs_human="h1", left_in_place="w1"),
+        Improvement(prs=(81,), proposals=(91,), needs_human="h2", left_in_place="w2"),
+    ]
     loop.reverted = ["PR #40 by PR #70", "PR #41 by PR #71"]
     loop.fixed = [8, 9]
     loop.left_in_place = {3: "dirty", 4: "busy"}
@@ -36,6 +43,12 @@ def test_the_stop_message_lists_every_section_with_each_entry():
 
     assert loop.stop_message("it stopped").split("\n") == [
         "Ralph loop stopped: it stopped.",
+        "Open:",
+        "- #5 Todo",
+        "- #6 Blocked, blocked by #5",
+        "Moved to In review:",
+        "- #1: CI failed",
+        "- #2: no PR",
         "Missing retro notes: PR #50, PR #51",
         "Reverted or fixed forward:",
         "- PR #40 by PR #70",
@@ -69,4 +82,10 @@ def test_the_stop_message_lists_every_section_with_each_entry():
         "they pass, move the issue back to Todo.",
         "Approved, but its checks hadn't settled when the wait ran out: PR #66, PR #67, the "
         "improver's. Once they pass, it merges.",
+        "Improver PRs: PR #80, PR #81",
+        "Improver proposals: #90, #91",
+        "Improver needs you: h1",
+        "Improver needs you: h2",
+        "Improver worktree left in place: w1",
+        "Improver worktree left in place: w2",
     ]
