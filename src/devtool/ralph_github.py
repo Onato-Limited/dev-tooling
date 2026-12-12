@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
 from devtool import brief, main_audit
 from devtool.gates import approved_by, approved_by_review, load_patterns
@@ -181,6 +182,9 @@ query($owner: String!, $repo: String!) {
         ... on CheckRun { name conclusion startedAt detailsUrl steps(first: 1) { totalCount } }
       } } }
       comments(last: 20) { nodes { author { __typename login } body createdAt } }
+      associatedPullRequests(first: 1) { nodes {
+        number closingIssuesReferences(first: 10) { nodes { number } }
+      } }
     } } } } }
   }
 }
@@ -198,6 +202,23 @@ query($owner: String!, $repo: String!, $number: Int!, $branch: String!) {
   }
 }
 """
+
+
+@dataclass(frozen=True)
+class RedCheck:
+    """A required check that is red on main, its newest run, and the PR whose merge turned it
+    red with the issues that PR closed. `pr` is None when main's latest commits don't show it."""
+
+    name: str
+    url: str
+    pr: int | None
+    issues: tuple[int, ...] = ()
+
+    def __str__(self) -> str:
+        if self.pr is None:
+            return f"`{self.name}` ({self.url}), with no PR to blame"
+        closes = f" (closes {', '.join(f'#{n}' for n in self.issues)})" if self.issues else ""
+        return f"`{self.name}` ({self.url}), turned red by PR #{self.pr}{closes}"
 
 
 class GitHubAdapter:
@@ -539,18 +560,22 @@ class GitHubAdapter:
         return trailing_failures([FAILURE if f else SUCCESS for f in failed])
 
     def red_main(self) -> str | None:
-        """main's required checks whose newest completed run on its latest commits failed, each
-        with its run's URL. A repo without .github/required-checks requires none."""
+        return ", ".join(str(check) for check in self.red_checks()) or None
+
+    def red_checks(self) -> list[RedCheck]:
+        """main's required checks whose newest completed run on its latest commits failed. A
+        repo without .github/required-checks requires none."""
         path = f"repos/{self._repo()}/contents/.github/required-checks"
         try:
             listed = self.run(["api", path, "-H", "Accept: application/vnd.github.raw"], None)
         except GitHubError as error:
             if "HTTP 404" in str(error):
-                return None
+                return []
             raise
-        newest: dict[str, dict] = {}
         data = self._graphql(MAIN_AUDIT_QUERY, owner=self.owner, repo=self.repo)
-        for commit in data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]:
+        commits = data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]
+        deciding: list[dict[str, dict]] = []  # each commit's newest completed run, by check
+        for commit in commits:
             rollup = commit["statusCheckRollup"]
             runs = [n for n in (rollup["contexts"]["nodes"] if rollup else []) if n]
             # A cancelled run checked nothing, so the run before it decides.
@@ -559,18 +584,18 @@ class GitHubAdapter:
                 key=lambda run: run["startedAt"],
                 reverse=True,
             )
+            deciding.append({})
             for run in done:
-                newest.setdefault(run["name"], run)  # history is newest first
-        red = [
-            f"`{name}` ({newest[name]['detailsUrl']})"
-            for name in load_patterns(listed)
+                deciding[-1].setdefault(run["name"], run)
+        red = []
+        for name in load_patterns(listed):
+            newest = next((runs[name] for runs in deciding if name in runs), None)
             # A run Actions refused before any step means it no longer checks main (under
             # --local-ci each PR is checked locally), so an older red run doesn't hold.
-            if name in newest
-            and newest[name]["conclusion"] in RED
-            and newest[name]["steps"]["totalCount"]
-        ]
-        return ", ".join(red) or None
+            if newest and newest["conclusion"] in RED and newest["steps"]["totalCount"]:
+                pr, issues = blame(name, commits, deciding)
+                red.append(RedCheck(name, newest["detailsUrl"], pr, issues))
+        return red
 
     def policy_violations(self) -> list[int]:
         args = ["issue", "list", "-R", self._repo(), "--label", main_audit.LABEL]
@@ -648,3 +673,25 @@ def ci_conclusion(runs: dict[str, str], review: str) -> str:
     """A commit's CI: failed when any check but the review failed."""
     others = [conclusion for name, conclusion in runs.items() if name != review]
     return FAILURE if FAILURE in others else SUCCESS
+
+
+def blame(name: str, commits: list[dict], deciding: list[dict[str, dict]]) -> tuple:
+    """The PR that merged the oldest commit of `name`'s red streak, and the issues it closed: the
+    streak runs back, over commits with no run or a refused one, to a green run. With no green
+    run in `commits`, the streak may be older, so there is no PR to blame. Nor is there when an
+    unchecked commit sits between the oldest red one and the green: either could have broken it."""
+    streak = []  # the red commits and their places, newest first; the newest counted run is red
+    for i, commit in enumerate(commits):
+        run = deciding[i].get(name)
+        if run is None or not run["steps"]["totalCount"]:
+            continue
+        if run["conclusion"] in GREEN:
+            place, oldest = streak[-1]
+            prs = oldest["associatedPullRequests"]["nodes"]
+            # Any commit between the oldest red one and this green one went unchecked.
+            if i > place + 1 or not prs:
+                return None, ()
+            closes = prs[0]["closingIssuesReferences"]["nodes"]
+            return prs[0]["number"], tuple(issue["number"] for issue in closes)
+        streak.append((i, commit))
+    return None, ()
