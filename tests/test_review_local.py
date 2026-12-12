@@ -360,3 +360,23 @@ def test_the_prompt_lists_the_skills_on_the_base(branch, claude):
     assert f"- `{tree}/.review-rules/.claude/skills/rust/SKILL.md`: Idiomatic Rust.\n" in prompt
     copied = seen / "tree/.review-rules/.claude/skills/rust/SKILL.md"
     assert copied.read_text() == skill.read_text()
+
+
+def with_review_model(checkout, text):
+    """A base one commit back with `text` as its `.github/review-model`, and a change on top."""
+    (checkout / ".github" / "review-model").write_text(text)
+    git(checkout, "add", "-A")
+    git(checkout, "commit", "-q", "-m", "base")
+    (checkout / "app.py").write_text("x = 3\n")
+    git(checkout, "commit", "-qam", "Change x again")
+    return "HEAD~1"
+
+
+def test_a_base_with_an_unreadable_review_model_file_says_what_is_wrong(branch, claude, capsys):
+    seen = claude()
+    base = with_review_model(branch, "modle=big\n")
+
+    assert stopped(capsys, seen, "--base", base) == (
+        "Review: .github/review-model on the base branch has an unknown key, modle, on line 1. "
+        "Its keys are model and fallback-model.\n"
+    )

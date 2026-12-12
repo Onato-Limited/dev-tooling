@@ -11,6 +11,7 @@ from typing import TextIO
 
 import yaml
 
+from devtool import review_models
 from devtool.merge_when_green import GitHubError
 from devtool.required_checks import (
     EXPRESSION,
@@ -259,6 +260,12 @@ def dev_tooling_jobs(ref: str) -> dict[str, Devtool | Unplannable]:
                     )
                     continue
                 inputs = {key: given.get(key, called.defaults[key]) for key in spec.flags}
+                if file == "claude-review.yml":
+                    try:
+                        inputs = review_models.resolve(inputs, read_at(ref, review_models.PATH))
+                    except review_models.ReviewModelError as error:
+                        planned[name] = Unplannable(str(error))
+                        continue
                 planned[name] = Devtool(file, called_at, spec, inputs)
     return planned
 

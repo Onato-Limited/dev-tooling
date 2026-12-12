@@ -89,6 +89,18 @@ jobs:
             cat "$RUNNER_TEMP/prompt.md"
             echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
+      # From the base branch's .github/review-model when an input is empty: a repo changes its
+      # model there, since a PR that changes the calling workflow gets no review at all.
+      - name: Choose the review's models
+        id: models
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          MODEL: ${{ inputs.model }}
+          FALLBACK_MODEL: ${{ inputs.fallback-model }}
+        run: |
+          uv run --quiet --frozen --no-dev --project .devtool devtool review-models \
+            --base "origin/$BASE_REF" --model "$MODEL" --fallback-model "$FALLBACK_MODEL" \
+            >> "$GITHUB_OUTPUT"
       # Keeping an approved PR up to date with main re-runs this on the same diff: skip the model
       # when the last review approved exactly what would be reviewed now.
       - name: Skip the review if nothing changed since it approved
@@ -118,7 +130,7 @@ jobs:
           prompt: ${{ steps.prompt.outputs.prompt }}
           claude_args: |
             --permission-mode default
-            ${{ inputs.model != '' && format('--model {0}', inputs.model) || '' }}
+            ${{ steps.models.outputs.model != '' && format('--model {0}', steps.models.outputs.model) || '' }}
             --effort ${{ inputs.effort }}
             --allowedTools "Read,Glob,Grep,mcp__github_inline_comment__create_inline_comment,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*)"
             --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["APPROVE","REQUEST_CHANGES"]},"summary":{"type":"string"},"comment":{"type":"string","minLength":1}},"required":["verdict","summary","comment"]}'
@@ -126,7 +138,7 @@ jobs:
       # the two equal but for the model.
       - name: Review on the fallback model
         id: fallback
-        if: ${{ !cancelled() && steps.prompt.outcome == 'success' && steps.unchanged.outputs.skip != 'true' && inputs.fallback-model != '' && !steps.review.outputs.structured_output }}
+        if: ${{ !cancelled() && steps.prompt.outcome == 'success' && steps.models.outcome == 'success' && steps.unchanged.outputs.skip != 'true' && steps.models.outputs.fallback-model != '' && !steps.review.outputs.structured_output }}
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -136,7 +148,7 @@ jobs:
           prompt: ${{ steps.prompt.outputs.prompt }}
           claude_args: |
             --permission-mode default
-            --model ${{ inputs.fallback-model }}
+            --model ${{ steps.models.outputs.fallback-model }}
             --effort ${{ inputs.effort }}
             --allowedTools "Read,Glob,Grep,mcp__github_inline_comment__create_inline_comment,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*)"
             --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["APPROVE","REQUEST_CHANGES"]},"summary":{"type":"string"},"comment":{"type":"string","minLength":1}},"required":["verdict","summary","comment"]}'
@@ -164,12 +176,15 @@ jobs:
       # Runs even when the review or the comment failed, so a refused tool or a missing verdict
       # is explained rather than left as a bare step failure.
       - name: Fail unless the review approves
-        if: ${{ !cancelled() && steps.prompt.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.prompt.outcome == 'success' && steps.models.outcome == 'success' }}
         env:
           OUTPUT: ${{ steps.fallback.outputs.structured_output || steps.review.outputs.structured_output }}
           EXECUTION_FILE: ${{ steps.fallback.outputs.execution_file || steps.review.outputs.execution_file }}
           FALLBACK_OUTCOME: ${{ steps.fallback.outcome }}
-          FALLBACK_MODEL: ${{ inputs.fallback-model }}
+          FALLBACK_MODEL: ${{ steps.models.outputs.fallback-model }}
+          CALLER: ${{ github.workflow_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
           SKIP: ${{ steps.unchanged.outputs.skip }}
           APPROVED: ${{ steps.unchanged.outputs.approved }}
         # The action can skip itself and still succeed, leaving no run behind. What follows
@@ -181,6 +196,20 @@ jobs:
           fi
           if [ "$FALLBACK_OUTCOME" = failure ]; then
             echo "The fallback review on $FALLBACK_MODEL failed too: the Review on the fallback model step's log says why."
+          fi
+          # `owner/repo/<path>@<ref>`: the caller, whose copy on the default branch the action
+          # insists on.
+          caller=${CALLER#"$GITHUB_REPOSITORY"/}
+          caller=${caller%%@*}
+          changed=0
+          git diff --quiet "origin/$BASE_REF...$HEAD" -- "$caller" || changed=$?
+          if [ -z "$EXECUTION_FILE" ] && [ "$changed" = 1 ]; then
+            echo "Review: Claude did not run because this PR changes $caller, the"
+            echo "workflow that starts the review. claude-code-action runs only when that file matches the"
+            echo "default branch's copy, so no PR can change its own reviewer. To change the review's"
+            echo "model, set it in .github/review-model on the base branch instead. A PR that must change"
+            echo "the workflow merges without this review."
+            exit 1
           fi
           if [ -z "$EXECUTION_FILE" ]; then
             echo "Review: Claude did not run, so there is no review. The Review step's log says"

@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import TextIO
 
-from devtool import local_ci, review_prompt, review_verdict
+from devtool import local_ci, review_models, review_prompt, review_verdict
 from devtool.local_ci import Devtool
 from devtool.local_ci_review import command, messages, without_inline_denials
 from devtool.ralph import GitHubError
@@ -70,6 +70,11 @@ def checked(base: str, gh: Run | None) -> tuple[dict[str, str], str]:
         )
     if git("rev-list", "--count", f"{base}..HEAD").stdout.strip() == "0":
         raise Stop(f"Review: HEAD has no commits that {base} lacks. Commit the change first.")
+    models = local_ci.read_at(base, review_models.PATH)
+    try:
+        review_models.parse(models or "")
+    except review_models.ReviewModelError as error:
+        raise Stop(str(error)) from None
     inputs = review_inputs(base)
     if inputs is None:
         raise Stop(
