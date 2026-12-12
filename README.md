@@ -549,6 +549,67 @@ app needs read and write access to contents, pull requests and issues. Add `allo
 <app_slug>` to your [Claude review](#claude-review) caller, as for any PR the app opens.
 `devtool blame-ignore-revs` without `--publish` only updates the file, to run by hand.
 
+## Mutation testing
+
+`mutation-test.yml` runs your project's `make mutation-test`, which checks that the tests would
+catch a bug: it changes the code in small ways (mutants) and fails when the tests still pass.
+
+```yaml
+on:
+  pull_request:
+  schedule:
+    - cron: "23 2 * * 0"
+  workflow_dispatch:
+jobs:
+  mutation-test:
+    uses: Onato-Limited/dev-tooling/.github/workflows/mutation-test.yml@v2
+    with:
+      runs-on: macos-latest   # default ubuntu-latest
+      timeout-minutes: 120    # default 60
+      setup: make bootstrap   # the default: installs what the target needs
+```
+
+On a PR it runs `make mutation-test BASE=origin/<base>`, so only what the PR changed is mutated.
+Any other run passes no `BASE` and mutates everything, which can take hours, so run it on a
+schedule. A failure there opens one issue labelled `mutation-test`, or comments on the one that
+is open, and a later passing run closes it. Add the job's name to `.github/required-checks` only
+if a PR's run is quick enough to wait for.
+
+**The target's contract.**
+
+- With `BASE=<ref>`, mutate only what changed since the branch left `<ref>`; without it, mutate
+  everything.
+- Exit non-zero when a mutant survives, after printing each survivor's file and change.
+- Pass when the change has nothing to mutate.
+
+For example:
+
+```make
+# Python, with mutmut: dev-tooling's own target
+mutation-test:
+	uv run devtool mutation-test $(if $(BASE),--base $(BASE))
+
+# Rust, with cargo-mutants, which exits non-zero when a mutant is missed
+mutation-test:
+	$(if $(BASE),git diff $(BASE)...HEAD > mutants.diff && cargo mutants --in-diff mutants.diff,cargo mutants)
+```
+
+For Swift, [Muter](https://github.com/muter-mutation-testing/muter) takes the changed files with
+`--files-to-mutate` (from `git diff --name-only $(BASE)...HEAD -- '*.swift'`). Its docs don't say
+that it exits non-zero when a mutant survives, so have the target read Muter's report and fail on
+any survivor.
+
+`devtool mutation-test` is the Python runner: it maps the diff to mutmut's names for the changed
+functions (see [Develop](#develop)).
+
+[Local CI](#local-ci) runs it as one of your own checks: list it in `.github/local-ci.toml` with
+the base it gives.
+
+```toml
+[checks]
+"mutation-test / mutation-test" = 'make mutation-test BASE="$LOCAL_CI_BASE"'
+```
+
 ## Local CI
 
 When Actions can't run a PR's checks, for example because a private repo's minutes are used up,
