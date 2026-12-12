@@ -144,3 +144,28 @@ def test_an_approved_pr_the_loop_cannot_merge_says_exactly_why(state, why):
 )
 def test_only_the_last_part_of_a_check_name_decides_whether_approval_passes_it(failed, only):
     assert only_approval_fails(PullRequest(50, failed_checks=failed)) is only
+
+
+def test_an_approved_pr_red_only_from_before_its_approval_is_re_run_by_the_loop_then_merged():
+    github = FakeGitHub([Issue(6, "In review")])
+    github.prs[60] = PullRequest(
+        number=60,
+        checks=CHECKS_FAILED,
+        failed_checks=("policy / codeowners", "policy / size"),
+        approval_runs=(901,),
+    )
+    github.reviewed = {60}
+    loop = a_loop(github)
+    loop.awaiting = {60: 6}
+    loop.red_since_approval = {60: -RERUN_GRACE}
+
+    assert loop.take_back_approved() is False
+    assert github.reran == [901]
+    assert loop.awaiting == {60: 6}
+
+    github.prs[60] = PullRequest(number=60, checks=CHECKS_PASSED)
+    loop.take_back_approved()
+
+    assert loop.awaiting == {}
+    assert loop.pending == {60: 6}
+    assert (6, TODO) not in github.moves
