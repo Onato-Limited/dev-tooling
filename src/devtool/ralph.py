@@ -125,6 +125,11 @@ class GitHub(ReadsBoard, Protocol):
         """The loop's revert notes on the issue, oldest first."""
         ...
 
+    def left_closed_after_revert(self, issue: int) -> bool:
+        """Whether the loop reverted the issue's work and it is closed, but not by a PR
+        merged since."""
+        ...
+
     def comment(self, issue: int, body: str) -> str: ...  # the comment's URL
     def plan_approved(self, parent: int) -> bool: ...  # the owner added plan-approved last
     def approved(self, pr: int) -> bool: ...  # the owner's latest deciding review approves
@@ -327,6 +332,8 @@ class _Loop:
     fix_needs: list[str] = field(default_factory=list)  # why a fix-main session stopped
     reverted: list[str] = field(default_factory=list)  # each blamed PR, its fix, its issues
     twice: list[str] = field(default_factory=list)  # issues a second revert sent to the owner
+    retrying: set[int] = field(default_factory=set)  # issues this run reopened for a revert
+    scanned: bool = False  # every closed issue was checked for a revert left closed
 
     def run(self) -> str:
         if off := workflows_off(self.github):
@@ -339,7 +346,7 @@ class _Loop:
         self.approve_drafts()
         started = False
         while True:
-            issues = self.github.milestone_issues(self.milestone)
+            issues = self.reopen_reverted(self.github.milestone_issues(self.milestone))
             self.move_closed_to_done(issues)
             issues = self.take_up_unplaced(self.release_in_review(issues))
             # Whatever moved a card out of In review, the owner by hand included, its PRs
@@ -479,6 +486,24 @@ class _Loop:
         self.say(text)
         self.notify(f"Ralph loop: {text}.")
 
+    def reopen_reverted(self, issues: list[Issue]) -> list[Issue]:
+        """A reverted issue someone closed again, or a PR that didn't redo its work, is open
+        and in Todo again. Every closed issue is checked on the first pass; after that, only
+        those this run reverted, since each check reads the issue's comments."""
+        watched = self.retrying if self.scanned else {i.number for i in issues}
+        self.scanned = True
+        left = {
+            i.number
+            for i in issues
+            if not i.is_open
+            and i.number in watched
+            and self.github.left_closed_after_revert(i.number)
+        }
+        for number in sorted(left):
+            self.github.reopen(number)
+            self.move(number, TODO, "reverted, then closed with no PR that redid it")
+        return [replace(i, is_open=True, status=TODO) if i.number in left else i for i in issues]
+
     def retried(self, issue: Issue) -> Issue:
         """The issue, with its latest revert note if the loop reverted its work before."""
         notes = self.github.revert_notes(issue.number)
@@ -516,6 +541,7 @@ class _Loop:
         twice = [n for n in check.issues if self.github.revert_notes(n)]  # the owner decides
         self.twice += [f"#{n} was reverted twice: `{check.name}`" for n in twice]
         check = replace(check, issues=tuple(n for n in check.issues if n not in twice))
+        self.retrying.update(check.issues)
         for issue in check.issues:
             self.github.reopen(issue)
             self.move(issue, TODO, f"PR #{pr} turned main red")

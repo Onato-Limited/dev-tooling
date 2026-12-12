@@ -23,6 +23,8 @@ class FakeGitHub:
         self.workflows = {name: True for name in REQUIRED_WORKFLOWS}
         self.prs = {}
         self.notes = {}  # issue → revert notes from before the run
+        self.left_closed = set()  # reverted issues closed since with no PR that redid them
+        self.closed_checked = []  # each issue asked about, in order
         self.open_prs = set()  # issues an open PR closes or works on
         self.updates = []  # PRs brought up to date with main, in order
         self.pr_fails = []  # errors the next PR reads raise, one each
@@ -114,6 +116,10 @@ class FakeGitHub:
     def revert_notes(self, issue):
         posted = [body for n, body in self.comments if n == issue and body.startswith(REVERT_NOTE)]
         return [*self.notes.get(issue, ()), *posted]
+
+    def left_closed_after_revert(self, issue):
+        self.closed_checked.append(issue)
+        return issue in self.left_closed
 
     def reopen(self, issue):
         self.reopened.append(issue)

@@ -191,6 +191,19 @@ query($owner: String!, $repo: String!) {
 }
 """
 
+CLOSED_QUERY = """
+query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      state
+      timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
+        nodes { ... on ClosedEvent { createdAt closer { ... on PullRequest { mergedAt } } } }
+      }
+    }
+  }
+}
+"""
+
 OPEN_PRS_QUERY = """
 query($owner: String!, $repo: String!, $number: Int!, $branch: String!) {
   repository(owner: $owner, name: $repo) {
@@ -394,6 +407,23 @@ class GitHubAdapter:
             if brief.by(c, self.bot, self.approver)
         )
         return [text for text in texts if text.startswith(REVERT_NOTE)]
+
+    def left_closed_after_revert(self, issue: int) -> bool:
+        noted = [
+            c["created_at"]
+            for c in self._each(f"issues/{issue}/comments")
+            if brief.by(c, self.bot, self.approver)
+            and c["body"].removeprefix(f"{AGENT_MARKER}\n\n").startswith(REVERT_NOTE)
+        ]
+        if not noted:
+            return False
+        data = self._graphql(CLOSED_QUERY, owner=self.owner, repo=self.repo, number=issue)
+        found = data["repository"]["issue"]
+        if found["state"] == "OPEN":
+            return False
+        closed = found["timelineItems"]["nodes"][-1]
+        merged = (closed["closer"] or {}).get("mergedAt")
+        return not (merged and later(merged, max(noted)))
 
     def explain(self, pr: int, reason: str, *, overwrite: bool) -> str:
         """Writes `reason` into the PR's brief, and gives what the owner opens to decide: the

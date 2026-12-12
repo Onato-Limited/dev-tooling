@@ -2638,3 +2638,45 @@ def test_on_a_second_revert_only_the_issues_reopened_are_said_to_be_back_in_todo
         "and #13 is back in Todo."
     ) in notes
     assert "- PR #40 by PR #70 (#13 back in Todo)" in stop.splitlines()
+
+
+def test_a_run_that_finds_a_reverted_issue_left_closed_reopens_it_and_takes_it():
+    github = FakeGitHub([Issue(12, "Done", is_open=False), Issue(13, "Done", is_open=False)])
+    github.left_closed = {12}
+    session = FakeSession(github, {12: merged_run(42)})
+    said = []
+
+    loop(github, session, said=said)
+
+    assert github.reopened == [12]
+    assert "#12 → Todo (reverted, then closed with no PR that redid it)" in said
+    assert session.worked == [12]
+
+
+def test_a_reverted_issue_a_later_pr_closed_stays_closed():
+    github = FakeGitHub([Issue(12, "Done", is_open=False)])
+    session = FakeSession(github, {})
+
+    stop = loop(github, session)
+
+    assert github.closed_checked == [12]
+    assert github.reopened == [] and session.worked == []
+    assert stop.startswith("Ralph loop stopped: milestone complete.")
+
+
+def test_after_the_first_pass_only_the_issues_this_run_reverted_are_checked_again():
+    github, session = red_with_blame()
+    session.fix_merges = False
+    clock = Clock()
+
+    def closed_again():
+        if github.reopened == [12] and github.issues[12].is_open:
+            github.issues[12] = replace(github.issues[12], is_open=False, status=DONE)
+            github.left_closed = {12}
+
+    clock.on_sleep = closed_again
+
+    loop(github, session, clock=clock)
+
+    assert github.reopened == [12, 12]
+    assert set(github.closed_checked) == {12}

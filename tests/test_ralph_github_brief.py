@@ -1,7 +1,9 @@
 import json
 
 import pytest
-from test_ralph_github import FakeGh, adapter
+from test_ralph_github import FakeGh, adapter, sent_query, sent_variables
+
+from devtool.ralph_github import CLOSED_QUERY
 
 BRIEF = "<!-- devtool:brief -->\n## Why this needs you\nNothing yet.\n\n## Summary\nAdds a cache.\n"
 BRIEF_URL = "https://github.com/owner/repo/pull/40#issuecomment-12"
@@ -200,3 +202,49 @@ def test_revert_notes_are_the_loops_revert_comments_on_the_issue_oldest_first():
         "Back in Todo: main's `build` failed.",
     ]
     assert gh.calls[0][0][:3] == ["api", "--paginate", "repos/owner/repo/issues/12/comments"]
+
+
+def closed_reply(state="CLOSED", merged_at=None, closer="PullRequest"):
+    node = {"createdAt": "2026-12-03T11:00:00Z", "closer": None}
+    if closer == "PullRequest":
+        node["closer"] = {"mergedAt": merged_at}
+    return {"repository": {"issue": {"state": state, "timelineItems": {"nodes": [node]}}}}
+
+
+REVERT_COMMENT = said(
+    9, "the-app[bot]", "> 🤖 Agent comment — written by Claude Code\n\n" + LINT_NOTE, ""
+)
+
+
+@pytest.mark.parametrize(
+    ("reply", "left"),
+    [
+        (closed_reply(state="OPEN"), False),
+        (closed_reply(merged_at="2026-12-03T10:30:00Z"), False),
+        (closed_reply(merged_at="2026-12-03T09:30:00Z"), True),
+        (closed_reply(closer=None), True),
+    ],
+    ids=["open", "a pr merged after the note", "a pr merged before it", "by hand"],
+)
+def test_a_reverted_issue_is_left_closed_unless_open_or_closed_by_a_pr_merged_since(reply, left):
+    note = {**REVERT_COMMENT, "created_at": "2026-12-03T10:00:00Z"}
+    gh = FakeGh(comment_lines(note), reply)
+
+    assert adapter(gh).left_closed_after_revert(12) is left
+    assert gh.calls[0][0][:3] == ["api", "--paginate", "repos/owner/repo/issues/12/comments"]
+    assert sent_query(gh.calls[1]) == f"query={CLOSED_QUERY}"
+    assert sent_variables(gh.calls[1]) == ["owner=owner", "repo=repo", "number=12"]
+
+
+def test_a_revert_note_the_owner_posted_counts_too():
+    note = {**REVERT_COMMENT, "user": {"login": "the-owner"}, "created_at": "2026-12-03T10:00:00Z"}
+    gh = FakeGh(comment_lines(note), closed_reply(closer=None))
+
+    assert adapter(gh).left_closed_after_revert(12) is True
+
+
+def test_an_issue_never_reverted_is_not_left_closed_and_is_not_read_further():
+    gh = FakeGh(comment_lines(said(1, "the-app[bot]", "Moved to In review.", "")))
+
+    assert adapter(gh).left_closed_after_revert(12) is False
+    assert len(gh.calls) == 1
