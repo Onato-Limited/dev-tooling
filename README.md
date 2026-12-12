@@ -987,8 +987,10 @@ checkout to serve just that one. Each checkout needs its `.ralph/config`, and it
 `gh` names there. Then open `http://127.0.0.1:8377/`: under each repo's name, it lists the open PRs
 whose brief says they need you, each with why. A repo with none waiting isn't shown, and one
 GitHub refused shows what GitHub said, while the others still list. A brief whose `## Why this needs you` is
-`Nothing yet.` isn't listed, and one without that section is, so it isn't missed. The list reads
-the 100 most recently updated open PRs, and each one's first 100 comments.
+`Nothing yet.` isn't listed, and one without that section is, so it isn't missed. Nor is a PR
+whose checks are still running: nothing can be decided until they finish, and the loop rewrites
+the brief then. Its page still opens from a direct link. The list reads the 100 most recently
+updated open PRs, and each one's first 100 comments.
 
 A PR's page, `/<owner>/<repo>/pull/<n>`, shows the PR's [brief](#the-brief) as plain text, its
 checks' states, each linked to its run, an **Approve** button and a text field. Approve posts your approving review; the field posts a PR comment, which the

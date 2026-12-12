@@ -33,13 +33,23 @@ WRONG_HOST = (
 TOO_LONG = "That form is too long, or didn't say how long it is. Shorten the text and retry."
 
 
-# The 100 most recently updated open PRs, each with its first 100 comments: the brief is
-# posted early in a PR's life.
+# The 100 most recently updated open PRs, each with its first 100 comments (the brief is
+# posted early in a PR's life) and its head's checks.
 OPEN_PULLS = """
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes { number title comments(first: 100) { nodes { body author { __typename login } } } }
+      nodes {
+        number title
+        comments(first: 100) { nodes { body author { __typename login } } }
+        commits(last: 1) { nodes { commit {
+          statusCheckRollup { contexts(first: 100) { nodes {
+            __typename
+            ... on CheckRun { name status conclusion startedAt detailsUrl }
+            ... on StatusContext { context state targetUrl }
+          } } }
+        } } }
+      }
     }
   }
 }
@@ -101,7 +111,9 @@ class GhGitHub:
         for pull in json.loads(self.run(args, None)):
             comments = [rest_comment(c) for c in pull["comments"]["nodes"]]
             found = brief.find(comments, *self.authors)
-            listed.append(Listed(pull["number"], pull["title"], found and found["body"]))
+            rollup = pull["commits"]["nodes"][0]["commit"]["statusCheckRollup"]
+            checks = newest(rollup["contexts"]["nodes"]) if rollup else ()
+            listed.append(Listed(pull["number"], pull["title"], found and found["body"], checks))
         return listed
 
     def approve(self, number: int) -> None:

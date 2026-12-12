@@ -331,3 +331,37 @@ def test_one_repos_github_error_shows_in_its_section_and_the_others_still_list()
         in answer.body
     )
     assert '<a href="/owner/other/pull/7">Tokens</a>' in answer.body
+
+
+def ran(state):
+    return Check("ci", state, "https://ci.example/ci")
+
+
+def test_a_pr_that_needs_the_owner_with_every_check_complete_is_listed():
+    checks = (ran("success"), Check("lint", "failure", ""))
+    page = inbox(FakeGitHub(listed=[Listed(40, "Sessions", BRIEF, checks)])).get("/")
+
+    assert 'href="/owner/repo/pull/40"' in page.body
+
+
+@pytest.mark.parametrize(
+    "state", ["in_progress", "queued", "pending", "waiting", "requested", "expected"]
+)
+def test_a_pr_with_a_check_not_yet_complete_is_not_listed(state):
+    listed = [Listed(40, "Sessions", BRIEF, (ran("success"), Check("ios", state, "")))]
+    page = inbox(FakeGitHub(listed=listed)).get("/")
+
+    assert "pull/40" not in page.body
+    assert "<p>Nothing needs you.</p>" in page.body
+
+
+def test_a_repo_whose_waiting_prs_all_have_running_checks_has_no_section():
+    page, _, _ = two_repos(
+        FakeGitHub(listed=[Listed(40, "Sessions", BRIEF, (ran("in_progress"),))]),
+        FakeGitHub(listed=[Listed(7, "Tokens", why("Which store?"))]),
+    )
+
+    body = page.get("/").body
+
+    assert "<h2>owner/repo</h2>" not in body
+    assert '<h2>owner/other</h2>\n<ul>\n<li><a href="/owner/other/pull/7">' in body

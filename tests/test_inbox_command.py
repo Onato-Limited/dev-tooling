@@ -110,12 +110,14 @@ def test_among_entries_with_no_start_time_the_later_listed_wins():
     assert checks_of(rollup) == (Check("deploy", "success", ""),)
 
 
-def node(number, *comments):
-    return {
+def node(number, *comments, rollup=None):
+    found = {
         "number": number,
         "title": f"PR {number}",
         "comments": {"nodes": [{"body": body, "author": author} for author, body in comments]},
     }
+    head = {"statusCheckRollup": {"contexts": {"nodes": rollup}} if rollup is not None else None}
+    return found | {"commits": {"nodes": [{"commit": head}]}}
 
 
 BOT = {"__typename": "Bot", "login": "the-app"}
@@ -139,10 +141,12 @@ def test_open_prs_and_their_briefs_come_from_one_graphql_call():
         Listed(43, "PR 43", None),
     ]
     (args, stdin), = gh.calls  # fmt: skip
-    assert args[:2] == ["api", "graphql"] and stdin is None
-    assert {"-f", "owner=owner", "name=repo"} <= set(args)
-    assert args[-2:] == ["--jq", ".data.repository.pullRequests.nodes"]
-    query = next(arg for arg in args if arg.startswith("query="))
+    assert stdin is None
+    assert args == [
+        "api", "graphql", "-f", f"query={inbox_command.OPEN_PULLS}", "-f", "owner=owner",
+        "-f", "name=repo", "--jq", ".data.repository.pullRequests.nodes",
+    ]  # fmt: skip
+    query = args[3]
     assert "pullRequests(states: OPEN, first: 100, " in query
     assert "comments(first: 100)" in query
 
@@ -514,3 +518,20 @@ def test_serving_ends_quietly_on_ctrl_c():
         inbox_command.forever(Interrupted())
     except KeyboardInterrupt:  # caught, or it would stop pytest itself rather than fail the test
         pytest.fail("Ctrl-C escaped forever()")
+
+
+def test_open_prs_carry_the_newest_run_of_each_of_their_heads_checks():
+    running = {**ran("ci-ios", None, "2026-12-05T11:00:00Z", None), "status": "IN_PROGRESS"}
+    rollup = [ran("lint", "FAILURE", "2026-12-05T10:00:00Z", "u1"), running,
+              ran("lint", "SUCCESS", "2026-12-05T10:30:00Z", "u2")]  # fmt: skip
+    gh = FakeGh(json.dumps([node(40, (BOT, BRIEF), rollup=rollup), node(41)]))
+
+    assert github(gh).open_pulls() == [
+        Listed(
+            40, "PR 40", BRIEF, (Check("lint", "success", "u2"), Check("ci-ios", "in_progress", ""))
+        ),
+        Listed(41, "PR 41", None),
+    ]
+    query = next(arg for arg in gh.calls[0][0] if arg.startswith("query="))
+    assert "commits(last: 1)" in query
+    assert "statusCheckRollup { contexts(first: 100)" in query
