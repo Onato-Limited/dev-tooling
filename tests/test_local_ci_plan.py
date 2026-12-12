@@ -3,6 +3,7 @@ import subprocess
 
 import pytest
 
+from devtool import local_ci
 from devtool.local_ci import main
 
 
@@ -374,11 +375,11 @@ def test_a_job_its_caller_switches_off_isnt_planned_from_that_workflow(repo, cap
         }
     )
 
-    code, out = plan(capsys)
-    assert code == 1
-    assert out.startswith("policy / size: ")
-    assert "pr-size" not in out
-    assert "approval-checks" in out
+    assert plan(capsys) == (
+        1,
+        "policy / size: pr.yml sets `approval-checks` off, so pr-policy.yml doesn't run it. Take "
+        "it out of .github/required-checks, or turn it on.\n",
+    )
 
 
 def test_a_quoted_false_is_read_as_required_checks_reads_it(repo, capsys):
@@ -405,3 +406,146 @@ def test_with_no_base_the_plan_is_origin_heads(repo, capsys):
 
     assert main(["--plan"]) == 0
     assert capsys.readouterr().out == "build: $ make test\n"
+
+
+def test_the_apps_slug_is_read_from_any_line_of_the_ralph_config(repo):
+    repo({".ralph/config": "model = opus\napp_slug = loop-app\n"})
+
+    assert local_ci.app_slug("main") == "loop-app"
+
+
+def test_a_project_with_no_ralph_config_has_no_app(repo):
+    repo({"README.md": "x\n"})
+
+    assert local_ci.app_slug("main") is None
+
+
+def test_a_pyproject_that_isnt_there_isnt_dev_toolings(repo, capsys):
+    repo({".github/workflows/pr.yml": LOCAL_POLICY, ".github/required-checks": "policy / size\n"})
+
+    assert plan(capsys) == (1, NO_COMMAND)
+
+
+def test_a_workflow_named_yaml_is_read_too(repo, capsys):
+    repo({".github/workflows/pr.yaml": caller(), ".github/required-checks": "policy / size\n"})
+
+    assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
+
+
+def test_a_workflow_file_git_cant_show_reads_as_empty(repo, capsys, monkeypatch):
+    repo({".github/workflows/pr.yml": caller(), ".github/required-checks": "policy / size\n"})
+    read_at = local_ci.read_at
+    monkeypatch.setattr(
+        local_ci,
+        "read_at",
+        lambda ref, path: None if path.endswith("pr.yml") else read_at(ref, path),
+    )
+
+    assert plan(capsys) == (1, NO_COMMAND)
+
+
+def test_a_workflow_that_doesnt_run_on_pull_requests_doesnt_hide_the_ones_after_it(repo, capsys):
+    repo(
+        {
+            ".github/workflows/a-release.yml": caller(job="release").replace(
+                "[pull_request]", "[push]"
+            ),
+            ".github/workflows/pr.yml": caller(),
+            ".github/required-checks": "policy / size\n",
+        }
+    )
+
+    assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
+
+
+def test_a_job_that_isnt_dev_toolings_doesnt_hide_the_jobs_after_it(repo, capsys):
+    workflow = caller().replace(
+        "jobs:\n", "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n"
+    )
+    repo({".github/workflows/pr.yml": workflow, ".github/required-checks": "policy / size\n"})
+
+    assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
+
+
+def test_a_job_switched_off_or_set_from_an_expression_doesnt_hide_the_jobs_after_it(repo, capsys):
+    with_ = {"approval-checks": "false", "protected-paths": "${{ vars.PATHS }}"}
+    repo(
+        {
+            ".github/workflows/pr.yml": caller(with_),
+            ".github/required-checks": "policy / protected-paths\npolicy / required-checks\n",
+        }
+    )
+
+    assert plan(capsys) == (
+        1,
+        "policy / protected-paths: pr.yml sets `protected-paths` from an expression, which "
+        "local-ci can't work out. Give it a literal value.\n"
+        "policy / required-checks: required-checks (pr-policy.yml@v2)\n",
+    )
+
+
+def test_the_reviews_model_comes_from_the_bases_review_model_file_when_not_given(repo, capsys):
+    repo(
+        {
+            ".github/workflows/pr.yml": caller(job="claude", workflow="claude-review.yml"),
+            ".github/review-model": "model=base-model\n",
+            ".github/required-checks": "claude / review\n",
+        }
+    )
+
+    assert plan(capsys) == (
+        0,
+        "claude / review: review-prompt + claude -p --model base-model --effort high "
+        "--standards CODING_STANDARDS.md --spec SPEC.md (claude-review.yml@v2)\n",
+    )
+
+
+def test_a_review_model_file_that_cant_be_read_says_why_and_hides_nothing_after_it(repo, capsys):
+    repo(
+        {
+            ".github/workflows/a-review.yml": caller(job="claude", workflow="claude-review.yml"),
+            ".github/review-model": "nonsense\n",
+            ".github/workflows/pr.yml": caller(),
+            ".github/required-checks": "claude / review\npolicy / size\n",
+        }
+    )
+
+    assert plan(capsys) == (
+        1,
+        "claude / review: Review: line 1 of .github/review-model on the base branch is "
+        "'nonsense'. Write each setting as name=value, or start the line with # to make it a "
+        "comment.\n"
+        "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n",
+    )
+
+
+def test_a_name_a_job_reports_exactly_wins_over_one_that_matches_loosely(repo, capsys):
+    loose = caller(name="${{ github.event_name }}", job="wild", with_={"limit": 100})
+    exact = caller(with_={"limit": 300})
+    workflow = loose + exact.split("jobs:\n", 1)[1]
+    repo({".github/workflows/pr.yml": workflow, ".github/required-checks": "policy / size\n"})
+
+    assert plan(capsys) == (0, "policy / size: pr-size --limit 300 (pr-policy.yml@v2)\n")
+
+
+def test_an_empty_workflow_file_is_passed_over(repo, capsys):
+    repo(
+        {
+            ".github/workflows/empty.yml": "",
+            ".github/workflows/pr.yml": caller(),
+            ".github/required-checks": "policy / size\n",
+        }
+    )
+
+    assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
+
+
+def test_in_dev_tooling_a_local_call_to_merge_when_green_can_require_retro_notes(repo):
+    merge = (
+        "on: [pull_request]\njobs:\n  merge:\n"
+        "    uses: ./.github/workflows/merge-when-green.yml\n"
+        "    with:\n      require-retro-notes: true\n"
+    )
+    repo({"pyproject.toml": '[project]\nname = "devtool"\n', ".github/workflows/merge.yml": merge})
+
+    assert local_ci.retro_required("main") is True
