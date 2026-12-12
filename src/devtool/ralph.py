@@ -510,6 +510,7 @@ class _Loop:
             self.fix_needs.append(f"the fix-main session for PR #{pr} needs you: {why}")
             self.tell(self.fix_needs[-1])
             return True
+        self.waiting_since = None  # its PRs get their own hour, as a session's do
         for number in fix.prs:
             if not self.github.pull_request(number).merged:
                 self.wait_on(number, None)

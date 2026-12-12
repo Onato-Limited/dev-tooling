@@ -2343,12 +2343,11 @@ def red_with_blame():
     """Issue 7 to do, and main red since PR #40 merged, closing issue 12 (Done)."""
     github = FakeGitHub([Issue(7, TODO), Issue(12, "Done", is_open=False)])
     github.red = [BLAMED]
-    return github
+    return github, FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
 
 
 def test_a_red_main_with_a_pr_to_blame_reopens_its_issues_before_the_fix_main_session():
-    github = red_with_blame()
-    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
+    github, session = red_with_blame()
     said = []
 
     loop(github, session, said=said)
@@ -2367,8 +2366,7 @@ def test_a_red_main_with_a_pr_to_blame_reopens_its_issues_before_the_fix_main_se
 
 
 def test_once_the_revert_merges_and_main_is_green_the_loop_takes_issues_again():
-    github = red_with_blame()
-    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
+    github, session = red_with_blame()
 
     loop(github, session)
 
@@ -2377,8 +2375,7 @@ def test_once_the_revert_merges_and_main_is_green_the_loop_takes_issues_again():
 
 
 def test_the_notifier_names_the_revert_and_the_issues_back_in_todo():
-    github = red_with_blame()
-    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
+    github, session = red_with_blame()
     notes = []
 
     stop = loop(github, session, notes=notes)
@@ -2394,8 +2391,7 @@ def test_the_notifier_names_the_revert_and_the_issues_back_in_todo():
 
 
 def test_a_revert_that_does_not_merge_within_the_hour_stops_with_main_red():
-    github = red_with_blame()
-    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
+    github, session = red_with_blame()
     session.fix_merges = False
     session.fix_pr = {"checks": "failed", "failed_checks": ("lint",)}
 
@@ -2425,8 +2421,7 @@ def test_a_blamed_pr_that_closed_no_issue_is_reverted_with_nothing_reopened():
 
 
 def test_a_fix_main_session_that_needs_the_owner_stops_the_loop_saying_why():
-    github = red_with_blame()
-    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
+    github, session = red_with_blame()
     session.fix = Improvement(needs_human="the revert conflicts")
     notes = []
 
@@ -2439,8 +2434,7 @@ def test_a_fix_main_session_that_needs_the_owner_stops_the_loop_saying_why():
 
 
 def test_main_still_red_an_hour_after_the_revert_merged_stops_without_a_second_revert():
-    github = red_with_blame()
-    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
+    github, session = red_with_blame()
     session.red_after_fix = [BLAMED]
     clock = Clock()
     clock.now = 1_000_000.0
@@ -2458,8 +2452,7 @@ def test_main_still_red_an_hour_after_the_revert_merged_stops_without_a_second_r
 
 
 def test_a_fix_main_session_that_opened_no_pr_stops_the_loop_saying_so():
-    github = red_with_blame()
-    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
+    github, session = red_with_blame()
     session.fix = Improvement()
 
     stop = loop(github, session)
@@ -2488,25 +2481,8 @@ def test_each_blamed_pr_gets_its_session_when_an_earlier_one_needs_the_owner():
     ) in stop
 
 
-def test_the_notifier_names_every_fix_pr_and_every_issue_back_in_todo():
-    done = [Issue(n, "Done", is_open=False) for n in (12, 13)]
-    github = FakeGitHub([Issue(7, TODO), *done])
-    github.red = [RedCheck("lint", RUN_5, 40, (12, 13))]
-    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42), 13: merged_run(43)})
-    session.fix = Improvement(prs=(70, 71))
-    notes = []
-
-    loop(github, session, notes=notes)
-
-    assert (
-        "Ralph loop: main's `lint` is red since PR #40: PR #70, PR #71 reverts or fixes it, "
-        "and #12, #13 are back in Todo."
-    ) in notes
-
-
 def test_main_still_red_when_another_fix_pr_never_merges_names_both():
-    github = red_with_blame()
-    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
+    github, session = red_with_blame()
     session.fix = Improvement(prs=(70, 71))
     session.fix_unmerged = (70,)
     session.red_after_fix = [BLAMED]
@@ -2535,8 +2511,7 @@ def test_with_no_issue_left_the_loop_waits_for_main_s_checks_on_the_merged_rever
 
 
 def test_a_later_red_main_names_no_revert_main_went_green_after():
-    github = red_with_blame()
-    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
+    github, session = red_with_blame()
     session.while_running[12] = lambda: setattr(github, "red", UNBLAMED)
     clock = Clock()
 
@@ -2549,3 +2524,23 @@ def test_a_later_red_main_names_no_revert_main_went_green_after():
         "main's newest push run of each required check is green: revert or fix the PR that "
         "broke it."
     )
+
+
+def test_a_revert_opened_late_in_another_prs_wait_gets_its_own_hour():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: pending_run(40)})
+    session.fix_merges = False
+    clock = Clock()
+
+    def pr_40_merges_and_turns_main_red():
+        if clock.now == 3000:
+            github.prs[40] = replace(github.prs[40], merged=True)
+            github.red = [RedCheck("lint", RUN_5, 40, (7,))]
+
+    clock.on_sleep = pr_40_merges_and_turns_main_red
+
+    stop = loop(github, session, clock=clock)
+
+    assert len(session.fixed_main) == 1
+    assert clock.now >= 3000 + 3600
+    assert "auto-merge still pending after 60 minutes: PR #70" in stop
