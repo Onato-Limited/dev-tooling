@@ -7,11 +7,13 @@ import shutil
 import subprocess
 import tomllib
 from dataclasses import replace
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 import yaml
 
+from devtool import local_ci_run
 from devtool.local_ci_run import (
     GITLEAKS_FLAGS,
     OWNERS_DIFF,
@@ -84,6 +86,7 @@ class FakeForge:
         return self.posted.get(head)
 
     def merge_view(self, repository, number):
+        assert (repository, number) == (self.pr.repo, self.pr.number)
         if "merge_view" in self.refuse:
             raise self.refuse["merge_view"]
         return self.github_view
@@ -95,6 +98,7 @@ class FakeForge:
         return MERGED_AS
 
     def parents(self, repository, sha):
+        assert repository == self.pr.repo and sha is not None
         return self.merge_parents
 
     def commit_comment(self, repository, sha, body):
@@ -275,12 +279,13 @@ def test_review_threads_runs_last_whatever_its_place_in_the_list(caller, tmp_pat
         "on: [pull_request]\njobs:\n  review-threads:\n"
         "    uses: Onato-Limited/dev-tooling/.github/workflows/review-threads.yml@v2\n"
     )
-    files = checks('build = "true"\n', "review-threads / threads\nbuild\n")
+    # zz sorts after review-threads, so only the threads-last rule puts it first.
+    files = checks('zz = "true"\n', "review-threads / threads\nzz\n")
     forge = caller(files | {".github/workflows/threads.yml": workflow})
 
     assert run_local_ci(forge, tmp_path) == 0
     out = capsys.readouterr().out
-    assert out.index("build: pass") < out.index("review-threads / threads: pass")
+    assert out.index("zz: pass") < out.index("review-threads / threads: pass")
 
 
 def test_required_checks_runs_in_process_on_the_prs_tree_reading_workflows_through_github(
@@ -1373,6 +1378,7 @@ def test_a_local_merge_that_breaks_the_policy_raises_the_alarm_and_posts_no_audi
     [(repository, alarm)] = forge.alarms
     assert repository == "o/r"
     assert f"- **PRs merge by squash** ({MERGED_AS}): #7 was merged with a merge commit." in alarm
+    assert "Run: devtool local-ci --merge of PR #7" in alarm
     assert "the audit run locally found" in capsys.readouterr().out
 
 
@@ -1386,9 +1392,13 @@ def test_github_refusing_the_audit_after_a_merge_says_it_merged_and_what_to_do(
 
     assert merge_local_ci(forge, tmp_path) == 1
     out = capsys.readouterr().out
-    assert f"PR #7 merged as {MERGED_AS}, but its audit couldn't be recorded: HTTP 403" in out
+    assert out.endswith(
+        f"PR #7 merged as {MERGED_AS}, but its audit couldn't be recorded: HTTP 403\n"
+        "  The app's token needs read and write access to Contents (the commit comment) and "
+        "Issues (the alarm) here. Until that commit has the app's `## Audit run locally` comment, "
+        "the Ralph loop won't start: audit it by hand, then post that comment as the app.\n"
+    )
     assert "refused the merge" not in out
-    assert "Issues" in out
 
 
 def test_the_merge_step_alone_merges_with_the_results_posted_and_runs_no_check(caller, tmp_path):
@@ -1423,12 +1433,18 @@ def test_the_merge_step_alone_runs_only_prs_local_ci_would(caller, tmp_path, cap
     assert "PR #7 is by stranger." in capsys.readouterr().out
 
 
-def test_the_merge_step_alone_runs_the_checks_when_the_base_requires_others(caller, tmp_path):
+def test_the_merge_step_alone_runs_the_checks_when_the_base_requires_others(
+    caller, tmp_path, capsys
+):
     files = checks(f'build = "true"\nlint = "touch {tmp_path}/ran"\n', "build\nlint\n")
     forge = on_github(caller(files | {".ralph/config": "app_slug = loop-app\n"}))
     forge.posted[forge.pr.head] = [("build", "pass")]
 
     assert merge_posted(7, forge) == 0
+    assert (
+        f"origin/main requires other checks than PR #7's results at {forge.pr.head[:7]} hold.\n"
+        in capsys.readouterr().out
+    )
     assert (tmp_path / "ran").exists()
     assert len(forge.comments) == 1
     assert forge.merged == [("o/r", 7, "t (#7)", "b", forge.pr.head)]
@@ -1626,7 +1642,7 @@ def test_a_rebase_merge_of_several_commits_raises_the_alarm(caller, tmp_path):
     assert audit_posted(sha, forge) == 1
     assert forge.commit_comments == []
     [(_, alarm)] = forge.alarms
-    assert f"#7 was rebase-merged: it merged as {sha}, not as this commit" in alarm
+    assert f"({earlier}): #7 was rebase-merged: it merged as {sha}, not as this commit" in alarm
     assert f"Run: devtool local-ci --audit {sha} of PR #7" in alarm
 
 
@@ -1871,3 +1887,118 @@ def test_mutation_test_runs_the_prs_make_target_with_its_base_and_no_github_toke
         # names the makefile and line, make 3.81 (macOS's) doesn't.
         error = r"make(\[\d+\])?: \*\*\* \[(Makefile:\d+: )?mutation-test\] Error 1\n"
         assert re.fullmatch("base=origin/main token=\nto stderr\n" + error, log)
+
+
+RETRO_WORKFLOW = (
+    "on: [workflow_run]\njobs:\n  merge:\n"
+    "    uses: Onato-Limited/dev-tooling/.github/workflows/merge-when-green.yml@v2\n"
+    "    with:\n      require-retro-notes: true\n"
+)
+
+
+def test_a_merge_after_the_checks_waits_for_retro_notes_when_the_caller_asks(
+    caller, tmp_path, capsys
+):
+    forge = on_github(caller(GREEN | {".github/workflows/merge.yml": RETRO_WORKFLOW}))
+
+    assert merge_local_ci(forge, tmp_path) == 1
+    assert forge.merged == []
+    assert "PR #7 waits: no `## Retro notes` comment\n" in capsys.readouterr().out
+
+
+def test_the_merge_step_alone_names_the_pr_whose_base_has_no_required_checks(
+    caller, tmp_path, capsys
+):
+    forge = on_github(caller({".github/local-ci.toml": "[checks]\n"}))
+    forge.posted[forge.pr.head] = [("build", "pass")]
+
+    assert merge_posted(7, forge) == 1
+    assert "No .github/required-checks at origin/main, PR #7's base." in capsys.readouterr().out
+
+
+def failing_after_the_update():
+    """A check that passes on the PR's head and fails once its branch is updated."""
+    build = 'build = "test \\"$(git log -1 --format=%s)\\" != \\"Merge main into the PR\\""\n'
+    return checks(build, "build\n") | {".ralph/config": "app_slug = loop-app\n"}
+
+
+def test_the_merge_step_alone_logs_the_new_heads_checks_where_local_ci_logs(
+    caller, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(local_ci_run, "LOGS", tmp_path / "logs")
+    forge = update_on_origin(on_github(caller(failing_after_the_update()), behind=True), tmp_path)
+    forge.posted[forge.pr.head] = [("build", "pass")]
+
+    assert merge_posted(7, forge, sleep=[].append) == 1
+    assert (tmp_path / "logs" / "7" / "build.log").exists()
+
+
+def test_a_run_logs_the_new_heads_checks_where_it_was_told_to(caller, tmp_path):
+    forge = update_on_origin(on_github(caller(failing_after_the_update()), behind=True), tmp_path)
+
+    assert merge_local_ci_waiting(forge, tmp_path, []) == 1
+    assert (tmp_path / "logs" / "7" / "build.log").exists()
+
+
+def test_the_merge_step_alone_runs_the_new_heads_checks_even_with_a_blocker(caller, tmp_path):
+    files = checks('build = "true"\n', "build\n") | {".ralph/config": "app_slug = loop-app\n"}
+    forge = update_on_origin(on_github(caller(files), behind=True), tmp_path)
+    forge.posted[forge.pr.head] = [("build", "pass")]
+    update = forge.on_update
+
+    def update_and_comment():
+        update()
+        forge.github_view = replace(forge.github_view, blocking_threads=1)
+
+    forge.on_update = update_and_comment
+
+    assert merge_posted(7, forge, sleep=[].append) == 1
+    assert len(forge.comments) == 1  # the new head's checks ran and were posted
+
+
+def test_the_merge_step_alone_on_a_base_that_keeps_moving_updates_it_three_times(caller, tmp_path):
+    files = checks('build = "true"\n', "build\n") | {".ralph/config": "app_slug = loop-app\n"}
+    forge = on_github(caller(files), behind=True)
+    update_on_origin(forge, tmp_path, still_behind=True)
+    forge.posted[forge.pr.head] = [("build", "pass")]
+
+    assert merge_posted(7, forge, sleep=[].append) == 1
+    assert len(forge.updated) == 3
+
+
+def test_github_failing_to_answer_while_the_head_moves_is_asked_again(caller, tmp_path):
+    forge = update_on_origin(on_github(caller(GREEN), behind=True), tmp_path)
+    view = forge.merge_view
+    failures = []
+
+    def once_refused(repository, number):
+        if forge.updated and not failures:
+            failures.append(1)
+            raise GitHubError("HTTP 502")
+        return view(repository, number)
+
+    forge.merge_view = once_refused
+
+    assert merge_local_ci_waiting(forge, tmp_path, []) == 0
+    assert failures == [1]
+
+
+def test_a_check_that_leaves_files_in_the_tree_has_the_tree_removed_all_the_same(caller, tmp_path):
+    forge = caller(checks('build = "touch made.txt"\n', "build\n"))
+
+    assert run_local_ci(forge, tmp_path) == 0
+    trees = subprocess.run(["git", "worktree", "list"], capture_output=True, text=True).stdout
+    assert "/tree " not in trees
+
+
+def test_a_clean_audit_names_every_check_where_it_ran_and_what_it_stands_for(caller, tmp_path):
+    forge = on_github(caller(checks('build = "true"\nlint = "true"\n', "build\nlint\n")))
+
+    assert merge_local_ci(forge, tmp_path) == 0
+    [(_, _, body)] = forge.commit_comments
+    assert body == (
+        f"## Audit run locally\n\nPR #7 merged as {MERGED_AS} by squash, at {forge.pr.head}, "
+        "with every required check green when run locally: build, lint.\n\n"
+        f"On {platform.system()} {platform.machine()}, with devtool {version('devtool')}. "
+        "It stands for main-audit, which couldn't run.\n"
+    )

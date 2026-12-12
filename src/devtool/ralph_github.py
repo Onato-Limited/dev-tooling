@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterator
 from devtool import brief, main_audit
 from devtool.gates import approved_by, approved_by_review, load_patterns
 from devtool.local_ci import RESULTS_HEADING
-from devtool.merge_decision import GREEN, RETRO_HEADING
+from devtool.merge_decision import FAILURE, GREEN, RETRO_HEADING, SUCCESS
 from devtool.merge_decision import LABEL as MERGE_WHEN_GREEN
 from devtool.ralph import (
     CHECKS_FAILED,
@@ -26,7 +26,6 @@ from devtool.ralph import (
 Run = Callable[[list[str], str | None], str]
 DRAFT, PLAN_APPROVED = "draft", "plan-approved"
 AGENT_MARKER = "> 🤖 Agent comment — written by Claude Code"
-FAILURE, SUCCESS = "FAILURE", "SUCCESS"
 BACKOFFS = (30, 60, 120, 240, 480)  # seconds before each retry of a passing failure
 # What `gh` says when GitHub, or the network on the way to it, fails in a way that passes.
 PASSING = re.compile(
