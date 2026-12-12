@@ -2653,7 +2653,7 @@ def test_a_run_that_finds_a_reverted_issue_left_closed_reopens_it_and_takes_it()
     assert session.worked == [12]
 
 
-def test_a_reverted_issue_a_later_pr_closed_stays_closed():
+def test_a_closed_issue_the_check_clears_is_not_reopened():
     github = FakeGitHub([Issue(12, "Done", is_open=False)])
     session = FakeSession(github, {})
 
@@ -2664,14 +2664,17 @@ def test_a_reverted_issue_a_later_pr_closed_stays_closed():
     assert stop.startswith("Ralph loop stopped: milestone complete.")
 
 
-def test_after_the_first_pass_only_the_issues_this_run_reverted_are_checked_again():
+def test_a_closed_issue_is_checked_once_a_close_and_again_once_closed_again():
     github, session = red_with_blame()
+    github.issues[12] = replace(github.issues[12], closed_at="2026-12-01T09:00:00Z")
+    github.issues[13] = Issue(13, "Done", is_open=False, closed_at="2026-12-01T08:00:00Z")
     session.fix_merges = False
     clock = Clock()
 
     def closed_again():
         if github.reopened == [12] and github.issues[12].is_open:
-            github.issues[12] = replace(github.issues[12], is_open=False, status=DONE)
+            again = replace(github.issues[12], is_open=False, closed_at="2026-12-01T10:00:00Z")
+            github.issues[12] = again
             github.left_closed = {12}
 
     clock.on_sleep = closed_again
@@ -2679,4 +2682,5 @@ def test_after_the_first_pass_only_the_issues_this_run_reverted_are_checked_agai
     loop(github, session, clock=clock)
 
     assert github.reopened == [12, 12]
-    assert set(github.closed_checked) == {12}
+    assert github.closed_checked.count(13) == 1
+    assert github.closed_checked.count(12) == 2

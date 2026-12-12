@@ -77,6 +77,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
           number
           title
           state
+          closedAt
           labels(first: 20) { nodes { name } }
           blockedBy(first: 20) { nodes { number state } }
           projectItems(first: 5) {
@@ -197,7 +198,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
     issue(number: $number) {
       state
       timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
-        nodes { ... on ClosedEvent { createdAt closer { ... on PullRequest { mergedAt } } } }
+        nodes { ... on ClosedEvent { closer { ... on PullRequest { mergedAt title } } } }
       }
     }
   }
@@ -275,6 +276,7 @@ class GitHubAdapter:
             ),
             draft=any(label["name"] == DRAFT for label in node["labels"]["nodes"]),
             title=node["title"],
+            closed_at=node["closedAt"] or "",
         )
 
     def _status(self, items: list[dict]) -> str:
@@ -421,9 +423,11 @@ class GitHubAdapter:
         found = data["repository"]["issue"]
         if found["state"] == "OPEN":
             return False
-        closed = found["timelineItems"]["nodes"][-1]
-        merged = (closed["closer"] or {}).get("mergedAt")
-        return not (merged and later(merged, max(noted)))
+        closer = found["timelineItems"]["nodes"][-1]["closer"] or {}
+        merged = closer.get("mergedAt")
+        # A revert merges after the note too, but it takes the work away rather than redoing it.
+        redone = merged and later(merged, max(noted)) and not closer["title"].startswith('Revert "')
+        return not redone
 
     def explain(self, pr: int, reason: str, *, overwrite: bool) -> str:
         """Writes `reason` into the PR's brief, and gives what the owner opens to decide: the

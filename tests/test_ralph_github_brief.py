@@ -204,10 +204,10 @@ def test_revert_notes_are_the_loops_revert_comments_on_the_issue_oldest_first():
     assert gh.calls[0][0][:3] == ["api", "--paginate", "repos/owner/repo/issues/12/comments"]
 
 
-def closed_reply(state="CLOSED", merged_at=None, closer="PullRequest"):
+def closed_reply(state="CLOSED", merged_at=None, closer="PullRequest", title="feat: redo it"):
     node = {"createdAt": "2026-12-03T11:00:00Z", "closer": None}
     if closer == "PullRequest":
-        node["closer"] = {"mergedAt": merged_at}
+        node["closer"] = {"mergedAt": merged_at, "title": title}
     return {"repository": {"issue": {"state": state, "timelineItems": {"nodes": [node]}}}}
 
 
@@ -223,8 +223,9 @@ REVERT_COMMENT = said(
         (closed_reply(merged_at="2026-12-03T10:30:00Z"), False),
         (closed_reply(merged_at="2026-12-03T09:30:00Z"), True),
         (closed_reply(closer=None), True),
+        (closed_reply(merged_at="2026-12-03T10:30:00Z", title='Revert "feat: x (#40)"'), True),
     ],
-    ids=["open", "a pr merged after the note", "a pr merged before it", "by hand"],
+    ids=["open", "a pr merged after the note", "a pr merged before it", "by hand", "the revert"],
 )
 def test_a_reverted_issue_is_left_closed_unless_open_or_closed_by_a_pr_merged_since(reply, left):
     note = {**REVERT_COMMENT, "created_at": "2026-12-03T10:00:00Z"}

@@ -78,6 +78,7 @@ def sub_issue(
         "number": number,
         "title": title,
         "state": state,
+        "closedAt": None,
         "labels": {"nodes": [{"name": name} for name in labels]},
         "blockedBy": {"nodes": [{"number": n, "state": s} for n, s in blockers]},
         "projectItems": {
@@ -98,7 +99,10 @@ def test_milestone_issues_come_from_the_parents_sub_issues_with_status_and_open_
                 "issue": {
                     "subIssues": {
                         "nodes": [
-                            sub_issue(6, state="CLOSED", status="Done"),
+                            {
+                                **sub_issue(6, state="CLOSED", status="Done"),
+                                "closedAt": "2026-12-01T09:00:00Z",
+                            },
                             sub_issue(7, blockers=[(6, "CLOSED")], title="site skeleton"),
                             sub_issue(8, blockers=[(6, "CLOSED"), (7, "OPEN")]),
                             sub_issue(9, status="Todo", project=5),
@@ -114,7 +118,7 @@ def test_milestone_issues_come_from_the_parents_sub_issues_with_status_and_open_
     issues = adapter(gh).milestone_issues(2)
 
     assert issues == [
-        Issue(6, "Done", is_open=False),
+        Issue(6, "Done", is_open=False, closed_at="2026-12-01T09:00:00Z"),
         Issue(7, "Todo", title="site skeleton"),
         Issue(8, "Todo", open_blockers=(7,)),
         Issue(9, "No status"),

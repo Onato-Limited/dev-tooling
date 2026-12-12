@@ -45,6 +45,7 @@ class Issue:
     draft: bool = False  # proposed for the milestone; waits for the owner's plan-approved
     title: str = ""
     reverted: str = ""  # its latest revert note, for the session that tries it again
+    closed_at: str = ""  # when it was last closed, if it was
 
 
 @dataclass(frozen=True)
@@ -332,8 +333,7 @@ class _Loop:
     fix_needs: list[str] = field(default_factory=list)  # why a fix-main session stopped
     reverted: list[str] = field(default_factory=list)  # each blamed PR, its fix, its issues
     twice: list[str] = field(default_factory=list)  # issues a second revert sent to the owner
-    retrying: set[int] = field(default_factory=set)  # issues this run reopened for a revert
-    scanned: bool = False  # every closed issue was checked for a revert left closed
+    closes_checked: dict[int, str] = field(default_factory=dict)  # issue → close it was checked at
 
     def run(self) -> str:
         if off := workflows_off(self.github):
@@ -488,17 +488,13 @@ class _Loop:
 
     def reopen_reverted(self, issues: list[Issue]) -> list[Issue]:
         """A reverted issue someone closed again, or a PR that didn't redo its work, is open
-        and in Todo again. Every closed issue is checked on the first pass; after that, only
-        those this run reverted, since each check reads the issue's comments."""
-        watched = self.retrying if self.scanned else {i.number for i in issues}
-        self.scanned = True
-        left = {
-            i.number
-            for i in issues
-            if not i.is_open
-            and i.number in watched
-            and self.github.left_closed_after_revert(i.number)
-        }
+        and in Todo again. Each close is checked once, since a check reads the issue's comments:
+        an issue closed again is checked again."""
+        fresh = [
+            i for i in issues if not i.is_open and self.closes_checked.get(i.number) != i.closed_at
+        ]
+        self.closes_checked.update((i.number, i.closed_at) for i in fresh)
+        left = {i.number for i in fresh if self.github.left_closed_after_revert(i.number)}
         for number in sorted(left):
             self.github.reopen(number)
             self.move(number, TODO, "reverted, then closed with no PR that redid it")
@@ -541,7 +537,6 @@ class _Loop:
         twice = [n for n in check.issues if self.github.revert_notes(n)]  # the owner decides
         self.twice += [f"#{n} was reverted twice: `{check.name}`" for n in twice]
         check = replace(check, issues=tuple(n for n in check.issues if n not in twice))
-        self.retrying.update(check.issues)
         for issue in check.issues:
             self.github.reopen(issue)
             self.move(issue, TODO, f"PR #{pr} turned main red")
