@@ -6,7 +6,7 @@ import shlex
 import subprocess
 import sys
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import TextIO
@@ -159,9 +159,26 @@ def read_at(ref: str, path: str) -> str | None:
 
 def app_slug(ref: str) -> str | None:
     """The Ralph app's slug, from `.ralph/config` at `ref`, if the project has one."""
-    config = read_at(ref, ".ralph/config")
+    return slug_in(read_at(ref, ".ralph/config"))
+
+
+def slug_in(config: str | None) -> str | None:
+    """The Ralph app's slug in a `.ralph/config`'s text, if it names one."""
     found = config and re.search(r"^\s*app_slug\s*=\s*(\S+)", config, re.M)
     return found.group(1) if found else None
+
+
+def posted_rows(comments: Iterable[dict], head: str, login: str) -> list[tuple[str, str]] | None:
+    """The rows of `login`'s newest results comment at `head`, of a PR's issue comments as the
+    REST API gives them; None if there is none."""
+    posted = None
+    for comment in comments:
+        body = comment["body"]
+        by_app = (comment["user"]["login"], comment["user"]["type"]) == (login, "Bot")
+        if by_app and body.startswith(RESULTS_HEADING) and f" at {head}," in body:
+            rows = re.findall(r"^\| (.+?) \| (.+?) \|$", body, re.M)
+            posted = [(name, result) for name, result in rows if name != "Check"]
+    return posted
 
 
 def workflow_files(ref: str) -> list[str]:

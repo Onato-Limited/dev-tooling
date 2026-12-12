@@ -463,7 +463,10 @@ the default branch is the one to name in `branches:`. The checks:
 - the commit came from a merged PR;
 - that PR was squash-merged (no merge commit, no rebase);
 - every check in `.github/required-checks` was green on the PR's head. The list is read as it
-  was before the push, so a push can't drop the check it fails.
+  was before the push, so a push can't drop the check it fails. In a repo whose `.ralph/config`
+  names an `app_slug`, also read from before the push, a check the app's newest
+  `## Checks run locally` comment at that head shows passed counts as green: that's how
+  `devtool local-ci --merge` merges while Actions can't run.
 
 GitHub lists at most 250 of a push's commits. A longer push is itself reported, and the listed
 commits are still checked. A push that creates `main` has nothing before it to check against,

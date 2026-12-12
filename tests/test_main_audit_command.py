@@ -1,5 +1,8 @@
 import io
 import json
+import re
+
+import pytest
 
 from devtool.main_audit import main
 from devtool.merge_when_green import GitHubError
@@ -10,9 +13,20 @@ RUN_URL = "https://github.com/o/r/actions/runs/99"
 class FakeGitHub:
     """GitHub as main-audit reads it: a comparison, each commit's PRs, head checks and issues."""
 
-    def __init__(self, commits, pulls=None, runs=None, statuses=None, open_issues=(), fail=None):
+    def __init__(
+        self,
+        commits,
+        pulls=None,
+        runs=None,
+        statuses=None,
+        open_issues=(),
+        fail=None,
+        comments=None,
+    ):
         self.fail = fail or {}
+        self.comments = comments or {}
         self.listed = 250
+        self.after = commits[-1]["sha"] if commits else "bbb2222"
         self.commits = commits
         self.pulls = pulls or {}
         self.runs = runs or {}
@@ -26,12 +40,20 @@ class FakeGitHub:
             raise GitHubError(self.fail[path])
         if method == "POST":
             return {"number": 31}
+        assert method == "GET" and path.startswith("repos/o/r/"), (method, path)
         if "/compare/" in path:
-            page = int(path.rsplit("page=", 1)[1])
+            compared = re.fullmatch(
+                r"repos/o/r/compare/aaa1111\.\.\.(\w+)\?per_page=100&page=(\d+)", path
+            )
+            assert compared and compared.group(1) == self.after, path
+            page = int(compared.group(2))
             # GitHub lists at most 250 of a comparison's commits, whatever total_commits says.
             listed = self.commits[: self.listed]
             found = listed[(page - 1) * 100 : page * 100]
             return {"total_commits": len(self.commits), "commits": found}
+        if found := re.fullmatch(r"repos/o/r/issues/(\d+)/comments\?per_page=100&page=(\d+)", path):
+            page = int(found.group(2))
+            return self.comments.get(int(found.group(1)), [])[(page - 1) * 100 : page * 100]
         sha = path.split("/commits/")[-1].split("/")[0]
         if path.endswith("/pulls"):
             return self.pulls.get(sha, [])
@@ -65,13 +87,16 @@ def squash(sha, number, head, checks=("lint",)):
     return commit(sha), {sha: [pull(number, sha, head)]}, {head: [check_run(c) for c in checks]}
 
 
-def run(github, tmp_path, forced=False, after="bbb2222", required="# comment\nlint\n"):
+def run(github, tmp_path, forced=False, after="bbb2222", required="# comment\nlint\n", config=None):
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"forced": forced, "before": "aaa1111", "after": after}))
     checks = tmp_path / "required-checks"
     checks.write_text(required)
     argv = ["--repo", "o/r", "--event", str(event), "--required-checks", str(checks)]
     argv += ["--assignee", "owner", "--run-url", RUN_URL]
+    if config is not None:
+        (tmp_path / "ralph-config").write_text(config)
+        argv += ["--ralph-config", str(tmp_path / "ralph-config")]
     return main(argv, stdin=io.StringIO(), rest=github.rest)
 
 
@@ -232,3 +257,124 @@ def test_a_push_that_created_main_is_not_audited_and_says_why(capsys, tmp_path):
         "  If main was deleted and pushed again, check its history by hand.\n"
     )
     assert github.calls == []
+
+
+def results(head, rows, login="loop-app[bot]", kind="Bot"):
+    """A `## Checks run locally` comment at `head`, as the Ralph app posts it."""
+    table = "".join(f"| {name} | {result} |\n" for name, result in rows)
+    body = (
+        f"## Checks run locally\n\nOn Darwin arm64, at {head}, with devtool 2.71.0.\n\n"
+        f"| Check | Result |\n|---|---|\n{table}"
+    )
+    return {"user": {"login": login, "type": kind}, "body": body}
+
+
+LOOP_CONFIG = "model = opus\napp_slug = loop-app\n"
+
+
+def red_squash():
+    """PR #7, squash-merged as bbb2222 at head7, whose `lint` run failed: Actions couldn't run."""
+    return squash("bbb2222", 7, "head7", checks=())[:2] + (
+        {"head7": [check_run("lint", "failure")]},
+    )
+
+
+def test_the_apps_local_results_at_the_merged_head_count_as_its_checks(capsys, tmp_path):
+    sha, pulls, runs = red_squash()
+    github = FakeGitHub([sha], pulls, runs, comments={7: [results("head7", [("lint", "pass")])]})
+
+    assert run(github, tmp_path, config=LOOP_CONFIG) == 0
+    assert capsys.readouterr().out == "main-audit: aaa1111...bbb2222 kept to the policy.\n"
+
+
+def test_the_apps_newest_results_at_the_head_are_the_ones_that_count(tmp_path):
+    sha, pulls, runs = red_squash()
+    posted = [results("head7", [("lint", "pass")]), results("head7", [("lint", "fail")])]
+    github = FakeGitHub([sha], pulls, runs, comments={7: posted})
+
+    assert run(github, tmp_path, config=LOOP_CONFIG) == 1
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        results("head7", [("lint", "pass")], login="someone", kind="User"),
+        results("head7", [("lint", "pass")], login="other-app[bot]"),
+        results("head6", [("lint", "pass")]),
+        results("head7", [("lint", "fail")]),
+    ],
+    ids=["by a person", "by another app", "at another sha", "failed there too"],
+)
+def test_results_by_another_login_at_another_sha_or_not_passed_dont_count(
+    capsys, tmp_path, comment
+):
+    sha, pulls, runs = red_squash()
+    github = FakeGitHub([sha], pulls, runs, comments={7: [comment]})
+
+    assert run(github, tmp_path, config=LOOP_CONFIG) == 1
+    assert "#7 merged with lint (failure)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("config", [None, "model = opus\n"], ids=["no config", "no app"])
+def test_with_no_ralph_app_no_comment_is_read(tmp_path, config):
+    sha, pulls, runs = red_squash()
+    github = FakeGitHub([sha], pulls, runs, comments={7: [results("head7", [("lint", "pass")])]})
+
+    assert run(github, tmp_path, config=config) == 1
+    assert not [path for _, path, _ in github.calls if "/comments" in path]
+
+
+def test_a_forced_push_is_reported(capsys, tmp_path):
+    sha, pulls, runs = squash("bbb2222", 7, "head7")
+    github = FakeGitHub([sha], pulls, runs)
+
+    assert run(github, tmp_path, forced=True) == 1
+    assert "main was force-pushed to bbb2222" in capsys.readouterr().out
+
+
+HELP = (
+    "usage: devtool main-audit [-h] --repo REPO --event EVENT --required-checks REQUIRED_CHECKS "
+    "--assignee ASSIGNEE --run-url RUN_URL [--ralph-config RALPH_CONFIG]\n"
+    "\n"
+    "Whether a push to main kept to the policy: squash-merged PRs, required checks green, no "
+    "force.\n"
+    "\n"
+    "options:\n"
+    "  -h, --help            show this help message and exit\n"
+    "  --repo REPO           owner/name of the repository\n"
+    "  --event EVENT         the push event's JSON\n"
+    "  --required-checks REQUIRED_CHECKS\n"
+    "                        main's .github/required-checks before the push\n"
+    "  --assignee ASSIGNEE   who the policy-violation issue is for\n"
+    "  --run-url RUN_URL     this run, for the issue to link\n"
+    "  --ralph-config RALPH_CONFIG\n"
+    "                        main's .ralph/config before the push: its app's local-ci results "
+    "count as checks\n"
+)
+
+
+def test_help_names_every_option(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "200")
+
+    with pytest.raises(SystemExit):
+        main(["--help"])
+
+    assert capsys.readouterr().out == HELP
+
+
+def test_the_apps_newest_results_past_the_first_hundred_comments_are_read(tmp_path):
+    sha, pulls, runs = red_squash()
+    chatter = [{"user": {"login": "someone", "type": "User"}, "body": "ok"}] * 99
+    posted = [results("head7", [("lint", "pass")]), *chatter, results("head7", [("lint", "fail")])]
+    github = FakeGitHub([sha], pulls, runs, comments={7: posted})
+
+    assert run(github, tmp_path, config=LOOP_CONFIG) == 1
+
+
+def test_the_apps_results_on_the_first_page_still_count_when_more_pages_follow(tmp_path):
+    sha, pulls, runs = red_squash()
+    chatter = [{"user": {"login": "someone", "type": "User"}, "body": "ok"}] * 150
+    posted = [results("head7", [("lint", "pass")]), *chatter]
+    github = FakeGitHub([sha], pulls, runs, comments={7: posted})
+
+    assert run(github, tmp_path, config=LOOP_CONFIG) == 0
