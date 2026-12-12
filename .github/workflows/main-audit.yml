@@ -53,6 +53,17 @@ jobs:
             echo "  If the file is missing, add it to main, listing the checks a PR must pass, one per line."
             exit 1
           fi
+      # The Ralph app's local-ci results count for a PR it merged while Actions couldn't run.
+      # Most repos have no .ralph/config, so a missing one leaves the file empty.
+      - name: Read the Ralph config from before the push
+        if: github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/.ralph/config?ref=$BEFORE" \
+            > "$RUNNER_TEMP/ralph-config" || : > "$RUNNER_TEMP/ralph-config"
       - name: Audit the push
         env:
           GH_TOKEN: ${{ github.token }}
@@ -62,4 +73,5 @@ jobs:
           uv run --quiet --frozen --no-dev --project .devtool devtool main-audit \
             --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_PATH" \
             --required-checks "$RUNNER_TEMP/required-checks" \
+            --ralph-config "$RUNNER_TEMP/ralph-config" \
             --assignee "$ASSIGNEE" --run-url "$RUN_URL"

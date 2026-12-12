@@ -39,6 +39,7 @@ from devtool.local_ci import (
     Unplannable,
     app_slug,
     plan,
+    posted_rows,
     read_at,
     retro_required,
     wrong_version,
@@ -762,14 +763,7 @@ class GhForge:
         """The rows of `login`'s newest results comment at `head`; None if there is none."""
         path = f"repos/{repository}/issues/{number}/comments"
         lines = self._gh("api", "--paginate", path, "--jq", ".[]").splitlines()
-        posted = None
-        for comment in map(json.loads, lines):
-            body = comment["body"]
-            by_app = (comment["user"]["login"], comment["user"]["type"]) == (login, "Bot")
-            if by_app and body.startswith(RESULTS_HEADING) and f" at {head}," in body:
-                rows = re.findall(r"^\| (.+?) \| (.+?) \|$", body, re.M)
-                posted = [(name, result) for name, result in rows if name != "Check"]
-        return posted
+        return posted_rows(map(json.loads, lines), head, login)
 
     def merge_view(self, repository: str, number: int) -> MergeView:
         owner, name = re.fullmatch(r"([^/]+)/([^/]+)", repository).groups()

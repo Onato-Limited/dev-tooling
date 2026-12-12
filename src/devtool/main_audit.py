@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
+from devtool.local_ci import posted_rows, slug_in
 from devtool.merge_decision import GREEN
 from devtool.merge_when_green import GitHubError, Rest, check_runs, gh_rest, newest_states
 from devtool.required_checks import parse_required
@@ -145,20 +146,25 @@ def head_checks(repo: str, sha: str, rest: Rest) -> dict[str, str]:
     return states | newest_states(check_runs(repo, sha, rest))
 
 
-def merged_pr(repo: str, sha: str, rest: Rest) -> MergedPR | None:
+def merged_pr(repo: str, sha: str, rest: Rest, app: str | None = None) -> MergedPR | None:
     merged = [pr for pr in rest("GET", f"repos/{repo}/commits/{sha}/pulls") if pr["merged_at"]]
     if not merged:
         return None
     # A commit can belong to several PRs; the one it was merged as is the one that counts.
     pr = next((pr for pr in merged if pr["merge_commit_sha"] == sha), merged[0])
-    checks = head_checks(repo, pr["head"]["sha"], rest)
+    head = pr["head"]["sha"]
+    checks = head_checks(repo, head, rest)
+    if app:  # a PR local-ci merged, while Actions couldn't run, has its checks in a comment
+        comments = rest("GET", f"repos/{repo}/issues/{pr['number']}/comments?per_page=100")
+        rows = posted_rows(comments, head, f"{app}[bot]") or []
+        checks |= {name: "SUCCESS" for name, result in rows if result == "pass"}
     return MergedPR(pr["number"], pr["merge_commit_sha"], checks)
 
 
-def gather(repo: str, event: dict, rest: Rest) -> Push:
+def gather(repo: str, event: dict, rest: Rest, app: str | None = None) -> Push:
     listed, total = pushed_commits(repo, event["before"], event["after"], rest)
     commits = [
-        Commit(found["sha"], len(found["parents"]), merged_pr(repo, found["sha"], rest))
+        Commit(found["sha"], len(found["parents"]), merged_pr(repo, found["sha"], rest, app))
         for found in listed
     ]
     return Push(event["forced"], event["after"], commits, total)
@@ -173,6 +179,10 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, rest: Rest = gh_rest) -> in
     )
     parser.add_argument("--assignee", required=True, help="who the policy-violation issue is for")
     parser.add_argument("--run-url", required=True, help="this run, for the issue to link")
+    parser.add_argument(
+        "--ralph-config",
+        help="main's .ralph/config before the push: its app's local-ci results count as checks",
+    )
     args = parser.parse_args(argv)
 
     event = json.loads(Path(args.event).read_text())
@@ -181,8 +191,9 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, rest: Rest = gh_rest) -> in
         print("  If main was deleted and pushed again, check its history by hand.")
         return 1
     required = parse_required(Path(args.required_checks).read_text())
+    app = slug_in(Path(args.ralph_config).read_text()) if args.ralph_config else None
     try:
-        violations = audit(gather(args.repo, event, rest), required)
+        violations = audit(gather(args.repo, event, rest, app), required)
         if not violations:
             print(f"main-audit: {event['before']}...{event['after']} kept to the policy.")
             return 0
