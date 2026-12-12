@@ -136,7 +136,8 @@ def test_devices_come_from_the_cleanup_commands_and_without_them_there_are_none(
         CONFIG, cleanup_list="scripts/devices list", cleanup_prune="scripts/devices prune"
     )
 
-    devices = parts(tmp_path, config).devices
+    run = git_identity()
+    devices = assemble(config, tmp_path, gh, run, subprocess.Popen, {}, tokens=None).devices
 
     assert isinstance(devices, CommandDevices)
     assert (devices.list_command, devices.prune_command) == (
@@ -144,7 +145,7 @@ def test_devices_come_from_the_cleanup_commands_and_without_them_there_are_none(
         "scripts/devices prune",
     )
     assert devices.repo == tmp_path
-    assert devices.run.__qualname__ == "git_identity.<locals>.run"
+    assert devices.run is run
     assert isinstance(parts(tmp_path).devices, NoDevices)
     assert (NoDevices().issues(), NoDevices().prune(7)) == ([], None)
 

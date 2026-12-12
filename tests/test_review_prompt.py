@@ -789,3 +789,17 @@ def test_the_standards_pass_lists_the_shared_test_shapes(repo, capsys):
 
     shapes = files("devtool").joinpath("test_shapes.md").read_text()
     assert shapes in capsys.readouterr().out
+
+
+def test_the_prompt_checks_the_pr_body_names_how_each_new_test_was_seen_failing(repo, capsys):
+    repo({"CODING_STANDARDS.md": "Rule 1.\n"})
+
+    run()
+
+    out = " ".join(capsys.readouterr().out.split())
+    assert (
+        "Whatever the rules files say, check that the PR body names each test the diff adds with "
+        "how it was seen failing, or, for one that passed from the start, the mutant it kills or "
+        "why it is kept. A test it omits is a judgement finding, or hard where a rules file "
+        "requires it. A count in the body the diff contradicts is hard." in out
+    )
