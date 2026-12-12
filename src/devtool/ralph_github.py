@@ -4,7 +4,6 @@ import json
 import re
 import subprocess
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 
 from devtool import brief, main_audit
 from devtool.gates import approved_by, approved_by_review, load_patterns
@@ -19,6 +18,7 @@ from devtool.ralph import (
     GitHubError,
     Issue,
     PullRequest,
+    RedCheck,
     branch_name,
 )
 
@@ -204,23 +204,6 @@ query($owner: String!, $repo: String!, $number: Int!, $branch: String!) {
 """
 
 
-@dataclass(frozen=True)
-class RedCheck:
-    """A required check that is red on main, its newest run, and the PR whose merge turned it
-    red with the issues that PR closed. `pr` is None when main's latest commits don't show it."""
-
-    name: str
-    url: str
-    pr: int | None
-    issues: tuple[int, ...] = ()
-
-    def __str__(self) -> str:
-        if self.pr is None:
-            return f"`{self.name}` ({self.url}), with no PR to blame"
-        closes = f" (closes {', '.join(f'#{n}' for n in self.issues)})" if self.issues else ""
-        return f"`{self.name}` ({self.url}), turned red by PR #{self.pr}{closes}"
-
-
 class GitHubAdapter:
     """`repo` is `owner/name`; the board is the project `board_number` of `board_owner`, a user
     or an organization that need not own the repo."""
@@ -394,6 +377,9 @@ class GitHubAdapter:
         self._graphql(
             SET_STATUS_MUTATION, project=board["id"], item=item, field=field["id"], option=option
         )
+
+    def reopen(self, issue: int) -> None:
+        self.run(["issue", "reopen", str(issue), "-R", self._repo()], None)
 
     def comment(self, issue: int, body: str) -> str:
         args = ["issue", "comment", str(issue), "-R", self._repo(), "--body-file", "-"]
