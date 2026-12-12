@@ -214,14 +214,16 @@ def repo_with(tmp_path, monkeypatch, base, head):
 
 
 class Assessor:
-    def __init__(self, verdict="low-risk", reason="It adds a lint step."):
-        self.verdict, self.reason = verdict, reason
+    def __init__(self, verdict="low-risk", reason="It adds a lint step.", failures=0):
+        self.verdict, self.reason, self.failures = verdict, reason, failures
         self.prompts = []
         self.argvs = []
 
     def __call__(self, argv, prompt, timeout):
         self.argvs.append(argv)
         self.prompts.append(prompt)
+        if len(self.argvs) <= self.failures:
+            return subprocess.CompletedProcess(argv, 1, "", "overloaded")
         answer = {"verdict": self.verdict, "reason": self.reason}
         return subprocess.CompletedProcess(argv, 0, json.dumps({"structured_output": answer}), "")
 
@@ -268,12 +270,12 @@ def test_the_assessor_reads_only_the_owned_files_diff(tmp_path, monkeypatch):
     assert "unowned" not in claude.prompts[0]
 
 
-def test_the_base_models_reach_the_assessor(tmp_path, monkeypatch):
+def test_the_model_and_then_the_fallback_reach_the_assessor(tmp_path, monkeypatch):
     extra = ["--model", "big", "--fallback-model", "small"]
 
-    _, claude = gated(tmp_path, monkeypatch, f"{CI}\n", extra=extra)
+    _, claude = gated(tmp_path, monkeypatch, f"{CI}\n", assessor=Assessor(failures=1), extra=extra)
 
-    assert claude.argvs[0][claude.argvs[0].index("--model") + 1] == "big"
+    assert [argv[argv.index("--model") + 1] for argv in claude.argvs] == ["big", "small"]
 
 
 def test_a_needs_owner_verdict_fails_naming_the_files_and_the_reason(tmp_path, monkeypatch, capsys):
@@ -297,8 +299,13 @@ def test_an_owner_only_file_fails_without_starting_the_assessor(tmp_path, monkey
 
     assert code == 1
     assert claude.prompts == []
-    out = capsys.readouterr().out
-    assert "Owner-only files changed, so the assessor didn't run: db/m.sql\n" in out
+    assert capsys.readouterr().out == (
+        "Owned files without an approving review from one of their owners:\n"
+        f"  {CI}  (@onato)\n"
+        "  db/m.sql  (@onato)\n"
+        "Owner-only files changed, so the assessor didn't run: db/m.sql\n"
+        "Ask one of each file's owners to approve the PR.\n"
+    )
 
 
 def test_a_workflow_that_calls_the_policy_workflow_is_owner_only_though_the_tier_lists_it(
@@ -311,7 +318,12 @@ def test_a_workflow_that_calls_the_policy_workflow_is_owner_only_though_the_tier
 
     assert code == 1
     assert claude.prompts == []
-    assert f"so the assessor didn't run: {pr}\n" in capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        "Owned files without an approving review from one of their owners:\n"
+        f"  {pr}  (@onato)\n"
+        f"Owner-only files changed, so the assessor didn't run: {pr}\n"
+        "Ask one of each file's owners to approve the PR.\n"
+    )
 
 
 def test_a_workflow_that_called_the_policy_workflow_on_the_base_stays_owner_only(
@@ -372,3 +384,23 @@ def test_the_assessor_starts_in_an_empty_directory_not_the_prs_checkout(tmp_path
     where, *listed = done.stdout.splitlines()
     assert Path(where).resolve() != tmp_path.resolve()
     assert listed == []
+
+
+def test_a_file_the_base_review_md_includes_is_owner_only_and_the_heads_includes_dont_count(
+    tmp_path, monkeypatch, capsys
+):
+    rules = ".github/workflows/rules.md"
+    base = {"REVIEW.md": f"@{rules}\n", rules: "Rule 1.\n"}
+    head = {rules: "Rule 2.\n", "REVIEW.md": f"@{rules}\n@{CI}\n"}
+
+    code, claude = gated(tmp_path, monkeypatch, f"{rules}\n", base=base, head=head)
+
+    assert code == 1
+    assert claude.prompts == []
+    assert f"so the assessor didn't run: {rules}\n" in capsys.readouterr().out
+
+    (tmp_path / "2").mkdir()
+    code, claude = gated(tmp_path / "2", monkeypatch, f"{CI}\n", base=base, head=head)
+
+    assert code == 0
+    assert len(claude.prompts) == 1
