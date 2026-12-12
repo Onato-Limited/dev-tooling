@@ -104,7 +104,7 @@ def main(
     }
     if code:
         # mutmut refuses a run whose names match no mutant: the changed code has none.
-        if not mutants:
+        if args.base and not mutants:
             print(f"mutation-test: the functions changed since {args.base} have no mutants.")
             return 0
         print(

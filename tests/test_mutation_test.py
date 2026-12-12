@@ -349,3 +349,14 @@ def test_help_names_the_command_and_what_base_does(capsys, monkeypatch):
         "  -h, --help   show this help message and exit\n"
         "  --base BASE  mutate only the functions changed since this ref\n"
     )
+
+
+def test_a_failed_run_without_a_base_fails_with_its_code(repo, capsys):
+    mutmut = Mutmut("", code=2, cwd=repo)
+
+    assert mutation_test.main([], run=mutmut, cwd=repo) == 2
+
+    assert capsys.readouterr().out == (
+        "mutation-test: mutmut run failed (exit 2); its output is above. If it names a stale "
+        "mutants/ directory, delete that and run again.\n"
+    )
