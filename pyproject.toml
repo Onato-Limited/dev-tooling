@@ -15,7 +15,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["pytest>=8.3", "pytest-cov>=6.0", "ruff>=0.8"]
+dev = ["mutmut==3.10.0", "pytest>=8.3", "pytest-cov>=6.0", "ruff>=0.8"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -34,3 +34,9 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.mutmut]
+source_paths = ["src/devtool/"]
+pytest_add_cli_args_test_selection = ["tests/"]
+# Tests read these from the repo root.
+also_copy = [".github/", ".ralph/", "CLAUDE.md", "CODING_STANDARDS.md", "README.md", "Makefile", "pyproject.toml"]

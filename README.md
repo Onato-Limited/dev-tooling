@@ -633,6 +633,8 @@ the stop lists it under "Still without your approval".
 A session Claude's usage limit cuts off doesn't need you. Its issue stays In progress, the loop
 prints when the limit resets and starts nothing before then, and the same issue runs again in its
 worktree, told to carry on from what the worktree holds.
+With `fallback_model` set (see [`.ralph/config`](#ralphconfig)), the loop carries on with the
+fallback at once instead, and waits only if that is cut off too.
 
 Nor does a job GitHub cancelled before any step ran, as when no runner picked it up. When a PR
 the loop waits on has one on its head commit, the loop re-runs that run's failed jobs once
@@ -761,6 +763,8 @@ from machine to machine. The loop, `devtool pr create` and `devtool inbox` all r
 | `update_hook` | A shell command run as the bot after `main` is merged into a PR's branch. It runs in a fresh worktree, `<checkout>-update-<pr>`, with a detached `HEAD` at `origin/<branch>`, so it holds nothing a session built or installed and has no current branch. The worktree is removed afterwards, and `session_path` isn't on its `PATH`. The hook may resolve conflicts and commit; it must commit whatever it changes, or stage it during a conflicted merge. The update fails if the hook exits non-zero, or leaves a conflict or anything `git status` lists, untracked files included. |
 | `session_path` | Directories put first on the session's `PATH`, separated by `:`. A leading `~/` (or `~` alone) is your home directory, and other entries that aren't absolute are from the checkout, `~name/…` included. |
 | `inbox_url` | Usually in `config.local`. Where you reach [`devtool inbox`](#the-inbox), such as `https://<machine>.<tailnet>.ts.net`. When set, a message that needs you links to the PR's page there, `<inbox_url>/<owner>/<repo>/pull/<n>`, instead of its brief. The brief is still written. |
+| `model` | The model every session runs on (issue sessions, resumed ones and the improver), passed as `claude --model`. Unset, sessions use your default model. |
+| `fallback_model` | One model, or several separated by commas, passed as `claude --fallback-model`: Claude Code turns to them when `model` is busy or unavailable. A usage limit is covered as well: when one cuts a session off, the loop carries that session straight on with the first fallback as its model, the rest as its fallbacks, and starts every session that way until the limit resets, then goes back to `model`. If the fallback is cut off too, the loop waits for the reset as it does without one. |
 
 `notify` and the cleanup commands run in the checkout.
 
@@ -858,6 +862,15 @@ repo.
 ```sh
 make bootstrap
 make test lint coverage
+make mutation-test BASE=origin/main
 ```
+
+`make mutation-test` runs [mutmut](https://github.com/boxed/mutmut) through `devtool
+mutation-test`. With `BASE`, it mutates only the functions holding a line changed since the branch
+left that ref, committed or not: module-level functions and the methods of module-level classes,
+with a nested function counted as part of the one holding it. A new or renamed module counts as
+changed throughout. Without `BASE` it mutates every function, which takes hours. It fails when a
+mutant survives or no test runs its code, after `mutmut show` prints each one's change. Changed
+functions that give mutmut nothing to mutate (an f-string alone, a decorated function) pass.
 
 See `CLAUDE.md` for the workflow and `CODING_STANDARDS.md` for the rules.

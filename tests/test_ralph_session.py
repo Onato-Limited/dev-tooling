@@ -1,6 +1,7 @@
 import contextlib
 import json
 import subprocess
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from importlib.resources import files
@@ -98,7 +99,7 @@ def result(text):
     return {"type": "result", "result": text}
 
 
-def session(tmp_path, processes):
+def session(tmp_path, processes, **settings):
     repo = tmp_path / "checkout"
     (repo / ".ralph").mkdir(parents=True)
     (repo / ".ralph" / "PROMPT.md").write_text("Work on issue #{issue} on branch {branch}.\n")
@@ -115,6 +116,7 @@ def session(tmp_path, processes):
         start=processes.start,
         environ={"PATH": "/usr/bin"},
         now=lambda: datetime(2026, 11, 23, 1, 2, 3),
+        **settings,
     )
 
 
@@ -869,3 +871,164 @@ def test_a_project_prompt_gets_the_test_shapes_in_place_of_its_placeholder(tmp_p
 
     shapes = files("devtool").joinpath("test_shapes.md").read_text()
     assert processes.claude()[0][2] == f"Issue 7. Avoid:\n{shapes}End.\n"
+
+
+def models(args):
+    """The model flags in a `claude` command: everything between the prompt and STREAM."""
+    return args[3 : args.index("--permission-mode")]
+
+
+def claudes(processes):
+    return [args for args, _ in processes.calls if args[0] == "claude"]
+
+
+def test_a_session_runs_with_the_model_and_fallback_set(tmp_path):
+    processes = FakeProcesses(result("PR: #52"))
+    _, claude = session(tmp_path, processes, model="big", fallback_model="small,tiny")
+
+    claude.work(Issue(7, "In progress"), nothing)
+
+    assert models(processes.claude()[0]) == ["--model", "big", "--fallback-model", "small,tiny"]
+
+
+def test_without_a_model_or_fallback_the_session_names_none(tmp_path):
+    processes = FakeProcesses(result("PR: #52"))
+    _, claude = session(tmp_path, processes)
+
+    claude.work(Issue(7, "In progress"), nothing)
+
+    assert models(processes.claude()[0]) == []
+
+
+def test_the_improver_runs_with_the_model_and_fallback_set(tmp_path):
+    processes = FakeProcesses(result("PR: #60"))
+    _, claude = session(tmp_path, processes, model="big", fallback_model="small")
+
+    claude.improve((52,), nothing)
+
+    assert models(processes.claude()[0]) == ["--model", "big", "--fallback-model", "small"]
+
+
+def then(processes, *events):
+    """After the first `claude` run, every later one streams `events`."""
+
+    def swap(_):
+        processes.events = events
+
+    processes.on_wait = swap
+
+
+RESETS = datetime.fromtimestamp(1796275800, UTC)  # the rejected event's resetsAt
+CUT_OFF = Outcome(pr=None, limit_resets=1796275800.0)
+
+
+def test_a_limit_with_a_fallback_carries_the_session_straight_on_with_the_fallback(tmp_path):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    then(processes, result("PR: #52"))
+    _, claude = session(tmp_path, processes, model="big", fallback_model="small,tiny")
+
+    assert claude.work(Issue(7, "In progress"), nothing) == Outcome(pr=52)
+
+    first, second = claudes(processes)
+    assert models(first) == ["--model", "big", "--fallback-model", "small,tiny"]
+    assert models(second) == ["--model", "small", "--fallback-model", "tiny"]
+    assert second[2] == (
+        "Work on issue #7 on branch someone/7-ralph.\n"
+        "\nContinuing: the last session was cut off by the usage limit; there is no owner ruling."
+        " Commit or carry forward what the worktree holds.\n"
+    )
+
+
+def test_a_resumed_session_carried_on_with_the_fallback_still_points_at_the_ruling(tmp_path):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    processes.outputs = {"for-each-ref": "refs/heads/someone/7-ralph\n", "gh pr": "52\n"}
+    then(processes, result("PR: #52"))
+    _, claude = session(tmp_path, processes, model="big", fallback_model="small")
+    (tmp_path / "checkout-7").mkdir()
+
+    assert claude.work(Issue(7, "In progress"), nothing) == Outcome(pr=52)
+
+    assert claudes(processes)[1][2] == (
+        "Work on issue #7 on branch someone/7-ralph.\n"
+        "\nContinuing: the last session was cut off by the usage limit. Commit or carry forward"
+        " what the worktree holds.\n"
+        "\nResuming: an earlier session left branch `someone/7-ralph` with open PR #52. Before"
+        " anything else, read the latest comments on the issue and on the PR: the owner's"
+        " ruling is there.\n"
+    )
+
+
+@pytest.fixture
+def utc(monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_the_switch_to_the_fallback_is_said_with_its_model_and_until_when(tmp_path, utc):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    then(processes, result("PR: #52"))
+    repo, claude = session(tmp_path, processes, model="big", fallback_model="small,tiny")
+    said = []
+    claude.say = said.append
+
+    claude.work(Issue(7, "Todo", title="Sessions per device"), nothing)
+
+    log = f"log {repo}/.ralph/logs/20261123-010203-7.log, worktree {tmp_path}/checkout-7"
+    assert said == [
+        f"#7 started: Sessions per device\n{log}",
+        "usage limit reached; sessions run on small,tiny until 05:30",  # 1796275800 in UTC
+        f"#7 carries on with small\n{log}",
+    ]
+
+
+def test_sessions_use_the_fallback_until_the_reset_then_the_model_again(tmp_path):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    then(processes, result("PR: #52"))
+    _, claude = session(tmp_path, processes, model="big", fallback_model="small")
+    claude.work(Issue(7, "In progress"), nothing)
+    started = []
+
+    for now in (RESETS - timedelta(seconds=1), RESETS):
+        processes.calls = []
+        claude.now = lambda now=now: now
+        claude.improve((52,), nothing)
+        started.append(models(processes.claude()[0]))
+
+    assert started == [["--model", "small"], ["--model", "big", "--fallback-model", "small"]]
+
+
+def test_without_a_fallback_a_limit_still_waits_for_the_reset(tmp_path):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    _, claude = session(tmp_path, processes, model="big")
+
+    assert claude.work(Issue(7, "In progress"), nothing) == CUT_OFF
+    assert [models(args) for args in claudes(processes)] == [["--model", "big"]]
+
+
+def test_a_session_cut_off_on_the_fallback_waits_for_the_reset(tmp_path):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    _, claude = session(tmp_path, processes, model="big", fallback_model="small")
+
+    assert claude.work(Issue(7, "In progress"), nothing) == CUT_OFF
+    assert [models(args) for args in claudes(processes)] == [
+        ["--model", "big", "--fallback-model", "small"],
+        ["--model", "small"],
+    ]
+
+
+def test_a_session_started_on_the_fallback_and_cut_off_after_the_reset_waits(tmp_path):
+    processes = FakeProcesses(rate_limit("rejected", 1796275800), limited())
+    _, claude = session(tmp_path, processes, model="big", fallback_model="small")
+    claude.fallback_until = datetime(2026, 11, 23, 2, 0, 0).timestamp()
+    later = datetime(2026, 11, 23, 3, 0, 0)
+
+    def pass_the_reset(_):
+        claude.now = lambda: later  # the session outlasts the reset it started before
+
+    processes.on_wait = pass_the_reset
+
+    assert claude.work(Issue(7, "In progress"), nothing) == CUT_OFF
+    assert [models(args) for args in claudes(processes)] == [["--model", "small"]]

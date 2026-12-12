@@ -1,4 +1,4 @@
-.PHONY: help bootstrap test lint coverage
+.PHONY: help bootstrap test lint coverage mutation-test
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -15,3 +15,6 @@ lint: ## ruff lint and format check; warnings are errors
 
 coverage: ## Tests with the 100% branch coverage gate
 	uv run pytest -q --cov --cov-report=term-missing --cov-report=xml
+
+mutation-test: ## mutmut on the functions changed since $(BASE), or on all of them without BASE
+	uv run devtool mutation-test $(if $(BASE),--base $(BASE))
