@@ -423,8 +423,7 @@ class GitHubAdapter:
             if brief.by(c, self.approver)
             and not self._is_brief(c)
             and AGENT_MARKER not in c["body"]
-            # >= would differ only for a comment posted in the brief's own second.
-            and c["updated_at"] > edited  # pragma: no mutate
+            and later(c["updated_at"], edited)
         ]
         return said[-1] if said else None
 
@@ -500,8 +499,7 @@ class GitHubAdapter:
             if local:
                 done = [run for run in done if run["steps"]["totalCount"]]
             newest = max(done, key=lambda run: run["startedAt"], default=None)
-            # >= would differ only for a local audit posted in the second a run started.
-            if local and (newest is None or max(local) > newest["startedAt"]):  # pragma: no mutate
+            if local and (newest is None or later(max(local), newest["startedAt"])):
                 yield commit, None
             elif newest:
                 yield commit, newest
@@ -613,8 +611,17 @@ def newest_runs(commit: dict) -> dict[str, dict]:
 
 
 def started(run: dict) -> str:
-    # "~" sorts after any timestamp, and so does any string mutmut puts in its place.
-    return run["startedAt"] or "~"  # pragma: no mutate
+    return run["startedAt"] or QUEUED
+
+
+# A queued run's start: "~" sorts after any timestamp, and so does any string mutmut puts here.
+QUEUED = "~"  # pragma: no mutate
+
+
+def later(one: str, other: str) -> bool:
+    """Whether GitHub timestamp `one` is after `other`."""
+    # >= would differ only for two timestamps in the same second.
+    return one > other  # pragma: no mutate
 
 
 def check_runs(commit: dict) -> dict[str, str]:
