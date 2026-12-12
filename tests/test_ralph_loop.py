@@ -895,11 +895,13 @@ def test_once_the_owner_approves_the_plan_the_drafts_move_to_todo_and_are_taken(
     github = FakeGitHub([Issue(7, "No status", draft=True), Issue(8, TODO, draft=True)])
     github.plan_is_approved = True
     session = FakeSession(github, {7: merged_run(40), 8: merged_run(41)})
+    said = []
 
-    loop(github, session)
+    loop(github, session, said=said)
 
     assert github.undrafted == [7, 8]
     assert github.moves[:2] == [(7, TODO), (8, TODO)]
+    assert "#7 → Todo (plan approved)" in said
     assert session.worked == [7, 8]
 
 
