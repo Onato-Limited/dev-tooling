@@ -374,6 +374,26 @@ def test_the_assessor_gets_its_prompt_on_stdin():
     assert (done.returncode, done.stdout) == (0, "the prompt")
 
 
+def test_without_model_flags_the_assessor_runs_on_the_base_review_model(tmp_path, monkeypatch):
+    base = {".github/review-model": "model=big\nfallback-model=small\n"}
+
+    _, claude = gated(tmp_path, monkeypatch, f"{CI}\n", base=base)
+
+    assert claude.argvs[0][claude.argvs[0].index("--model") + 1] == "big"
+
+
+def test_an_unreadable_review_model_file_needs_the_owner_and_names_the_line(
+    tmp_path, monkeypatch, capsys
+):
+    base = {".github/review-model": "modle=big\n"}
+
+    code, claude = gated(tmp_path, monkeypatch, f"{CI}\n", base=base)
+
+    assert code == 1
+    assert claude.prompts == []
+    assert "has an unknown key, modle, on line 1" in capsys.readouterr().out
+
+
 def test_the_assessor_starts_in_an_empty_directory_not_the_prs_checkout(tmp_path, monkeypatch):
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "settings.local.json").write_text("{}")
@@ -409,3 +429,16 @@ def test_a_file_the_base_review_md_includes_is_owner_only_and_the_heads_includes
 
     assert code == 0
     assert len(claude.prompts) == 1
+
+
+def test_the_outcome_goes_to_the_step_summary_too(tmp_path, monkeypatch, capsys):
+    summary = tmp_path / "summary.md"
+    summary.write_text("earlier step\n")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    code, _ = gated(tmp_path, monkeypatch, f"{CI}\n")
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert out.endswith("The assessor found nothing that weakens a check: It adds a lint step.\n")
+    assert summary.read_text() == "earlier step\n```\n" + out + "```\n"

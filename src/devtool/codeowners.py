@@ -1,7 +1,10 @@
 """Fail when a PR changes a file that CODEOWNERS gives owners, and none of them has approved it."""
 
 import argparse
+import contextlib
+import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -9,7 +12,7 @@ import tempfile
 from pathlib import Path
 from typing import TextIO
 
-from devtool import owner_gate
+from devtool import owner_gate, review_models
 from devtool.gates import approved_by_review, codeowners_matcher, paths
 from devtool.review_prompt import from_base
 
@@ -58,7 +61,13 @@ def assessed(base: str, waiting: list[str], args: argparse.Namespace) -> tuple[b
         "--",
         *waiting,
     )
-    verdict, reason = owner_gate.assess(diff, run_claude, args.model, args.fallback_model)
+    given = {"model": args.model or "", "fallback-model": args.fallback_model or ""}
+    try:
+        models = review_models.resolve(given, from_base(base, review_models.PATH))
+    except review_models.ReviewModelError as error:
+        return False, f"The assessor didn't run: {error}"
+    model, fallback = models["model"] or None, models["fallback-model"] or None
+    verdict, reason = owner_gate.assess(diff, run_claude, model, fallback)
     if verdict == "low-risk":
         return True, f"The assessor found nothing that weakens a check: {reason}"
     return False, f"The assessor says an owner must approve: {reason}"
@@ -89,7 +98,7 @@ def person(owner: str) -> str | None:
     return owner[1:].lower() if owner.startswith("@") and "/" not in owner else None
 
 
-def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
+def check(argv: list[str], stdin: TextIO) -> int:
     parser = argparse.ArgumentParser(prog="devtool codeowners", description=__doc__)
     parser.add_argument("--codeowners", type=Path, required=True, help="the base branch's file")
     parser.add_argument("--reviews", type=Path, required=True, help="the PR's reviews, as JSON")
@@ -146,3 +155,16 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
             "it, or an admin merges it."
         )
     return 1
+
+
+def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
+    """`check`, with what it says copied to the step summary when it runs in a workflow."""
+    said = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(said):
+            return check(argv, stdin)
+    finally:
+        print(said.getvalue(), end="")
+        if (summary := os.environ.get("GITHUB_STEP_SUMMARY")) and said.getvalue():
+            with open(summary, "a") as file:
+                file.write(f"```\n{said.getvalue()}```\n")

@@ -163,7 +163,9 @@ def run_codeowners(ctx: Context, step: Devtool) -> int:
     if (text := next((t for t in found if t is not None), None)) is not None:
         owners.write_text(text)
     argv = ["--codeowners", str(owners), "--reviews", reviews_file(ctx), "--author", ctx.pr.author]
-    return codeowners.main(argv, stdin=io.StringIO(diff(ctx, OWNERS_DIFF)))
+    changed = diff(ctx, OWNERS_DIFF)
+    with contextlib.chdir(ctx.tree):  # where the owner gate reads the PR's workflows
+        return codeowners.main([*argv, "--base", ctx.base], stdin=io.StringIO(changed))
 
 
 def run_protected_paths(ctx: Context, step: Devtool) -> int:
