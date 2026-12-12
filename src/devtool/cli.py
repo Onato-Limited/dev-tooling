@@ -11,6 +11,7 @@ from devtool import (
     main_alarm,
     main_audit,
     merge_when_green,
+    mutation_test,
     pr_create,
     pr_shape,
     pr_size,
@@ -48,6 +49,7 @@ COMMANDS = {
     "pr": pr_create,
     "inbox": inbox_command,
     "blame-ignore-revs": blame_ignore_revs,
+    "mutation-test": mutation_test,
 }
 
 
