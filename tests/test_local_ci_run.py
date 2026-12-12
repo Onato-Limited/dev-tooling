@@ -1,6 +1,7 @@
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -639,6 +640,8 @@ def gitleaks(tmp_path, monkeypatch):
         script.write_text(
             "#!/bin/sh\n"
             f'printf "%s\\n" "$@" > {shlex.quote(str(args))}\n'
+            # Where it runs, on both its outputs, and a byte that isn't UTF-8.
+            'echo "cwd=$(basename "$PWD")"; echo "to stderr" >&2; printf "bad \\377 byte\\n"\n'
             'while [ "$1" != "--report-path" ]; do shift; done\n'
             f"printf '%s' {shlex.quote(json.dumps(list(report)))} > \"$2\"\n"
             f"exit {status}\n"
@@ -665,6 +668,10 @@ def test_secrets_runs_gitleaks_and_reports_what_it_found(
     assert f"call / secrets: {result}\n" in capsys.readouterr().out
     if report:
         log = (tmp_path / "logs" / "7" / "call-secrets.log").read_text()
+        assert log.startswith(
+            "cwd=tree\nto stderr\nbad \ufffd byte\n"
+            "Secrets: gitleaks found 1 possible secret in this PR's commits.\n"
+        )
         assert "config.py:3  generic-api-key" in log
 
 
@@ -697,7 +704,10 @@ def test_no_gitleaks_fails_secrets_saying_how_to_install_it(caller, tmp_path, ca
 
     assert "call / secrets: fail\n" in capsys.readouterr().out
     log = (tmp_path / "logs" / "7" / "call-secrets.log").read_text()
-    assert "No gitleaks on your PATH. Install it (`brew install gitleaks`" in log
+    assert (
+        "No gitleaks on your PATH. Install it (`brew install gitleaks`, or a release from "
+        "https://github.com/gitleaks/gitleaks/releases), then run local-ci again.\n"
+    ) in log
 
 
 def test_the_gitleaks_flags_are_the_jobs():
@@ -1843,7 +1853,10 @@ def test_mutation_test_runs_the_prs_make_target_with_its_base_and_no_github_toke
     caller, tmp_path, capsys, monkeypatch, exit_code, result
 ):
     monkeypatch.setenv("GH_TOKEN", "ghs_secret")
-    makefile = f'mutation-test:\n\t@echo "base=$(BASE) token=$$GH_TOKEN"\n\t@exit {exit_code}\n'
+    makefile = (
+        'mutation-test:\n\t@echo "base=$(BASE) token=$$GH_TOKEN"\n\t@echo "to stderr" >&2\n'
+        f"\t@exit {exit_code}\n"
+    )
     files = checks("", "mutation / mutation-test\n") | {
         ".github/workflows/m.yml": MUTATION_CALLER,
         "Makefile": makefile,
@@ -1854,4 +1867,6 @@ def test_mutation_test_runs_the_prs_make_target_with_its_base_and_no_github_toke
     assert f"mutation / mutation-test: {result}\n" in capsys.readouterr().out
     if exit_code:
         log = (tmp_path / "logs" / "7" / "mutation-mutation-test.log").read_text()
-        assert log.startswith("base=origin/main token=\n")
+        # Run under make, as `make test` does, the nested make names itself make[1].
+        error = r"make(\[\d+\])?: \*\*\* \[mutation-test\] Error 1\n"
+        assert re.fullmatch("base=origin/main token=\nto stderr\n" + error, log)
