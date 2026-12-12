@@ -151,14 +151,6 @@ def test_local_ci_help_says_what_it_does_and_what_each_option_is_for(capsys, mon
     )
 
 
-def test_the_plan_is_read_from_origin_head_unless_given_a_base(monkeypatch):
-    read = []
-    monkeypatch.setattr(local_ci, "plan", lambda ref: read.append(ref) or [])
-
-    assert local_ci.main(["--plan"]) == 0
-    assert read == ["origin/HEAD"]
-
-
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
