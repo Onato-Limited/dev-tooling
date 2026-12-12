@@ -376,9 +376,7 @@ def test_a_base_with_an_unreadable_review_model_file_says_what_is_wrong(branch, 
     seen = claude()
     base = with_review_model(branch, "modle=big\n")
 
-    err = stopped(capsys, seen, "--base", base)
-
-    assert err == (
+    assert stopped(capsys, seen, "--base", base) == (
         "Review: .github/review-model on the base branch has an unknown key, modle, on line 1. "
         "Its keys are model and fallback-model.\n"
     )
