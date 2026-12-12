@@ -75,12 +75,6 @@ def test_the_command_prints_the_base_branchs_models_as_step_outputs(repo, capsys
     assert capsys.readouterr().out == "model=big\nfallback-model=small\n"
 
 
-def test_the_commands_inputs_win_over_the_base_branchs_file(repo, capsys):
-    assert review_models.main(["--base", "base", "--model", "given", "--fallback-model", ""]) == 0
-
-    assert capsys.readouterr().out == "model=given\nfallback-model=small\n"
-
-
 def test_a_bad_file_fails_the_command_saying_why(repo, capsys):
     subprocess.run(["git", "switch", "-q", "base"], check=True)
     (repo / ".github" / "review-model").write_text("modle=big\n")

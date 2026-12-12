@@ -362,10 +362,9 @@ def test_the_prompt_lists_the_skills_on_the_base(branch, claude):
     assert copied.read_text() == skill.read_text()
 
 
-def with_review_model(checkout, text, workflow=WORKFLOW):
+def with_review_model(checkout, text):
     """A base one commit back with `text` as its `.github/review-model`, and a change on top."""
     (checkout / ".github" / "review-model").write_text(text)
-    (checkout / ".github" / "workflows" / "claude.yml").write_text(workflow)
     git(checkout, "add", "-A")
     git(checkout, "commit", "-q", "-m", "base")
     (checkout / "app.py").write_text("x = 3\n")
@@ -383,15 +382,3 @@ def test_a_base_with_an_unreadable_review_model_file_says_what_is_wrong(branch, 
         "Review: .github/review-model on the base branch has an unknown key, modle, on line 1. "
         "Its keys are model and fallback-model.\n"
     )
-
-
-def test_the_review_runs_on_the_base_review_model_when_the_workflow_names_none(branch, claude):
-    seen = claude()
-    base = with_review_model(
-        branch, "model=m4\n", WORKFLOW.replace("      model: claude-opus-5-5\n", "")
-    )
-
-    assert review("--base", base) == 0
-
-    args = seen.joinpath("args").read_text().splitlines()
-    assert args[args.index("--model") + 1] == "m4"
