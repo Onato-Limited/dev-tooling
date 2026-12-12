@@ -132,6 +132,7 @@ class ClaudeSession:
     fallback_until: float | None = None
     started_on_fallback: bool = False  # the last session's
     local_ci: str | None = None  # with --local-ci: the devtool the session runs it with
+    devtool: str = "devtool"  # the devtool running this loop, for the session's own runs
 
     def work(self, issue: Issue, while_running: Callable[[], None]) -> Outcome:
         branch, worktree = self._branch(issue.number), self._worktree(issue.number)
@@ -144,6 +145,7 @@ class ClaudeSession:
             ("issue", str(issue.number)),
             ("branch", branch),
             ("approver", self.approver),
+            ("devtool", self.devtool),
             ("test_shapes", files("devtool").joinpath("test_shapes.md").read_text()),
         ):
             prompt = prompt.replace("{" + name + "}", value)

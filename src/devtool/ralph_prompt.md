@@ -38,7 +38,14 @@ What to do:
    between them. Then cut this issue down to the first part and carry on with it; the loop takes
    the rest later. Only when the work can't be divided, open the PR anyway and ask for approval
    as below.
-5. Push, and open the PR with a body that says `Closes #{issue}`. The loop arranges its merge:
+5. Before the push that opens the PR, write its body to a file and run `{devtool} review
+   --local --base origin/main --body-file <file>`. Fix each hard finding and run it again, at
+   most three times in all; fix each judgement finding or answer it in the PR body. It posts
+   nothing and decides nothing: the PR's own review still does. Before that push, check the PR
+   body: each new test is named with how it was seen failing; every count in it comes from the
+   files, not from memory; every commit SHA it names is one `git log` shows; and the checks it
+   says passed ran to the end, not in the background.
+   Push, and open the PR with a body that says `Closes #{issue}`. The loop arranges its merge:
    don't merge it yourself, and never push to `main`.
    Then post the PR's brief: one PR comment the owner decides from, written for someone who
    hasn't read the diff. Its first line is `<!-- devtool:brief -->`, and it has exactly these

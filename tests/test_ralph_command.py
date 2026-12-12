@@ -1,6 +1,7 @@
 import io
 import re
 import subprocess
+import sys
 from dataclasses import replace
 from datetime import datetime
 
@@ -515,3 +516,9 @@ def test_in_local_mode_the_session_runs_local_ci_with_this_devtool(tmp_path, mon
 
     assert local_parts(tmp_path).session.local_ci == "/opt/uv/devtool/bin/devtool"
     assert parts(tmp_path).session.local_ci is None
+
+
+def test_the_session_runs_the_devtool_running_this_loop(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["/opt/devtool/bin/devtool", "ralph"])
+
+    assert parts(tmp_path).session.devtool == "/opt/devtool/bin/devtool"

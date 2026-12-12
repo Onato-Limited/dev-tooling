@@ -238,3 +238,21 @@ def test_after_resolving_threads_the_session_re_runs_the_prs_latest_threads_chec
         "`NEEDS_HUMAN: PR #<number> needs a re-run of review-threads: the app has no Actions "
         "permission`" in prompt
     )
+
+
+def test_before_the_push_that_opens_the_pr_the_session_runs_the_review_locally():
+    assert (
+        "Before the push that opens the PR, write its body to a file and run `{devtool} review "
+        "--local --base origin/main --body-file <file>`. Fix each hard finding and run it again, "
+        "at most three times in all; fix each judgement finding or answer it in the PR body. It "
+        "posts nothing and decides nothing: the PR's own review still does." in prompt_text()
+    )
+
+
+def test_before_the_push_the_session_checks_the_pr_body_against_the_branch():
+    assert (
+        "Before that push, check the PR body: each new test is named with how it was seen "
+        "failing; every count in it comes from the files, not from memory; every commit SHA it "
+        "names is one `git log` shows; and the checks it says passed ran to the end, not in the "
+        "background." in prompt_text()
+    )
