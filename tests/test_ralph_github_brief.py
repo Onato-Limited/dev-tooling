@@ -131,6 +131,7 @@ def test_owner_comment_is_the_owners_newest_comment_since_the_brief_was_edited()
     comments = [
         said(1, "the-owner", "Before the brief.", "2026-12-03T09:00:00Z"),
         EDITED,
+        said(12, "the-owner", "Thinking.", "2026-12-03T10:04:00Z"),
         said(13, "The-Owner", "Use Postgres.", "2026-12-03T10:05:00Z"),
         said(14, "the-owner", "And keep the old table.", "2026-12-03T10:06:00Z"),
         said(15, "a-stranger", "Use SQLite.", "2026-12-03T10:07:00Z"),
@@ -155,3 +156,10 @@ def test_owner_comment_on_a_pr_without_a_brief_is_none_so_a_pr_worked_by_hand_is
     comments = [said(1, "the-owner", "Why did this stop?", "2026-12-03T09:00:00Z")]
 
     assert adapter(FakeGh(comment_lines(*comments))).owner_comment(40) is None
+
+
+def test_owner_comment_counts_from_a_brief_the_owner_posted():
+    brief_by_owner = {**EDITED, "user": {"login": "the-owner"}}
+    comments = [brief_by_owner, said(13, "the-owner", "Use Postgres.", "2026-12-03T10:05:00Z")]
+
+    assert adapter(FakeGh(comment_lines(*comments))).owner_comment(40) == 13
