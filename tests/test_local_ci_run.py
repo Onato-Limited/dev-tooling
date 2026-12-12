@@ -1575,7 +1575,7 @@ HAND_AUDIT = "Audit it by hand, then post the app's `## Audit run locally` comme
     [
         ((("build", "fail"),), "PR #7 merged at {head} without every check green: build: fail. "),
         ((), "PR #7 has no local-ci results at {head}, the head that merged. "),
-        ((("lint", "pass"),), "^ required other checks than PR #7's results at {head} hold. "),
+        ((("lint", "pass"),), "{sha}^ required other checks than PR #7's results at {head} hold. "),
     ],
     ids=["a check failed", "no results at the head", "other checks"],
 )
@@ -1587,8 +1587,8 @@ def test_a_merge_whose_results_at_its_head_arent_all_green_isnt_audited(
 
     assert audit_posted(sha, forge) == 1
     assert forge.commit_comments == []
-    out = capsys.readouterr().out
-    assert said.format(head=forge.pr.head[:7]) + HAND_AUDIT + "\n" in out
+    lines = capsys.readouterr().out.splitlines()
+    assert said.format(head=forge.pr.head[:7], sha=sha) + HAND_AUDIT in lines
 
 
 def test_a_commit_no_pr_merged_as_isnt_audited(caller, capsys):
