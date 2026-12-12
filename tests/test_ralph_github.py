@@ -317,6 +317,7 @@ def pr_reply(
                     "nodes": [c if isinstance(c, dict) else {"body": c} for c in comments]
                 },
                 "commits": {"nodes": list(commits)},
+                "headCommit": {"nodes": list(commits)[-1:]},
             }
         }
     }
@@ -1362,3 +1363,38 @@ def test_with_local_ci_a_results_comment_that_names_no_head_still_counts():
     gh = FakeGh(pr_reply(commits=RED, comments=[headless]))
 
     assert adapter(gh, local_ci=True).pull_request(40).ci_failure_streak == 1
+
+
+def history(commit_node):
+    """A commit as the PR query's history gives it: each run's name, conclusion and start only."""
+    rollup = commit_node["commit"]["statusCheckRollup"]
+    runs = [
+        {key: node[key] for key in ("name", "conclusion", "startedAt")} if node else node
+        for node in rollup["contexts"]["nodes"]
+    ]
+    return {"commit": {"statusCheckRollup": {"contexts": {"nodes": runs}}}}
+
+
+def test_pull_request_reads_step_counts_from_the_head_commit_alone():
+    older = runs_commit(run("ci", "FAILURE", "2026-11-27T08:00:00Z"))
+    head = runs_commit(
+        run("ci", "CANCELLED", "2026-11-27T09:00:00Z", steps=0, run_id=900),
+        run("build", "SUCCESS", "2026-11-27T09:00:00Z", run_id=901),
+    )
+    reply = pr_reply(commits=[history(older), history(head)])
+    reply["repository"]["pullRequest"]["headCommit"] = {"nodes": [head]}
+
+    pr = adapter(FakeGh(reply)).pull_request(41)
+
+    assert pr.never_started == (900,)
+    assert pr.failed_checks == ()
+
+
+def test_the_pr_query_asks_for_steps_and_workflow_runs_on_the_head_commit_only():
+    history_part, head_part = PULL_REQUEST_QUERY.split("headCommit: commits(last: 1)")
+
+    assert "commits(last: 100)" in history_part
+    assert "steps" not in history_part
+    assert "workflowRun" not in history_part
+    assert "steps(first: 1) { totalCount }" in head_part
+    assert "checkSuite { workflowRun { databaseId } }" in head_part
