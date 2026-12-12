@@ -35,8 +35,9 @@ def changed_lines(base: str, cwd: Path) -> dict[Path, set[int]]:
         changed = lines.setdefault(Path(target[1]), set())
         for start, count in HUNK.findall(chunk):
             start, count = int(start), int(count or 1)
-            # A deletion's hunk starts at the line before it, in the function it left.
-            changed.update(range(start, start + count) if count else {start})
+            # A deletion's hunk starts at the line before it, in the function it left; one at
+            # line 0 left no function. Line 0 stays the new file's "every line".
+            changed.update(range(start, start + count) if count else {start} - {0})
     new = git(cwd, "ls-files", "--others", "--exclude-standard", str(SOURCE))
     for name in new.splitlines():
         lines[Path(name)] = {0}  # every line
@@ -81,7 +82,14 @@ def main(
 
     names = ["*"]
     if args.base:
-        names = scope(args.base, cwd)
+        try:
+            names = scope(args.base, cwd)
+        except subprocess.CalledProcessError:
+            print(
+                f"mutation-test: git found no fork point with {args.base}. Fetch it "
+                "(git fetch origin) or pass a ref that exists."
+            )
+            return 2
         if not names:
             print(f"mutation-test: no function changed since {args.base}, so nothing to mutate.")
             return 0
@@ -99,7 +107,10 @@ def main(
         if not mutants:
             print(f"mutation-test: the functions changed since {args.base} have no mutants.")
             return 0
-        print("mutation-test: mutmut run failed.")
+        print(
+            f"mutation-test: mutmut run failed (exit {code}); its output is above. If it names a "
+            "stale mutants/ directory, delete that and run again."
+        )
         return code
     survivors = [name for name, status in mutants.items() if status in FAILED]
     for name in survivors:

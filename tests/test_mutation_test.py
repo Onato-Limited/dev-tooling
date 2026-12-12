@@ -141,9 +141,27 @@ def test_a_renamed_module_names_each_of_its_functions_under_its_new_name(repo):
     ]
 
 
+def test_a_deleted_first_line_names_nothing(repo):
+    change(repo, "import os\n", "")
+
+    assert scope("main", repo) == []
+
+
 def test_an_unknown_base_fails(repo):
     with pytest.raises(subprocess.CalledProcessError):
         scope("nope", repo)
+
+
+def test_an_unknown_base_fails_the_run_naming_the_ref(repo, capsys):
+    mutmut = Mutmut()
+
+    assert mutation_test.main(["--base", "nope"], run=mutmut, cwd=repo) == 2
+
+    assert mutmut.calls == []
+    assert capsys.readouterr().out == (
+        "mutation-test: git found no fork point with nope. Fetch it (git fetch origin) or pass a "
+        "ref that exists.\n"
+    )
 
 
 def test_a_deleted_file_names_nothing(repo):
@@ -282,7 +300,10 @@ def test_without_a_base_every_function_is_mutated_and_every_survivor_counts(repo
     assert mutation_test.main([], run=mutmut, cwd=repo) == 1
 
     assert mutmut.calls[0] == ["mutmut", "run"]
-    assert capsys.readouterr().out.endswith(
+    assert capsys.readouterr().out == (
+        "# devtool.mod.x_g__mutmut_2\n-a\n+b\n\n"
+        "# devtool.mod.x_g__mutmut_3\n-a\n+b\n\n"
+        "# devtool.mod.x_f__mutmut_1\n-a\n+b\n\n"
         "mutation-test: 3 of 5 mutants survived (survived: a test could tell nothing; "
         "no tests: no test runs the code). Add a test that fails on each, or say in the PR why "
         "none can.\n"
@@ -306,14 +327,25 @@ def test_a_failed_mutmut_run_with_mutants_in_scope_fails_with_its_code(repo, cap
 
     assert mutation_test.main(["--base", "main"], run=mutmut, cwd=repo) == 2
 
-    assert capsys.readouterr().out == "mutation-test: mutmut run failed.\n"
+    assert capsys.readouterr().out == (
+        "mutation-test: mutmut run failed (exit 2); its output is above. If it names a stale "
+        "mutants/ directory, delete that and run again.\n"
+    )
 
 
-def test_help_names_the_command_and_what_base_does(capsys):
+def test_help_names_the_command_and_what_base_does(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "100")
     with pytest.raises(SystemExit):
         mutation_test.main(["--help"])
 
-    out = capsys.readouterr().out
-    assert out.startswith("usage: devtool mutation-test [-h] [--base BASE]\n")
-    assert "Mutation-test the functions changed since --base" in out
-    assert "--base BASE  mutate only the functions changed since this ref\n" in out
+    assert capsys.readouterr().out == (
+        "usage: devtool mutation-test [-h] [--base BASE]\n"
+        "\n"
+        "Mutation-test the functions changed since --base with mutmut, or every function "
+        "without it. Fails\n"
+        "when a mutant survives, after showing each survivor's change.\n"
+        "\n"
+        "options:\n"
+        "  -h, --help   show this help message and exit\n"
+        "  --base BASE  mutate only the functions changed since this ref\n"
+    )
