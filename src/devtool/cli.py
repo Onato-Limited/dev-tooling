@@ -57,12 +57,17 @@ COMMANDS = {
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="devtool")
-    parser.add_argument("--version", action="version", version=f"devtool {version('devtool')}")
+    parser.add_argument("--version", action="version", version=f"devtool {version(__package__)}")
     commands = parser.add_subparsers(dest="command", metavar="command", required=True)
     for name, module in COMMANDS.items():
         # Each command parses its own options, so its --help is its own. argparse.REMAINDER
         # can't be used for that: it drops arguments that start with "-".
-        commands.add_parser(name, add_help=False, help=module.__doc__)
+        commands.add_parser(
+            name,
+            # None turns argparse's own -h off just as False does.
+            add_help=False,  # pragma: no mutate
+            help=module.__doc__,
+        )
     args, rest = parser.parse_known_args(argv)
     # sys.stdin is read here, not as a default argument, so a replaced stdin is the one used.
     return COMMANDS[args.command].main(rest, stdin=sys.stdin)

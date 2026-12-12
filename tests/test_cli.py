@@ -62,3 +62,33 @@ def test_pr_size_runs_on_the_numstat_from_stdin_and_returns_its_exit_code(monkey
 def test_every_command_takes_the_stdin_the_cli_passes(name):
     # The CLI calls each command's main(rest, stdin=sys.stdin).
     inspect.signature(COMMANDS[name].main).bind([], stdin=io.StringIO())
+
+
+def test_help_names_the_program_and_lists_each_command_with_its_summary(capsys):
+    with pytest.raises(SystemExit) as exit_:
+        main(["--help"])
+
+    assert exit_.value.code == 0
+    out = capsys.readouterr().out
+    assert out.startswith("usage: devtool [-h] [--version] command ...\n")
+    # argparse wraps each summary, at a hyphen too, so whitespace is left out of the comparison.
+    flat = "".join(out.split())
+    for name, module in COMMANDS.items():
+        assert name + "".join(module.__doc__.split()) in flat
+
+
+def test_no_command_exits_2_and_asks_for_one(capsys):
+    with pytest.raises(SystemExit) as exit_:
+        main([])
+
+    assert exit_.value.code == 2
+    err = capsys.readouterr().err
+    assert err.endswith("devtool: error: the following arguments are required: command\n")
+
+
+def test_a_commands_help_is_its_own(capsys):
+    with pytest.raises(SystemExit) as exit_:
+        main(["pr-size", "--help"])
+
+    assert exit_.value.code == 0
+    assert capsys.readouterr().out.startswith("usage: devtool pr-size [-h] [--limit LIMIT]")
