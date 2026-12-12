@@ -313,7 +313,7 @@ class ClaudeSession:
             files("devtool")
             .joinpath("ralph_fix_main.md")
             .read_text()
-            .format(check=check.name, run=check.url, pr=check.pr)
+            .format(check=check.name, run=check.url, pr=check.pr, comes_back=comes_back(check))
         )
         return self._off_main(prompt, "fix-main", while_running, "Fix-main session started")
 
@@ -508,6 +508,17 @@ def limit_resets(log: Path, now: datetime) -> float | None:
     hour = int(hour) % 12 + (12 if half == "pm" else 0)
     reset = local.replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0)
     return (reset + timedelta(days=1 if reset <= local else 0)).timestamp()
+
+
+def comes_back(check: RedCheck) -> str:
+    """Whether the blamed PR's work will be done again: its issues are back in Todo."""
+    if not check.issues:
+        return f"PR #{check.pr} closed no issue, so nothing will do its work again."
+    closed = ", ".join(f"#{n}" for n in check.issues)
+    are = "is" if len(check.issues) == 1 else "are"
+    return (
+        f"PR #{check.pr} closed {closed}, which {are} back in Todo, so their work will be redone."
+    )
 
 
 def outcome(text: str) -> Outcome:

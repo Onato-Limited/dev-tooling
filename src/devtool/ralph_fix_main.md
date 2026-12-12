@@ -1,4 +1,4 @@
-`main` is red: its required check `{check}` failed ({run}), and PR #{pr} turned it red. The loop takes no issue until `main` is green again, and that PR's issues are already back in Todo, so its work will be done again.
+`main` is red: its required check `{check}` failed ({run}), and PR #{pr} turned it red. The loop takes no issue until `main` is green again. {comes_back}
 
 You are in a detached worktree of `origin/main`.
 

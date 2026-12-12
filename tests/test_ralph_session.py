@@ -653,10 +653,31 @@ def test_a_fix_main_session_reverts_the_blamed_pr_in_a_detached_worktree_of_main
     assert kwargs["cwd"] == worktree
     assert "`lint`" in args[2]
     assert "https://github.com/o/r/actions/runs/9" in args[2]
-    assert "PR #40" in args[2]
+    assert "and PR #40 turned it red" in args[2]
     assert "{" not in args[2]
     assert (repo / ".ralph" / "logs" / "20261123-010203-fix-main.log").exists()
     assert processes.calls[-1][0] == ["git", "-C", str(repo), "worktree", "remove", str(worktree)]
+
+
+@pytest.mark.parametrize(
+    ("issues", "said"),
+    [
+        (
+            (12, 13),
+            "PR #40 closed #12, #13, which are back in Todo, so their work will be redone.",
+        ),
+        ((12,), "PR #40 closed #12, which is back in Todo, so their work will be redone."),
+        ((), "PR #40 closed no issue, so nothing will do its work again."),
+    ],
+    ids=["closed issues", "closed one", "closed none"],
+)
+def test_the_fix_main_prompt_says_whether_the_blamed_prs_work_comes_back(tmp_path, issues, said):
+    processes = FakeProcesses(result("PR: #70"))
+    _, claude = session(tmp_path, processes)
+
+    claude.fix_main(RedCheck("lint", "https://github.com/o/r/actions/runs/9", 40, issues), nothing)
+
+    assert said in processes.claude()[0][2]
 
 
 def test_a_fix_main_session_without_a_worktree_needs_a_human_and_starts_no_claude(tmp_path):
