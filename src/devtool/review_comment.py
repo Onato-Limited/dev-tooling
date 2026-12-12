@@ -6,15 +6,7 @@ from pathlib import Path
 from typing import TextIO
 
 from devtool.review_skip import marker
-from devtool.review_verdict import VERDICTS, first_model_error, read_json
-
-
-def model_that_ran(execution: Path) -> str | None:
-    messages = read_json(execution)
-    for message in messages if isinstance(messages, list) else []:
-        if isinstance(message, dict) and message.get("subtype") == "init":
-            return message.get("model")
-    return None
+from devtool.review_verdict import VERDICTS, first_model_error, model_that_ran, read_json
 
 
 def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:

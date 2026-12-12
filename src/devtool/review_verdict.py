@@ -26,6 +26,18 @@ def run_result(execution: Path) -> dict | None:
     return results[-1] if results else None
 
 
+def model_that_ran(execution: Path) -> str | None:
+    messages = read_json(execution)
+    for message in messages if isinstance(messages, list) else []:
+        if isinstance(message, dict) and message.get("subtype") == "init":
+            return message.get("model")
+    return None
+
+
+def error_text(result: dict) -> str:
+    return str(result.get("result") or "").strip() or "(the run gave no error text)"
+
+
 def first_model_error(execution: Path | None) -> str | None:
     """Why the review's model failed before the fallback reviewed, from its run's result."""
     if execution is None or not execution.name:
@@ -33,11 +45,9 @@ def first_model_error(execution: Path | None) -> str | None:
     result = run_result(execution)
     if not result or not result.get("is_error"):
         return None
-    messages = read_json(execution) or []
-    init = next((m for m in messages if isinstance(m, dict) and m.get("subtype") == "init"), {})
-    model = f"`{init['model']}`" if init.get("model") else "The review's model"
-    error = str(result.get("result") or "").strip() or "(the run gave no error text)"
-    return f"{model} ended in an error first, so the fallback reviewed: {error}"
+    model = model_that_ran(execution)
+    named = f"`{model}`" if model else "The review's model"
+    return f"{named} ended in an error first, so the fallback reviewed: {error_text(result)}"
 
 
 def is_required(denial: dict) -> bool:
@@ -77,8 +87,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, fix: str = FIX) -> int:
         return 1
     if result.get("is_error"):
         # claude-code-action hides Claude's output, so this is the only place the cause shows.
-        error = str(result.get("result") or "").strip() or "(the run gave no error text)"
-        print(f"Review: the Claude run ended in an error: {error}")
+        print(f"Review: the Claude run ended in an error: {error_text(result)}")
         print(
             "  Fix the cause it names (the model, effort or CLAUDE_CODE_OAUTH_TOKEN the workflow "
             "was given), then re-run the review job."
