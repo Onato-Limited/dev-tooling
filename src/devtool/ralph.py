@@ -85,6 +85,23 @@ class Improvement:
 RED_MAIN = "NEEDS_HUMAN: main is red"
 
 
+@dataclass(frozen=True)
+class RedCheck:
+    """A required check that is red on main, its newest run, and the PR whose merge turned it
+    red with the issues that PR closed. `pr` is None when main's latest commits don't show it."""
+
+    name: str
+    url: str
+    pr: int | None
+    issues: tuple[int, ...] = ()
+
+    def __str__(self) -> str:
+        if self.pr is None:
+            return f"`{self.name}` ({self.url}), with no PR to blame"
+        closes = f" (closes {', '.join(f'#{n}' for n in self.issues)})" if self.issues else ""
+        return f"`{self.name}` ({self.url}), turned red by PR #{self.pr}{closes}"
+
+
 class GitHubError(Exception):
     """A GitHub call failed; the message names the command and its error."""
 
@@ -100,6 +117,7 @@ class GitHub(ReadsBoard, Protocol):
     def issue_prs(self, issue: int) -> tuple[int, ...]: ...  # those open PRs, by number
     def is_open(self, issue: int) -> bool: ...
     def set_status(self, issue: int, status: str) -> None: ...
+    def reopen(self, issue: int) -> None: ...
     def comment(self, issue: int, body: str) -> str: ...  # the comment's URL
     def plan_approved(self, parent: int) -> bool: ...  # the owner added plan-approved last
     def approved(self, pr: int) -> bool: ...  # the owner's latest deciding review approves
@@ -125,6 +143,8 @@ class Session(Protocol):
     def in_use(self, issue: int) -> str | None: ...  # what is working in its worktree, if any
     def update(self, pr: PullRequest) -> str | None: ...  # merges main in; what failed
     def improve(self, prs: tuple[int, ...], while_running: Callable[[], None]) -> Improvement: ...
+    # Reverts the PR `check` blames, as a PR of its own, or fixes it forward.
+    def fix_main(self, check: RedCheck, while_running: Callable[[], None]) -> Improvement: ...
 
 
 class Devices(Protocol):

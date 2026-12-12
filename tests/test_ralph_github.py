@@ -13,8 +13,9 @@ from devtool.ralph import (
     GitHubError,
     Issue,
     PullRequest,
+    RedCheck,
 )
-from devtool.ralph_github import GitHubAdapter, RedCheck, gh_runner
+from devtool.ralph_github import GitHubAdapter, gh_runner
 
 
 class FakeGh:
@@ -582,6 +583,14 @@ def test_whether_an_issue_is_open_comes_from_its_state(state, is_open):
     assert gh.calls == [
         (["issue", "view", "120", "-R", "owner/repo", "--json", "state", "--jq", ".state"], None)
     ]
+
+
+def test_reopen_reopens_the_issue():
+    gh = FakeGh("")
+
+    adapter(gh).reopen(12)
+
+    assert gh.calls == [(["issue", "reopen", "12", "-R", "owner/repo"], None)]
 
 
 def test_comment_posts_the_body_on_the_issue_under_the_agent_marker():

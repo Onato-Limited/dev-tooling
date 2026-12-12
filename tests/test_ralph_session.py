@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from devtool.ralph import POLL_SECONDS, Improvement, Issue, Outcome, branch_name
+from devtool.ralph import POLL_SECONDS, Improvement, Issue, Outcome, RedCheck, branch_name
 from devtool.ralph_session import Bot, ClaudeSession
 from devtool.ralph_token import TokenError
 
@@ -632,6 +632,103 @@ def test_the_improver_reviews_the_merged_prs_in_a_detached_worktree_of_main_then
     assert kwargs["cwd"] == worktree
     assert (repo / ".ralph" / "logs" / "20261123-010203-improve.log").exists()
     assert processes.calls[-1][0] == ["git", "-C", str(repo), "worktree", "remove", str(worktree)]
+
+
+LINT = RedCheck("lint", "https://github.com/o/r/actions/runs/9", 40, (12,))
+
+
+def test_a_fix_main_session_reverts_the_blamed_pr_in_a_detached_worktree_of_main(tmp_path):
+    processes = FakeProcesses(result("Reverted it.\nPR: #70\n"))
+    repo, claude = session(tmp_path, processes)
+
+    fixed = claude.fix_main(LINT, nothing)
+
+    worktree = tmp_path / "checkout-fix-main-20261123-010203"
+    assert fixed == Improvement(prs=(70,))
+    assert [args for args, _ in processes.calls[:2]] == [
+        ["git", "-C", str(repo), "fetch", "origin"],
+        ["git", "-C", str(repo), "worktree", "add", str(worktree), "--detach", "origin/main"],
+    ]
+    args, kwargs = processes.claude()
+    assert kwargs["cwd"] == worktree
+    assert "`lint`" in args[2]
+    assert "https://github.com/o/r/actions/runs/9" in args[2]
+    assert "PR #40" in args[2]
+    assert "{" not in args[2]
+    assert (repo / ".ralph" / "logs" / "20261123-010203-fix-main.log").exists()
+    assert processes.calls[-1][0] == ["git", "-C", str(repo), "worktree", "remove", str(worktree)]
+
+
+def test_a_fix_main_session_without_a_worktree_needs_a_human_and_starts_no_claude(tmp_path):
+    processes = FakeProcesses(result("PR: #70"))
+    processes.fails = {"fetch": subprocess.CompletedProcess([], 128, "", "fatal: offline\n")}
+    _, claude = session(tmp_path, processes)
+
+    assert claude.fix_main(LINT, nothing) == Improvement(
+        needs_human="git fetch origin failed: fatal: offline"
+    )
+    assert [args[0] for args, _ in processes.calls] == ["git"]
+
+
+def test_a_fix_main_session_that_needs_the_owner_says_why(tmp_path):
+    processes = FakeProcesses(result("NEEDS_HUMAN: the revert's own checks fail\n"))
+    _, claude = session(tmp_path, processes)
+
+    assert claude.fix_main(LINT, nothing) == Improvement(needs_human="the revert's own checks fail")
+
+
+def test_a_fix_main_session_that_ends_without_a_result_points_at_its_log(tmp_path):
+    repo, claude = session(tmp_path, FakeProcesses({"type": "system"}, exit=1))
+
+    log = repo / ".ralph" / "logs" / "20261123-010203-fix-main.log"
+    assert claude.fix_main(LINT, nothing) == Improvement(
+        needs_human=f"the session ended without a result; see {log}"
+    )
+
+
+@pytest.mark.parametrize("kind", ["improve", "fix-main"])
+def test_a_session_off_main_calls_while_running_every_poll(tmp_path, kind):
+    processes = FakeProcesses(result("PR: #70"), polls=2)
+    _, claude = session(tmp_path, processes)
+    calls = []
+    running = lambda: calls.append(len(processes.waits))  # noqa: E731
+
+    claude.improve((60,), running) if kind == "improve" else claude.fix_main(LINT, running)
+
+    assert calls == [1, 2]
+
+
+def test_the_fix_main_sessions_start_line_names_its_log_and_worktree(tmp_path):
+    repo, claude = session(tmp_path, FakeProcesses(result("PR: #70")))
+    said = []
+    claude = replace(claude, say=said.append)
+
+    claude.fix_main(LINT, nothing)
+
+    assert said == [
+        "Fix-main session started\n"
+        f"log {repo}/.ralph/logs/20261123-010203-fix-main.log,"
+        f" worktree {tmp_path}/checkout-fix-main-20261123-010203"
+    ]
+
+
+def test_a_fix_main_worktree_left_by_a_session_without_a_result_is_reported(tmp_path):
+    processes = FakeProcesses({"type": "system"}, exit=1)
+    processes.fails = {"worktree remove": subprocess.CompletedProcess([], 128, "", "fatal: busy\n")}
+    repo, claude = session(tmp_path, processes)
+
+    log = repo / ".ralph" / "logs" / "20261123-010203-fix-main.log"
+    assert claude.fix_main(LINT, nothing) == Improvement(
+        needs_human=f"the session ended without a result; see {log}",
+        left_in_place="git worktree remove failed: fatal: busy",
+    )
+
+
+def test_the_fix_main_prompt_reverts_as_a_pr_of_its_own_and_fixes_forward_only_when_obvious():
+    prompt = files("devtool").joinpath("ralph_fix_main.md").read_text()
+
+    for promise in ("git revert", 'Revert "', "PR: #", "one or two"):
+        assert promise in prompt
 
 
 def test_an_improver_without_a_worktree_needs_a_human_and_starts_no_claude(tmp_path):
