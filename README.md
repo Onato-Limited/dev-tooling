@@ -190,6 +190,7 @@ bypasses a check or gate:
 - It can only refuse. An error, a timeout, no token or an unreadable answer each mean an owner
   must approve, and the check says which one happened. An owner's approval passes the check as
   before.
+- The check's outcome, with the assessor's reason, also goes to the job's step summary.
 - Pass the token, as you do for the review: `secrets: inherit`, or
   `secrets: { CLAUDE_CODE_OAUTH_TOKEN: ... }`, to `pr-policy.yml` or `pr-approval.yml`. Claude
   Code is installed only when the base has a `.github/owner-gate`.

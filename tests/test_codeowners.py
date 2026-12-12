@@ -429,3 +429,16 @@ def test_a_file_the_base_review_md_includes_is_owner_only_and_the_heads_includes
 
     assert code == 0
     assert len(claude.prompts) == 1
+
+
+def test_the_outcome_goes_to_the_step_summary_too(tmp_path, monkeypatch, capsys):
+    summary = tmp_path / "summary.md"
+    summary.write_text("earlier step\n")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    code, _ = gated(tmp_path, monkeypatch, f"{CI}\n")
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert out.endswith("The assessor found nothing that weakens a check: It adds a lint step.\n")
+    assert summary.read_text() == "earlier step\n```\n" + out + "```\n"
