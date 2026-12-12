@@ -1249,8 +1249,8 @@ def test_an_approval_whose_re_runs_outlast_the_hour_is_reported_as_approved():
 
     assert "Still without your approval" not in stop
     assert (
-        "Approved, but its checks hadn't settled when the wait ran out: PR #12. Once they "
-        "pass, move the issue back to Todo." in stop
+        "Approved, but its checks hadn't settled when the wait ran out: PR #12. Move the issue "
+        "back to Todo, and its session fixes or re-runs them." in stop.splitlines()
     )
 
 

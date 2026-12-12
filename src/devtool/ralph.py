@@ -1066,8 +1066,8 @@ class _Loop:
         if sessions := [n for n in self.unsettled if n not in self.handed_over]:
             prs = ", ".join(f"PR #{n}" for n in sessions)
             lines.append(
-                f"Approved, but its checks hadn't settled when the wait ran out: {prs}. Once they "
-                "pass, move the issue back to Todo."
+                f"Approved, but its checks hadn't settled when the wait ran out: {prs}. Move the "
+                "issue back to Todo, and its session fixes or re-runs them."
             )
         if improver := [n for n in self.unsettled if n in self.handed_over]:
             prs = ", ".join(f"PR #{n}" for n in improver)

@@ -78,8 +78,8 @@ def test_the_stop_message_lists_every_section_with_each_entry():
         "merges.",
         "Still without your answer: PR #64, PR #65. Comment on it, and the loop's next start "
         "resumes its session.",
-        "Approved, but its checks hadn't settled when the wait ran out: PR #68, PR #69. Once "
-        "they pass, move the issue back to Todo.",
+        "Approved, but its checks hadn't settled when the wait ran out: PR #68, PR #69. Move "
+        "the issue back to Todo, and its session fixes or re-runs them.",
         "Approved, but its checks hadn't settled when the wait ran out: PR #66, PR #67, the "
         "improver's. Once they pass, it merges.",
         "Improver PRs: PR #80, PR #81",
