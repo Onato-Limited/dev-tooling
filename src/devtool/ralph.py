@@ -987,8 +987,7 @@ class _Loop:
 
     def await_approval(self, issue: int, outcome: Outcome) -> None:
         """A stop asking the owner to approve the session's own PR: the loop watches for it."""
-        # No stop at all matches the pattern no more than any other text that isn't one does.
-        stop = APPROVAL_STOP.match(outcome.needs_human or "")  # pragma: no mutate
+        stop = outcome.needs_human and APPROVAL_STOP.match(outcome.needs_human)
         if not stop or int(stop[1]) != outcome.pr:
             return
         # A stop while the approval that took it back still stands means the loop and the check
