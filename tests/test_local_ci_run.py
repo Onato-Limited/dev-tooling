@@ -1829,3 +1829,29 @@ def test_codeowners_runs_the_base_owner_gate_at_the_prs_head(caller, tmp_path, c
 
     assert "call / codeowners: pass\n" in capsys.readouterr().out
     assert len(prompts) == 1 and "+the PR" in prompts[0]
+
+
+MUTATION_CALLER = (
+    "on: [pull_request]\njobs:\n  mutation:\n"
+    "    uses: Onato-Limited/dev-tooling/.github/workflows/mutation-test.yml@v2\n"
+    "    with:\n      runs-on: macos-latest\n      setup: make tools\n"
+)
+
+
+@pytest.mark.parametrize(("exit_code", "result"), [(0, "pass"), (1, "fail")])
+def test_mutation_test_runs_the_prs_make_target_with_its_base_and_no_github_token(
+    caller, tmp_path, capsys, monkeypatch, exit_code, result
+):
+    monkeypatch.setenv("GH_TOKEN", "ghs_secret")
+    makefile = f'mutation-test:\n\t@echo "base=$(BASE) token=$$GH_TOKEN"\n\t@exit {exit_code}\n'
+    files = checks("", "mutation / mutation-test\n") | {
+        ".github/workflows/m.yml": MUTATION_CALLER,
+        "Makefile": makefile,
+    }
+
+    run_local_ci(caller(files), tmp_path)
+
+    assert f"mutation / mutation-test: {result}\n" in capsys.readouterr().out
+    if exit_code:
+        log = (tmp_path / "logs" / "7" / "mutation-mutation-test.log").read_text()
+        assert log.startswith("base=origin/main token=\n")

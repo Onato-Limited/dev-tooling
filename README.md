@@ -549,6 +549,86 @@ app needs read and write access to contents, pull requests and issues. Add `allo
 <app_slug>` to your [Claude review](#claude-review) caller, as for any PR the app opens.
 `devtool blame-ignore-revs` without `--publish` only updates the file, to run by hand.
 
+## Mutation testing
+
+`mutation-test.yml` runs your project's `make mutation-test`, which checks that the tests would
+catch a bug: it changes the code in small ways (mutants) and fails when the tests still pass.
+
+```yaml
+on:
+  pull_request:
+  schedule:
+    - cron: "23 2 * * 0"
+  workflow_dispatch:
+jobs:
+  mutation-test:
+    uses: Onato-Limited/dev-tooling/.github/workflows/mutation-test.yml@v2
+    permissions:
+      contents: read
+      issues: write           # the issue a failed whole-project run opens
+    with:
+      runs-on: macos-latest   # default ubuntu-latest
+      timeout-minutes: 120    # default 60
+      setup: make bootstrap   # the default: installs what the target needs
+```
+
+On a PR it runs `make mutation-test BASE=origin/<base>`, so only what the PR changed is mutated.
+Any other run passes no `BASE` and mutates everything, which can take hours, so run it on a
+schedule. A failure there opens one issue labelled `mutation-test`, or comments on the one that
+is open, and a later passing run closes it. Add the job's name to `.github/required-checks` only
+if a PR's run is quick enough to wait for.
+
+**The target's contract.**
+
+- With `BASE=<ref>`, mutate only what changed since the branch left `<ref>`; without it, mutate
+  everything.
+- Exit non-zero when a mutant survives, after printing each survivor's file and change.
+- Pass when the change has nothing to mutate.
+
+For example:
+
+```make
+# Python, with mutmut: dev-tooling's own target
+mutation-test:
+	uv run devtool mutation-test $(if $(BASE),--base $(BASE))
+
+# Rust, with cargo-mutants, which exits non-zero when a mutant is missed
+mutation-test:
+	$(if $(BASE),git diff $(BASE)...HEAD > mutants.diff && cargo mutants --in-diff mutants.diff,cargo mutants)
+```
+
+For Swift, [Muter](https://github.com/muter-mutation-testing/muter) takes the changed files with
+`--files-to-mutate`. Its docs don't say that it exits non-zero when a mutant survives, so the
+target reads its Stryker-format report and fails on each `Survived` or `NoCoverage` mutant:
+
+```make
+mutation-test:
+	scripts/mutation-test.sh $(BASE)
+```
+
+```sh
+#!/bin/sh
+# make mutation-test with Muter: $1 is the base ref, or nothing to mutate everything.
+set -e
+if [ -n "$1" ]; then
+  files=$(git diff --name-only --diff-filter=AM "$1"...HEAD -- '*.swift' | paste -sd, -)
+  if [ -z "$files" ]; then echo "No Swift file changed since $1, so nothing to mutate."; exit 0; fi
+  set -- --files-to-mutate "$files"
+fi
+muter run --format stryker --output muter-report.json "$@"
+jq -r '.files | to_entries[] | .key as $file | .value.mutants[]
+  | select(.status == "Survived" or .status == "NoCoverage")
+  | "\($file):\(.location.start.line): \(.mutatorName) \(.status)"' muter-report.json > survivors.txt
+cat survivors.txt
+test ! -s survivors.txt
+```
+
+`devtool mutation-test` is the Python runner: it maps the diff to mutmut's names for the changed
+functions (see [Develop](#develop)).
+
+[Local CI](#local-ci) runs a required mutation-test check itself: `make mutation-test` with
+`BASE` set to the PR's base, in the PR's tree, on your machine's toolchain (`setup` isn't run).
+
 ## Local CI
 
 When Actions can't run a PR's checks, for example because a private repo's minutes are used up,
@@ -590,7 +670,8 @@ the jobs that couldn't start as failed. A failed check's whole log is kept under
 
 **What it runs.** A check from one of dev-tooling's workflows (pr-policy, pr-approval, the Claude
 review, review-threads) runs the same devtool command its job runs, with the inputs your call
-passes. The review runs `claude -p` locally on your sign-in, with the call's `model`, falling back
+passes. One from mutation-test runs your `make mutation-test`, with `BASE` set to the PR's base.
+The review runs `claude -p` locally on your sign-in, with the call's `model`, falling back
 to `fallback-model` as the workflow does. Every other required check runs only what
 `.github/local-ci.toml` on the base branch gives it, one shell command each:
 
