@@ -2544,3 +2544,19 @@ def test_a_revert_opened_late_in_another_prs_wait_gets_its_own_hour():
     assert len(session.fixed_main) == 1
     assert clock.now >= 3000 + 3600
     assert "auto-merge still pending after 60 minutes: PR #70" in stop
+
+
+def test_the_notifier_names_every_fix_pr_and_every_issue_back_in_todo():
+    done = [Issue(n, "Done", is_open=False) for n in (12, 13)]
+    github = FakeGitHub([Issue(7, TODO), *done])
+    github.red = [RedCheck("lint", RUN_5, 40, (12, 13))]
+    session = FakeSession(github, {7: merged_run(41), 12: merged_run(42), 13: merged_run(43)})
+    session.fix = Improvement(prs=(70, 71))
+    notes = []
+
+    loop(github, session, notes=notes)
+
+    assert (
+        "Ralph loop: main's `lint` is red since PR #40: PR #70, PR #71 reverts or fixes it, "
+        "and #12, #13 are back in Todo."
+    ) in notes
