@@ -14,7 +14,7 @@ from devtool.ralph import (
     Issue,
     PullRequest,
 )
-from devtool.ralph_github import GitHubAdapter, gh_runner
+from devtool.ralph_github import GitHubAdapter, RedCheck, gh_runner
 
 
 class FakeGh:
@@ -672,6 +672,7 @@ def main_history(*commits):
     for i, node in enumerate(nodes):
         node["comments"] = {"nodes": []}
         node["oid"] = main_sha(i)
+        node["associatedPullRequests"] = {"nodes": []}
     return {"repository": {"defaultBranchRef": {"target": {"history": {"nodes": nodes}}}}}
 
 
@@ -1085,7 +1086,7 @@ def test_the_unaudited_merges_are_mains_refused_audits_back_to_a_real_result(his
 
 
 REQUIRED = "# checks\nlint\npolicy / size\n"
-LINT_RED = "`lint` (https://github.com/owner/repo/actions/runs/9)"
+LINT_RED = "`lint` (https://github.com/owner/repo/actions/runs/9), with no PR to blame"
 
 
 @pytest.mark.parametrize(
@@ -1102,7 +1103,8 @@ LINT_RED = "`lint` (https://github.com/owner/repo/actions/runs/9)"
                     audit_run("FAILURE", name="policy / size", run_id=10),
                 ]
             ],
-            LINT_RED + ", `policy / size` (https://github.com/owner/repo/actions/runs/10)",
+            LINT_RED + ", `policy / size` (https://github.com/owner/repo/actions/runs/10), "
+            "with no PR to blame",
         ),
         (
             [
@@ -1143,6 +1145,89 @@ def test_main_is_red_when_a_required_checks_newest_completed_run_failed(history,
         "-H",
         "Accept: application/vnd.github.raw",
     ]
+
+
+def merged_by(history, i, pr, *issues):
+    """`history` with commit `i` merged by PR `pr`, which closed `issues`."""
+    nodes = history["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]
+    closes = {"nodes": [{"number": n} for n in issues]}
+    nodes[i]["associatedPullRequests"] = {
+        "nodes": [{"number": pr, "closingIssuesReferences": closes}]
+    }
+    return history
+
+
+LINT = "https://github.com/owner/repo/actions/runs/9"
+
+
+@pytest.mark.parametrize(
+    ("history", "blamed"),
+    [
+        (
+            merged_by(
+                main_history(
+                    [audit_run("FAILURE", name="lint")], [audit_run("SUCCESS", name="lint")]
+                ),
+                0,
+                40,
+                12,
+            ),
+            RedCheck("lint", LINT, 40, (12,)),
+        ),
+        (
+            merged_by(
+                main_history(
+                    [audit_run("FAILURE", name="lint")],
+                    None,
+                    [audit_run("FAILURE", name="lint")],
+                    [audit_run("FAILURE", name="lint", steps=0)],
+                    [audit_run("FAILURE", name="lint")],
+                    [audit_run("CANCELLED", name="lint")],
+                    [audit_run("SUCCESS", name="lint")],
+                    [audit_run("FAILURE", name="lint")],
+                ),
+                4,
+                38,
+            ),
+            RedCheck("lint", LINT, 38, ()),
+        ),
+        (
+            merged_by(main_history([audit_run("FAILURE", name="lint")]), 0, 40, 12),
+            RedCheck("lint", LINT, None),
+        ),
+        (
+            main_history([audit_run("FAILURE", name="lint")], [audit_run("SUCCESS", name="lint")]),
+            RedCheck("lint", LINT, None),
+        ),
+    ],
+    ids=[
+        "red since one commit",
+        "the oldest of a red streak",
+        "no green run in the commits read",
+        "a commit with no PR",
+    ],
+)
+def test_a_red_check_blames_the_pr_that_merged_the_oldest_commit_of_its_red_streak(history, blamed):
+    gh = FakeGh(REQUIRED, history)
+
+    assert adapter(gh).red_checks() == [blamed]
+    assert "associatedPullRequests" in sent_query(gh.calls[1])
+
+
+@pytest.mark.parametrize(
+    ("check", "text"),
+    [
+        (
+            RedCheck("lint", LINT, 40, (12, 13)),
+            f"`lint` ({LINT}), turned red by PR #40 (closes #12, #13)",
+        ),
+        (RedCheck("lint", LINT, 40), f"`lint` ({LINT}), turned red by PR #40"),
+        (RedCheck("lint", LINT, None), f"`lint` ({LINT}), with no PR to blame"),
+    ],
+    ids=["with issues", "closing none", "no PR"],
+)
+def test_red_main_names_each_red_check_with_the_pr_it_blames(check, text):
+    assert str(check) == text
 
 
 def test_a_repo_without_required_checks_has_no_red_main():

@@ -804,7 +804,10 @@ out, it takes no more issues and starts no improver. A cancelled run doesn't cou
 before it decides. A newest run Actions refused before any step means Actions no longer checks
 `main` (`--local-ci` checks each PR instead), so an older red run doesn't hold. Its open PRs still
 get their hour to merge, and then it stops with `NEEDS_HUMAN: main is red: …`, naming each red
-check and its run. Revert or fix the PR that broke `main`, then start the loop again.
+check, its run, and the PR that turned it red with the issues that PR closed: the PR that merged
+the oldest commit of the check's red streak, back to its last green run. When main's last 20
+commits show no green run of it, or that commit came from no PR, it says there is no PR to blame.
+Revert or fix the PR that broke `main`, then start the loop again.
 
 After every pass the loop removes the worktree and branch of each closed issue, however its PR
 merged: by you, by auto-merge while the loop was stopped, or in another run. It keeps the
