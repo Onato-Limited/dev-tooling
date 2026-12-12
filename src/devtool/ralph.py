@@ -1,6 +1,5 @@
 """Ralph loop: works through a milestone's issues, one fresh session per issue."""
 
-import itertools
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -345,24 +344,28 @@ class _Loop:
         if hold := self.audit_hold():
             return f"Ralph loop stopped: NEEDS_HUMAN: {hold}."
         self.approve_drafts()
-        for passes in itertools.count():
-            issues = self.reopen_reverted(self.github.milestone_issues(self.milestone))
-            self.move_closed_to_done(issues)
-            issues = self.take_up_unplaced(self.release_in_review(issues))
-            # Whatever moved a card out of In review, the owner by hand included, its PRs
-            # no longer wait for an answer.
-            in_review = {i.number for i in issues if i.is_open and i.status == IN_REVIEW}
-            self.asked = {pr: n for pr, n in self.asked.items() if n in in_review}
-            # Those an earlier run left there too: the owner may have answered while it was stopped.
-            self.watched = {pr: n for n in sorted(in_review) for pr in self.github.issue_prs(n)}
-            issue = self.next_open(issues)
-            if passes == 0:
-                self.say_start(issues, issue)
+        issues, issue = self.read_board()
+        self.say_start(issues, issue)
+        while True:
             stop = self.step(issue)
             self.prune_devices()
             self.prune_worktrees()
             if stop is not None:
                 return self.stop_message(stop.headline)
+            _, issue = self.read_board()
+
+    def read_board(self) -> tuple[list[Issue], Issue | None]:
+        """The milestone's issues, with the board brought in line, and the next one to take."""
+        issues = self.reopen_reverted(self.github.milestone_issues(self.milestone))
+        self.move_closed_to_done(issues)
+        issues = self.take_up_unplaced(self.release_in_review(issues))
+        # Whatever moved a card out of In review, the owner by hand included, its PRs
+        # no longer wait for an answer.
+        in_review = {i.number for i in issues if i.is_open and i.status == IN_REVIEW}
+        self.asked = {pr: n for pr, n in self.asked.items() if n in in_review}
+        # Those an earlier run left there too: the owner may have answered while it was stopped.
+        self.watched = {pr: n for n in sorted(in_review) for pr in self.github.issue_prs(n)}
+        return issues, self.next_open(issues)
 
     def done_in(self, issue: int) -> str:
         minutes = int(self.clock() - self.started_at[issue]) // 60
