@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from devtool import local_ci_run
+from devtool.local_ci_review import post_inline
 from devtool.local_ci_run import (
     GITLEAKS_FLAGS,
     OWNERS_DIFF,
@@ -1121,6 +1122,13 @@ def test_an_unreadable_inline_says_to_run_again_and_not_to_give_access(
     assert run_local_ci(caller(reviewed()), tmp_path) == 1
     assert UNREADABLE in review_log(tmp_path)
     assert ACCESS not in review_log(tmp_path)
+
+
+def test_an_inline_that_isnt_a_list_fails_with_its_step_and_nothing_else(capsys):
+    assert post_inline(None, "pr.txt:1") == 1
+    assert capsys.readouterr().out == (
+        "Review: the review's `inline` isn't a list of comments.\n" + UNREADABLE
+    )
 
 
 def test_after_a_refused_comment_and_a_malformed_entry_the_next_ones_are_still_posted(
