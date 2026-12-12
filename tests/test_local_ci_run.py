@@ -1120,8 +1120,9 @@ def test_an_unreadable_inline_says_to_run_again_and_not_to_give_access(
     claude(APPROVED | {"inline": inline})
 
     assert run_local_ci(caller(reviewed()), tmp_path) == 1
-    assert UNREADABLE in review_log(tmp_path)
-    assert ACCESS not in review_log(tmp_path)
+    log = review_log(tmp_path)
+    assert log.endswith(UNREADABLE)
+    assert ACCESS not in log
 
 
 def test_an_inline_that_isnt_a_list_fails_with_its_step_and_nothing_else(capsys):
