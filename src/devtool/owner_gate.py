@@ -74,8 +74,11 @@ def command(model: str | None) -> list[str]:
 
 def verdict(stdout: str) -> tuple[str, str] | None:
     try:
-        found = json.loads(stdout).get("structured_output") or {}
+        result = json.loads(stdout)
     except ValueError:
+        return None
+    found = result.get("structured_output") if isinstance(result, dict) else None
+    if not isinstance(found, dict):
         return None
     if found.get("verdict") in VERDICTS and isinstance(found.get("reason"), str):
         return found["verdict"], found["reason"]

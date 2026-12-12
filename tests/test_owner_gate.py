@@ -146,6 +146,9 @@ def test_an_unreadable_answer_means_the_owner_is_needed():
         "not json",
         json.dumps({"type": "result"}),
         json.dumps({"type": "result", "structured_output": {"verdict": "fine", "reason": "x"}}),
+        "[]",
+        "null",
+        json.dumps({"type": "result", "structured_output": ["low-risk"]}),
     ):
         assert assess(DIFF, Claude(done(stdout)), model="m", fallback=None) == (
             "needs-owner",
@@ -160,3 +163,11 @@ def test_a_claude_that_cant_start_means_the_owner_is_needed():
         "needs-owner",
         "The assessor couldn't start: [Errno 2] No such file or directory: 'claude'",
     )
+
+
+def test_with_no_model_set_claude_runs_once_on_its_default():
+    claude = Claude(answer("low-risk", "fine"))
+
+    assert assess(DIFF, claude, model=None, fallback=None) == ("low-risk", "fine")
+    assert len(claude.calls) == 1
+    assert "--model" not in claude.calls[0][0]
