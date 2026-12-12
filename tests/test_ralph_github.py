@@ -24,7 +24,7 @@ class FakeGh:
         self.replies = list(replies)
         self.calls = []
 
-    def __call__(self, args, stdin=None):
+    def __call__(self, args, stdin):  # as `gh_runner`'s run: every caller passes it
         self.calls.append((args, stdin))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
@@ -1212,6 +1212,7 @@ def test_a_red_check_blames_the_pr_that_merged_the_oldest_commit_of_its_red_stre
 
     assert adapter(gh).red_checks() == [blamed]
     assert "associatedPullRequests" in sent_query(gh.calls[1])
+    assert sent_variables(gh.calls[1]) == ["owner=owner", "repo=repo"]
 
 
 @pytest.mark.parametrize(
