@@ -196,7 +196,7 @@ def stuck_reason(outcome: Outcome, pr: PullRequest | None) -> str | None:
 
 def only_approval_fails(pr: PullRequest) -> bool:
     """Every failed check is one only a person's approving review passes."""
-    names = [name.rsplit("/", 1)[-1].strip() for name in pr.failed_checks]
+    names = [name.rpartition("/")[2].strip() for name in pr.failed_checks]
     return bool(names) and all(name in APPROVAL_CHECKS for name in names)
 
 
@@ -987,7 +987,8 @@ class _Loop:
 
     def await_approval(self, issue: int, outcome: Outcome) -> None:
         """A stop asking the owner to approve the session's own PR: the loop watches for it."""
-        stop = APPROVAL_STOP.match(outcome.needs_human or "")
+        # No stop at all matches the pattern no more than any other text that isn't one does.
+        stop = APPROVAL_STOP.match(outcome.needs_human or "")  # pragma: no mutate
         if not stop or int(stop[1]) != outcome.pr:
             return
         # A stop while the approval that took it back still stands means the loop and the check
