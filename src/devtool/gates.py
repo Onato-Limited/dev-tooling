@@ -1,3 +1,4 @@
+import re
 from fnmatch import fnmatchcase
 
 
@@ -63,3 +64,30 @@ def paths(listing: str) -> list[str]:
     """The paths in `git diff -z --name-only` output, which never quotes one. Newline-separated
     input is read too."""
     return [path for path in listing.split("\0" if "\0" in listing else "\n") if path]
+
+
+def codeowners_matcher(pattern: str) -> re.Pattern[str]:
+    """GitHub's reading of a CODEOWNERS pattern, which differs from gitignore's.
+
+    A leading or inner `/` anchors it to the root. `*` stops at `/` and `**` doesn't. A pattern
+    names a file or a directory, and covers the directory's contents with or without a trailing
+    `/`, except that `docs/*` covers only files directly in `docs/`.
+    """
+    body = pattern.strip("/")
+    anchored = pattern.startswith("/") or "/" in body
+    regex = ""
+    for token in re.split(r"(/\*\*/|\*\*/|/\*\*|\*\*|\*|\?)", body):
+        regex += {
+            "/**/": "/(?:.*/)?",
+            "**/": "(?:.*/)?",
+            "/**": "/.*",
+            "**": ".*",
+            "*": "[^/]*",
+            "?": "[^/]",
+        }.get(token, re.escape(token))
+    last = body.rsplit("/", 1)[-1]
+    if pattern.endswith("/"):
+        regex += "/.*"
+    elif last != "*":
+        regex += "(?:/.*)?"
+    return re.compile(("" if anchored else "(?:.*/)?") + regex)
