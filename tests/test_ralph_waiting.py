@@ -6,6 +6,7 @@ from devtool.ralph import (
     CHECKS_PASSED,
     DONE,
     RERUN_GRACE,
+    TODO,
     Issue,
     PullRequest,
     Stop,
@@ -176,16 +177,23 @@ def test_runs_only_the_approval_passes_are_re_run_once():
 
 
 def test_a_re_run_github_refuses_falls_back_to_a_resumed_session():
-    github = FakeGitHub([])
+    github = FakeGitHub([Issue(5, "In review")])
     github.rerun_refusals = ["the app has no Actions permission"]
+    github.prs[50] = PullRequest(
+        number=50, checks=CHECKS_FAILED, failed_checks=SIZE_RED, approval_runs=(901,)
+    )
+    github.reviewed = {50}
     said = []
     loop = a_loop(github, said)
+    loop.awaiting = {50: 5}
     loop.clock.now = 100.0 + RERUN_GRACE
     loop.red_since_approval = {50: 100.0}
-    red = PullRequest(number=50, checks=CHECKS_FAILED, failed_checks=SIZE_RED, approval_runs=(901,))
 
-    assert loop.reruns_running(red) is False
+    assert loop.take_back_approved() is True
+
     assert "PR #50: run 901 can't be re-run: the app has no Actions permission" in said
+    assert (5, TODO) in github.moves
+    assert loop.awaiting == {}
 
 
 def test_any_other_red_check_falls_back_with_no_re_run():
