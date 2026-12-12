@@ -344,26 +344,28 @@ class _Loop:
         if hold := self.audit_hold():
             return f"Ralph loop stopped: NEEDS_HUMAN: {hold}."
         self.approve_drafts()
-        started = False
+        issues, issue = self.read_board()
+        self.say_start(issues, issue)
         while True:
-            issues = self.reopen_reverted(self.github.milestone_issues(self.milestone))
-            self.move_closed_to_done(issues)
-            issues = self.take_up_unplaced(self.release_in_review(issues))
-            # Whatever moved a card out of In review, the owner by hand included, its PRs
-            # no longer wait for an answer.
-            in_review = {i.number for i in issues if i.is_open and i.status == IN_REVIEW}
-            self.asked = {pr: n for pr, n in self.asked.items() if n in in_review}
-            # Those an earlier run left there too: the owner may have answered while it was stopped.
-            self.watched = {pr: n for n in sorted(in_review) for pr in self.github.issue_prs(n)}
-            issue = self.next_open(issues)
-            if not started:
-                started = True
-                self.say_start(issues, issue)
             stop = self.step(issue)
             self.prune_devices()
             self.prune_worktrees()
             if stop is not None:
                 return self.stop_message(stop.headline)
+            _, issue = self.read_board()
+
+    def read_board(self) -> tuple[list[Issue], Issue | None]:
+        """The milestone's issues, with the board brought in line, and the next one to take."""
+        issues = self.reopen_reverted(self.github.milestone_issues(self.milestone))
+        self.move_closed_to_done(issues)
+        issues = self.take_up_unplaced(self.release_in_review(issues))
+        # Whatever moved a card out of In review, the owner by hand included, its PRs
+        # no longer wait for an answer.
+        in_review = {i.number for i in issues if i.is_open and i.status == IN_REVIEW}
+        self.asked = {pr: n for pr, n in self.asked.items() if n in in_review}
+        # Those an earlier run left there too: the owner may have answered while it was stopped.
+        self.watched = {pr: n for n in sorted(in_review) for pr in self.github.issue_prs(n)}
+        return issues, self.next_open(issues)
 
     def done_in(self, issue: int) -> str:
         minutes = int(self.clock() - self.started_at[issue]) // 60
@@ -385,7 +387,7 @@ class _Loop:
             # so a newer one audited would hide it.
             stuck = next((sha for sha in merges if not self.local_audit(sha)), None)
             url = self.github.failed_audit()
-        if stuck:
+        if stuck is not None:
             holds.append(
                 f"`local-ci --audit` couldn't audit {stuck[:7]}, a merge Actions couldn't audit "
                 f"either. Audit it by hand, then post the app's `{LOCAL_AUDIT}` comment on it; "
@@ -535,7 +537,7 @@ class _Loop:
             return False
         pr = check.pr
         twice = [n for n in check.issues if self.github.revert_notes(n)]  # the owner decides
-        self.twice += [f"#{n} was reverted twice: `{check.name}`" for n in twice]
+        self.twice.extend(f"#{n} was reverted twice: `{check.name}`" for n in twice)
         check = replace(check, issues=tuple(n for n in check.issues if n not in twice))
         for issue in check.issues:
             self.github.reopen(issue)
@@ -604,8 +606,12 @@ class _Loop:
         head waits for a fix. Each runs to the end before the next, so builds never overlap."""
         if pr.merged or pr.local_passed is False:
             return
-        head, at = self.last_local_run.get(pr.number, ("", 0.0))
-        if head == pr.head and (pr.local_passed is None or self.clock() - at < LOCAL_MERGE_EVERY):
+        last = self.last_local_run.get(pr.number)
+        if (
+            last is not None
+            and last[0] == pr.head
+            and (pr.local_passed is None or self.clock() - last[1] < LOCAL_MERGE_EVERY)
+        ):
             return  # a full run that posted no results said why; a build isn't repeated for it
         if pr.local_passed is None:
             self.say(f"PR #{pr.number}: running local-ci at {pr.head[:7]}")
