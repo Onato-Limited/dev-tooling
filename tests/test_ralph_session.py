@@ -898,6 +898,16 @@ def test_in_local_mode_the_session_is_told_to_run_local_ci_itself(tmp_path):
     assert "`/opt/devtool/bin/devtool local-ci <number>`" in prompt
 
 
+def test_the_prompt_names_the_devtool_running_the_loop(tmp_path):
+    processes = FakeProcesses(result("PR: #52"))
+    repo, claude = session(tmp_path, processes, devtool="/opt/devtool/bin/devtool")
+    (repo / ".ralph" / "PROMPT.md").write_text("Run {devtool} review --local.\n")
+
+    claude.work(Issue(7, "In progress"), nothing)
+
+    assert processes.claude()[0][2].startswith("Run /opt/devtool/bin/devtool review --local.\n")
+
+
 def test_outside_local_mode_the_prompt_says_nothing_of_local_ci(tmp_path):
     processes = FakeProcesses(result("PR: #52"))
     _, claude = session(tmp_path, processes)

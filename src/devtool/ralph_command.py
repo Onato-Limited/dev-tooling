@@ -103,6 +103,7 @@ def assemble(
         fallback_model=config.fallback_model,
         # The session runs local-ci with the devtool running this loop, so their versions match.
         local_ci=sys.argv[0] if local_ci else None,
+        devtool=sys.argv[0],
     )
     devices: Devices = NoDevices()
     if config.cleanup_list and config.cleanup_prune:

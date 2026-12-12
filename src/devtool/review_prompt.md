@@ -37,6 +37,10 @@ body to show.
   the diff contradicts, or a test that can't fail (below). Wording, clarity, any other smell, or
   a rule that could be read two ways is a judgement call, never hard.
 - Skip anything a linter or another CI check already enforces.
+- Whatever the rules files say, check that the PR body names each test the diff adds with how it
+  was seen failing, or, for one that passed from the start, the mutant it kills or why it is
+  kept. A test it omits is a judgement finding, or hard where a rules file requires it. A
+  count in the body the diff contradicts is hard.
 
 Refuse these test shapes, whatever language the tests are in. A test that can't fail is hard; the
 other shapes are judgement calls.

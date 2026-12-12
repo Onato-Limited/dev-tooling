@@ -238,3 +238,30 @@ def test_after_resolving_threads_the_session_re_runs_the_prs_latest_threads_chec
         "`NEEDS_HUMAN: PR #<number> needs a re-run of review-threads: the app has no Actions "
         "permission`" in prompt
     )
+
+
+def test_before_the_push_that_opens_the_pr_the_session_runs_the_review_locally():
+    assert (
+        "Before the push that opens the PR, write its body to a file and run `{devtool} review "
+        "--local --base origin/main --body-file <file>`. Fix each hard finding and run it once "
+        "more, at most twice in all. Fix or answer in the PR body each finding still open after "
+        "that, hard or judgement, and leave it to the PR's own review. The local review posts "
+        "nothing and decides nothing." in prompt_text()
+    )
+
+
+def test_before_the_push_the_session_checks_the_pr_body_against_the_branch():
+    assert (
+        "Before that push, check the PR body: each new test is named with how it was seen "
+        "failing; every count in it comes from the files, not from memory; every commit SHA it "
+        "names is one `git log` shows; and the checks it says passed ran to the end, not in the "
+        "background." in prompt_text()
+    )
+
+
+def test_a_test_that_passed_from_the_start_names_the_mutant_it_kills_instead():
+    assert (
+        "A test added for coverage, or a guard that passed from the start, names instead the "
+        "mutant from `make mutation-test` that it kills, or, where the project has none, says it "
+        "passed from the start and why it is kept." in prompt_text()
+    )

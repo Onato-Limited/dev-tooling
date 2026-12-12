@@ -340,6 +340,8 @@ so give them a person's review instead.
 `devtool review --local` runs the same review on your branch before it has a PR, and prints the
 findings, hard ones first. It posts nothing and counts for nothing; the PR's own review still
 decides. It exits 1 when the review asks for changes.
+A [Ralph](#ralph-loop) session runs it before the push that opens its PR, with the devtool
+running the loop.
 
 ```bash
 uvx --from git+https://github.com/Onato-Limited/dev-tooling@v2 devtool review --local \
