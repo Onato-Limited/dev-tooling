@@ -26,16 +26,20 @@ REQUIRED = (
     "app_id=1\ninstallation_id=2\napp_slug=some-app\nboard_owner=someone\nboard_number=3\n"
     "merge_mode=auto\n"
 )
-GH = {("repo", "view"): "owner/repo\n", ("api", "user"): "The-Owner\n"}
-GH[("api", "users/some-app[bot]")] = "123\n"
+GH = {
+    ("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"): "owner/repo\n",
+    ("api", "user", "--jq", ".login"): "The-Owner\n",
+    ("api", "users/some-app[bot]", "--jq", ".id"): "123\n",
+}
 
 
 def gh(args, stdin):
-    return GH[tuple(args[:2])]
+    return GH[tuple(args)]
 
 
 def git_identity(user="", email="someone@example.com"):
     def run(args, **kwargs):
+        assert args[0] != "git" or args[2] != "None", args
         out = user if args[-1] == "github.user" else email
         return subprocess.CompletedProcess(args, 0 if out else 1, out, "")
 
@@ -108,6 +112,25 @@ def test_a_relative_session_path_is_resolved_against_the_checkout(tmp_path):
     assert built.session.session_path == f"{tmp_path}/tools/bin:/opt/bin"
 
 
+def test_the_session_and_adapter_run_what_the_loop_was_given(tmp_path):
+    run, tokens, environ = git_identity(), object(), {"PATH": "/usr/bin"}
+    built = assemble(CONFIG, tmp_path, gh, run, subprocess.Popen, environ, tokens=tokens)
+
+    session = built.session
+    assert (session.run, session.start, session.environ, session.tokens) == (
+        run, subprocess.Popen, environ, tokens
+    )  # fmt: skip
+    assert session.now == datetime.now
+    assert built.github.run is gh
+
+
+@pytest.mark.parametrize(
+    "commands", [{"cleanup_list": "scripts/devices list"}, {"cleanup_prune": "scripts/prune"}]
+)
+def test_one_cleanup_command_without_the_other_gives_no_devices(tmp_path, commands):
+    assert isinstance(parts(tmp_path, replace(CONFIG, **commands)).devices, NoDevices)
+
+
 def test_devices_come_from_the_cleanup_commands_and_without_them_there_are_none(tmp_path):
     config = replace(
         CONFIG, cleanup_list="scripts/devices list", cleanup_prune="scripts/devices prune"
@@ -120,6 +143,8 @@ def test_devices_come_from_the_cleanup_commands_and_without_them_there_are_none(
         "scripts/devices list",
         "scripts/devices prune",
     )
+    assert devices.repo == tmp_path
+    assert devices.run.__qualname__ == "git_identity.<locals>.run"
     assert isinstance(parts(tmp_path).devices, NoDevices)
     assert (NoDevices().issues(), NoDevices().prune(7)) == ([], None)
 
