@@ -61,7 +61,10 @@ JOBS = {
     "pr-policy.yml": Workflow(
         {
             "size": replace(SIZE, switch=SWITCHED),
-            "protected-paths": Job("protected-paths", {"protected-paths": "--patterns"}),
+            "protected-paths": Job(
+                "protected-paths",
+                {"protected-paths": "--patterns", "protected-paths-allow-additions": None},
+            ),
             "codeowners": replace(CODEOWNERS, switch=SWITCHED),
             "required-checks": Job("required-checks", {}),
             "pr-shape": Job(
@@ -77,6 +80,7 @@ JOBS = {
         {
             **APPROVAL_DEFAULTS,
             "protected-paths": "",
+            "protected-paths-allow-additions": "False",
             "concurrency-pattern": "",
             "concurrency-paths": "",
             "approval-checks": "True",

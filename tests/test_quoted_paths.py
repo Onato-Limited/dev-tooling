@@ -222,3 +222,49 @@ def test_pr_shape_sees_a_change_the_pr_marks_as_binary(tmp_path):
 
     assert "Binary files" not in diff
     assert "+Mutex lock;\n" in diff
+
+
+def additions_repo(tmp_path: Path) -> Path:
+    """A PR that adds docs/new.md, changes docs/a.md, deletes docs/b.md and moves docs/c.md."""
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    for name in ("a.md", "b.md", "c.md"):
+        (repo / "docs" / name).write_text(f"{name}\n")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "base"]):
+        subprocess.run([*git, *args], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "main"], cwd=repo, check=True)
+    (repo / "docs" / "new.md").write_text("new\n")
+    (repo / "docs" / "a.md").write_text("changed\n")
+    (repo / "docs" / "b.md").unlink()
+    (repo / "docs" / "c.md").rename(repo / "docs" / "d.md")
+    for args in (["add", "-A"], ["commit", "-q", "-m", "pr"]):
+        subprocess.run([*git, *args], cwd=repo, check=True, capture_output=True)
+    return repo
+
+
+@pytest.mark.parametrize(
+    ("allow", "listed"),
+    [
+        ("true", ["docs/a.md", "docs/b.md", "docs/c.md"]),
+        ("false", ["docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md", "docs/new.md"]),
+    ],
+)
+def test_protected_paths_step_leaves_out_added_files_only_when_allowed(tmp_path, allow, listed):
+    repo = additions_repo(tmp_path)
+    command = steps()["Check protected paths"].split("|")[0]
+    env = {**os.environ, "BASE_REF": "main", "ALLOW_ADDITIONS": allow}
+    done = subprocess.run(
+        ["bash", "-c", command], cwd=repo, env=env, check=True, capture_output=True, text=True
+    )
+
+    assert sorted(filter(None, done.stdout.split("\0"))) == listed
+
+
+def test_protected_paths_step_reads_whether_additions_are_allowed_from_its_input():
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    [step] = [
+        s for s in jobs["protected-paths"]["steps"] if s.get("name") == "Check protected paths"
+    ]
+
+    assert step["env"]["ALLOW_ADDITIONS"] == "${{ inputs.protected-paths-allow-additions }}"

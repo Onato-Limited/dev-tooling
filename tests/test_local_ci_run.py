@@ -571,6 +571,23 @@ def test_protected_paths_fails_a_pr_touching_a_protected_path(
     assert f"call / protected-paths: {result}\n" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("patterns", "result"),
+    [("pr.txt", "pass"), ("frozen.txt", "fail")],
+    ids=["added", "changed"],
+)
+def test_with_additions_allowed_protected_paths_passes_an_added_file_not_a_changed_one(
+    caller, tmp_path, capsys, patterns, result
+):
+    inputs = f"      protected-paths: {patterns}\n      protected-paths-allow-additions: true\n"
+    files = policy("protected-paths", inputs) | {"frozen.txt": "as it was\n"}
+    forge = caller(files, pr_files={"frozen.txt": "changed\n"})
+
+    run_local_ci(forge, tmp_path)
+
+    assert f"call / protected-paths: {result}\n" in capsys.readouterr().out.splitlines(True)
+
+
 WELL_SHAPED = {"title": "feat: a change", "body": "Closes #1.\n"}
 
 

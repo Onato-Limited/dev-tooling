@@ -178,7 +178,9 @@ def run_codeowners(ctx: Context, step: Devtool) -> int:
 
 
 def run_protected_paths(ctx: Context, step: Devtool) -> int:
-    return protected_paths.main(flags(step), stdin=io.StringIO(diff(ctx, OWNERS_DIFF)))
+    allowed = step.inputs["protected-paths-allow-additions"].lower() == "true"
+    only = ["--diff-filter=MDT"] if allowed else []  # every change but an added file
+    return protected_paths.main(flags(step), stdin=io.StringIO(diff(ctx, [*OWNERS_DIFF, *only])))
 
 
 def run_pr_shape(ctx: Context, step: Devtool) -> int:
