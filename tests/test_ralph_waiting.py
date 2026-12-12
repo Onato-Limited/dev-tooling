@@ -1,0 +1,142 @@
+from ralph_fakes import FakeGitHub
+from test_ralph_approval import a_loop
+
+from devtool.ralph import (
+    CHECKS_FAILED,
+    CHECKS_PASSED,
+    DONE,
+    RERUN_GRACE,
+    Issue,
+    PullRequest,
+    Stop,
+)
+
+# Built directly: each test is one pass of the loop's bookkeeping over two PRs or issues at once,
+# where the first is passed over and the second must still be dealt with.
+
+
+def test_a_pr_handed_over_or_still_open_does_not_stop_a_later_merged_one_being_seen():
+    github = FakeGitHub([Issue(5, "In progress"), Issue(6, "In progress"), Issue(8, "In progress")])
+    github.prs[40] = PullRequest(number=40, checks=CHECKS_FAILED, failed_checks=("policy / size",))
+    github.prs[50] = PullRequest(number=50, checks=CHECKS_PASSED)
+    github.prs[60] = PullRequest(number=60, merged=True)
+    said = []
+    loop = a_loop(github, said)
+    loop.improver_prs = [40]
+    loop.pending = {40: None, 50: 5, 60: 6}
+    loop.started_at = {6: 0.0}
+
+    loop.refresh_pending()
+
+    assert loop.pending == {50: 5}
+    assert "PR #60 merged (#6 done, 0 min)" in said
+
+
+def test_the_minutes_an_issue_took_count_from_when_it_started():
+    loop = a_loop(FakeGitHub([Issue(5, "In progress")]))
+    loop.started_at = {5: 60.0}
+    loop.clock.now = 185.0
+
+    assert loop.done_in(5) == "#5 done, 2 min"
+
+
+def test_an_issue_found_closed_is_done_and_no_longer_open():
+    loop = a_loop(FakeGitHub([Issue(5, "In review")]))
+
+    assert loop.done(Issue(5, "In review")) == Issue(5, DONE, is_open=False)
+
+
+def test_a_pr_that_passed_locally_does_not_stop_a_later_failed_one_being_sent_back():
+    github = FakeGitHub([Issue(5, "In progress"), Issue(6, "In progress"), Issue(7, "In progress")])
+    github.prs[50] = PullRequest(number=50, head="aaaaaaa1", local_passed=True)
+    github.prs[60] = PullRequest(number=60, head="bbbbbbb2", local_passed=False)
+    github.prs[70] = PullRequest(number=70, head="ccccccc3", local_passed=False)
+    loop = a_loop(github)
+    loop.local_ci = lambda *_: None
+    loop.pending = {50: 5, 60: 6, 70: 7}
+    loop.sent_back = {60: "bbbbbbb2"}
+
+    assert loop.send_back_failed() is True
+
+    assert loop.pending == {50: 5}
+    assert (7, "Todo") in github.moves
+
+
+def test_a_pr_with_no_owner_comment_does_not_stop_a_later_one_being_taken_back():
+    github = FakeGitHub([Issue(5, "In review"), Issue(6, "In review")])
+    github.owner_comments = {60: 1}
+    loop = a_loop(github)
+    loop.asked = {50: 5, 60: 6}
+    loop.stuck = {5: "asked", 6: "asked"}
+
+    assert loop.take_back_answered() is True
+
+    assert loop.asked == {50: 5}
+    assert loop.stuck == {5: "asked"}
+
+
+def test_a_run_github_refuses_to_re_run_does_not_stop_the_next_being_re_run():
+    github = FakeGitHub([])
+    github.rerun_refusals = ["its other jobs still run"]
+    loop = a_loop(github)
+
+    assert loop.rerun_never_started(PullRequest(number=50, never_started=(8, 9))) is True
+
+    assert github.reran == [9]
+    assert loop.rerun == {9}
+
+
+def test_a_green_pr_with_a_run_never_started_still_waits_for_its_re_run():
+    loop = a_loop(FakeGitHub([]))
+
+    assert loop.reruns_running(PullRequest(number=50, never_started=(8,))) is True
+    assert loop.rerun_never_started(PullRequest(number=60)) is False
+
+
+def test_a_red_pr_is_waited_on_from_its_first_red_pass_until_the_grace_runs_out():
+    loop = a_loop(FakeGitHub([]))
+    loop.clock.now = 100.0
+    red = PullRequest(number=50, checks=CHECKS_FAILED)
+
+    assert loop.reruns_running(red) is True
+    assert loop.red_since_approval == {50: 100.0}
+    loop.clock.now = 100.0 + RERUN_GRACE
+    assert loop.reruns_running(red) is False
+
+
+def test_an_improver_pr_handed_over_names_each_check_only_approval_passes():
+    github = FakeGitHub([])
+    said = []
+    loop = a_loop(github, said)
+    loop.pending = {40: None}
+
+    loop.hand_over(PullRequest(number=40, failed_checks=("policy / size", "policy / codeowners")))
+
+    reason = "the improver's PR fails policy / size, policy / codeowners"
+    assert f"improver PR #40 needs your approval: {reason}, which only your approval passes" in said
+
+
+def test_an_approved_improver_pr_is_no_longer_timed_as_red_since_its_approval():
+    github = FakeGitHub([])
+    github.prs[40] = PullRequest(number=40, checks=CHECKS_PASSED)
+    github.reviewed = {40}
+    loop = a_loop(github)
+    loop.awaiting = {40: None}
+    loop.red_since_approval = {40: 0.0, 70: 0.0}
+
+    loop.take_back_improver(40)
+
+    assert loop.red_since_approval == {70: 0.0}
+
+
+def test_a_merge_wait_that_runs_out_keeps_earlier_unanswered_prs_and_names_each_pending():
+    loop = a_loop(FakeGitHub([]))
+    loop.pending = {50: 5, 60: 6}
+    loop.asked = {70: 7}
+    loop.unanswered = [30]
+    loop.waiting_since = -3600.0
+
+    stop = loop.wait_for_merges(Stop("milestone complete"))
+
+    assert loop.unanswered == [30, 70]
+    assert stop == Stop("auto-merge still pending after 60 minutes: PR #50, PR #60")

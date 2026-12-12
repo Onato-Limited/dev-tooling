@@ -627,7 +627,7 @@ class _Loop:
             if self.sent_back.get(pr.number) == pr.head:  # its session pushed nothing new
                 why = "the session it was sent back to pushed no fix"
                 reason = f"PR #{pr.number}'s local run still fails at {at}, and {why}"
-                self.stop_waiting(pr.number, reason, [])
+                self.needs_owner(self.pending.pop(pr.number), reason, (pr.number,))
                 continue
             self.sent_back[pr.number] = pr.head
             issue = self.pending.pop(pr.number)
@@ -729,7 +729,7 @@ class _Loop:
     def rerun_never_started(self, pr: PullRequest) -> bool:
         """Re-runs, once each, a run whose job was cancelled before any step: no runner took it.
         Whether one was started; a second such cancellation is a failure."""
-        started = []
+        started = False
         for run in [run for run in pr.never_started if run not in self.rerun]:
             self.say(f"PR #{pr.number}: run {run} was cancelled before any step ran; re-running it")
             try:
@@ -738,8 +738,8 @@ class _Loop:
                 self.say(f"PR #{pr.number}: run {run} can't be re-run yet: {error}")
                 continue
             self.rerun.add(run)
-            started.append(run)
-        return bool(started)
+            started = True
+        return started
 
     def reruns_running(self, pr: PullRequest) -> bool:
         """Whether the approval's re-runs may still turn the PR's checks green."""

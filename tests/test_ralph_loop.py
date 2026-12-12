@@ -283,11 +283,13 @@ def test_a_failed_removal_is_listed_in_the_stop_message_and_the_loop_goes_on():
 def test_an_in_review_issue_nothing_holds_goes_back_to_todo_and_is_taken_in_the_same_run():
     github = FakeGitHub([Issue(7, IN_REVIEW)])
     session = FakeSession(github, {7: merged_run(40)})
+    said = []
 
-    loop(github, session)
+    loop(github, session, said=said)
 
     assert session.worked == [7]
     assert github.moves[:2] == [(7, TODO), (7, IN_PROGRESS)]
+    assert "#7 → Todo (nothing holds it any more)" in said
     assert github.comments == [
         (7, "Moved back to Todo by the Ralph loop: nothing holds it any more.")
     ]
