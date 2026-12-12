@@ -823,6 +823,12 @@ An issue is tried again only once. If the PR that closed it is blamed again, the
 reverts that PR, but leaves the issue closed and stops with
 `NEEDS_HUMAN: #<n> was reverted twice: <check>`.
 
+A reverted issue is never left closed. Every pass, the loop checks each closed issue in the
+milestone whose close it hasn't checked yet, so a close is checked once and an issue closed again is
+checked again. An issue the loop reverted counts as redone only when a PR merged after the revert
+note closed it, and the revert PR itself doesn't count. Otherwise the loop reopens the issue and
+moves it back to Todo. That covers an issue closed by a person, by the revert PR, or by an older PR.
+
 The loop stops with `NEEDS_HUMAN: main is red: …` when there is no PR to blame, when the
 fix-main session needs you or opens no PR, when its PR doesn't merge within the hour, or when
 `main` is still red an hour after it merged. Its open PRs still get their hour to merge first.
