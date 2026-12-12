@@ -318,7 +318,7 @@ MIN_GIT = (2, 41)  # git --attr-source
 
 
 def git_version() -> str:
-    return subprocess.run(["git", "version"], capture_output=True, text=True, check=True).stdout
+    return subprocess.run(["git", "version"], capture_output=True, text=True).stdout
 
 
 def too_old(version: str) -> str | None:
