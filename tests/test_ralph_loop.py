@@ -2560,3 +2560,81 @@ def test_the_notifier_names_every_fix_pr_and_every_issue_back_in_todo():
         "Ralph loop: main's `lint` is red since PR #40: PR #70, PR #71 reverts or fixes it, "
         "and #12, #13 are back in Todo."
     ) in notes
+
+
+LINT_NOTE = (
+    "Back in Todo: main's `lint` failed (https://github.com/owner/repo/actions/runs/5) after "
+    "PR #40 merged, and the loop is reverting PR #40."
+)
+
+
+EARLIER_NOTE = (
+    "Back in Todo: main's `build` failed (https://github.com/owner/repo/actions/runs/3) after "
+    "PR #31 merged, and the loop is reverting PR #31."
+)
+
+
+def test_the_session_on_a_reverted_issue_is_given_its_latest_revert_note():
+    github = FakeGitHub([Issue(7, TODO)])
+    github.notes = {7: ["Back in Todo: main's `build` failed. Older.", EARLIER_NOTE]}
+    session = FakeSession(github, {7: merged_run(41)})
+
+    loop(github, session)
+
+    assert session.given[0].reverted == EARLIER_NOTE
+
+
+def test_the_retry_after_a_revert_in_this_run_is_given_that_revert_note():
+    github, session = red_with_blame()
+
+    loop(github, session)
+
+    [retry] = [issue for issue in session.given if issue.number == 12]
+    assert retry.reverted == LINT_NOTE
+    assert [issue.reverted for issue in session.given if issue.number == 7] == [""]
+
+
+def test_an_issue_reverted_a_second_time_is_reverted_but_not_reopened_and_stops_the_loop():
+    github, session = red_with_blame()
+    github.notes = {12: [EARLIER_NOTE]}
+
+    stop = loop(github, session)
+
+    assert len(session.fixed_main) == 1
+    assert github.reopened == [] and github.comments == []
+    assert session.worked == []
+    assert stop.startswith("Ralph loop stopped: NEEDS_HUMAN: #12 was reverted twice: `lint`.\n")
+
+
+def test_every_issue_reverted_a_second_time_is_named_in_the_stop():
+    done = [Issue(n, "Done", is_open=False) for n in (12, 13)]
+    github = FakeGitHub([Issue(7, TODO), *done])
+    github.red = [RedCheck("lint", RUN_5, 40, (12, 13))]
+    github.notes = {12: [EARLIER_NOTE], 13: [EARLIER_NOTE]}
+    session = FakeSession(github, {7: merged_run(41)})
+
+    stop = loop(github, session)
+
+    assert stop.startswith(
+        "Ralph loop stopped: NEEDS_HUMAN: #12 was reverted twice: `lint`; "
+        "#13 was reverted twice: `lint`.\n"
+    )
+
+
+def test_on_a_second_revert_only_the_issues_reopened_are_said_to_be_back_in_todo():
+    done = [Issue(n, "Done", is_open=False) for n in (12, 13)]
+    github = FakeGitHub([Issue(7, TODO), *done])
+    github.red = [RedCheck("lint", RUN_5, 40, (12, 13))]
+    github.notes = {12: [EARLIER_NOTE]}
+    session = FakeSession(github, {7: merged_run(41), 13: merged_run(43)})
+    notes = []
+
+    stop = loop(github, session, notes=notes)
+
+    assert session.fixed_main[0][0] == RedCheck("lint", RUN_5, 40, (13,))
+    assert github.reopened == [13]
+    assert (
+        "Ralph loop: main's `lint` is red since PR #40: PR #70 reverts or fixes it, "
+        "and #13 is back in Todo."
+    ) in notes
+    assert "- PR #40 by PR #70 (#13 back in Todo)" in stop.splitlines()

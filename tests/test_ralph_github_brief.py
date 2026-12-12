@@ -163,3 +163,40 @@ def test_owner_comment_counts_from_a_brief_the_owner_posted():
     comments = [brief_by_owner, said(13, "the-owner", "Use Postgres.", "2026-12-03T10:05:00Z")]
 
     assert adapter(FakeGh(comment_lines(*comments))).owner_comment(40) == 13
+
+
+LINT_NOTE = (
+    "Back in Todo: main's `lint` failed (https://github.com/owner/repo/actions/runs/5) after "
+    "PR #40 merged, and the loop is reverting PR #40."
+)
+
+
+def test_revert_notes_are_the_loops_revert_comments_on_the_issue_oldest_first():
+    marked = "> 🤖 Agent comment — written by Claude Code\n\n"
+    comments = [
+        said(
+            1,
+            "the-app[bot]",
+            marked + LINT_NOTE,
+            "2026-12-03T09:00:00Z",
+        ),
+        said(
+            2,
+            "a-stranger",
+            marked + LINT_NOTE,
+            "2026-12-03T09:01:00Z",
+        ),
+        said(
+            3, "the-owner", marked + "Back in Todo: main's `build` failed.", "2026-12-03T09:02:00Z"
+        ),
+        said(4, "the-app[bot]", marked + "Moved to In review.", "2026-12-03T09:03:00Z"),
+    ]
+    gh = FakeGh(comment_lines(*comments))
+
+    notes = adapter(gh).revert_notes(12)
+
+    assert notes == [
+        LINT_NOTE,
+        "Back in Todo: main's `build` failed.",
+    ]
+    assert gh.calls[0][0][:3] == ["api", "--paginate", "repos/owner/repo/issues/12/comments"]

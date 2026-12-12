@@ -15,6 +15,7 @@ from devtool.ralph import (
     CHECKS_PASSED,
     CHECKS_PENDING,
     NO_STATUS,
+    REVERT_NOTE,
     GitHubError,
     Issue,
     PullRequest,
@@ -384,6 +385,15 @@ class GitHubAdapter:
     def comment(self, issue: int, body: str) -> str:
         args = ["issue", "comment", str(issue), "-R", self._repo(), "--body-file", "-"]
         return self.run(args, f"{AGENT_MARKER}\n\n{body}").strip()
+
+    def revert_notes(self, issue: int) -> list[str]:
+        """Only the bot's or the owner's count: anyone can comment on a public repo's issue."""
+        texts = (
+            c["body"].removeprefix(f"{AGENT_MARKER}\n\n")
+            for c in self._each(f"issues/{issue}/comments")
+            if brief.by(c, self.bot, self.approver)
+        )
+        return [text for text in texts if text.startswith(REVERT_NOTE)]
 
     def explain(self, pr: int, reason: str, *, overwrite: bool) -> str:
         """Writes `reason` into the PR's brief, and gives what the owner opens to decide: the
