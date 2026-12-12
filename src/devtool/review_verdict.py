@@ -26,6 +26,20 @@ def run_result(execution: Path) -> dict | None:
     return results[-1] if results else None
 
 
+def first_model_error(execution: Path | None) -> str | None:
+    """Why the review's model failed before the fallback reviewed, from its run's result."""
+    if execution is None or not execution.name:
+        return None
+    result = run_result(execution)
+    if not result or not result.get("is_error"):
+        return None
+    messages = read_json(execution) or []
+    init = next((m for m in messages if isinstance(m, dict) and m.get("subtype") == "init"), {})
+    model = f"`{init['model']}`" if init.get("model") else "The review's model"
+    error = str(result.get("result") or "").strip() or "(the run gave no error text)"
+    return f"{model} ended in an error first, so the fallback reviewed: {error}"
+
+
 def is_required(denial: dict) -> bool:
     if denial.get("tool_name") in REQUIRED_TOOLS:
         return True
@@ -47,8 +61,13 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, fix: str = FIX) -> int:
     parser = argparse.ArgumentParser(prog="devtool review-verdict", description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="the review's structured output")
     parser.add_argument("--execution", type=Path, required=True, help="the run's execution file")
+    parser.add_argument(
+        "--first-execution", type=Path, help="the review's model's run, when the fallback ran"
+    )
     args = parser.parse_args(argv)
 
+    if failed := first_model_error(args.first_execution):
+        print(failed)
     result = run_result(args.execution)
     if result is None:
         print(

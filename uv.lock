@@ -138,7 +138,7 @@ wheels = [
 
 [[package]]
 name = "devtool"
-version = "2.63.0"
+version = "2.66.0"
 source = { editable = "." }
 dependencies = [
     { name = "pyyaml" },

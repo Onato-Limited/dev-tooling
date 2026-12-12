@@ -190,3 +190,36 @@ def test_an_error_run_without_error_text_still_fails_and_says_so(tmp_path, capsy
     assert capsys.readouterr().out.startswith(
         "Review: the Claude run ended in an error: (the run gave no error text)\n"
     )
+
+
+def test_the_first_models_error_is_printed_and_the_fallbacks_verdict_still_counts(tmp_path, capsys):
+    first = tmp_path / "first.json"
+    init = {"type": "system", "subtype": "init", "model": "claude-fable-5-2"}
+    limit = {"type": "result", "is_error": True, "result": "You've hit your Fable limit."}
+    first.write_text(json.dumps([init, limit]))
+    output = write_output(tmp_path, "REQUEST_CHANGES", "Standards: a loose oracle.")
+    execution = write_run(tmp_path, {"permission_denials": []})
+    argv = ["--output", str(output), "--execution", str(execution)]
+
+    code = main([*argv, "--first-execution", str(first)], stdin=io.StringIO())
+
+    assert code == 1
+    assert capsys.readouterr().out == (
+        "`claude-fable-5-2` ended in an error first, so the fallback reviewed: "
+        "You've hit your Fable limit.\n"
+        "Standards: a loose oracle.\n"
+        "Review: changes were requested. Fix the hard findings in the review comment and push.\n"
+    )
+
+
+def test_a_first_run_naming_no_model_or_error_still_says_it_failed(tmp_path, capsys):
+    first = tmp_path / "first.json"
+    first.write_text(json.dumps([{"type": "result", "is_error": True}]))
+    output = write_output(tmp_path, "APPROVE")
+    argv = ["--output", str(output), "--execution", str(write_run(tmp_path, {}))]
+
+    assert main([*argv, "--first-execution", str(first)], stdin=io.StringIO()) == 0
+    assert capsys.readouterr().out == (
+        "The review's model ended in an error first, so the fallback reviewed: "
+        "(the run gave no error text)\n"
+    )

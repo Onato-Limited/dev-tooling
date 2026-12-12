@@ -337,3 +337,17 @@ def test_the_verdict_reads_the_calling_workflow_base_and_head_from_github():
     assert env["CALLER"] == "${{ github.workflow_ref }}"
     assert env["BASE_REF"] == "${{ github.base_ref }}"
     assert env["HEAD"] == "${{ github.event.pull_request.head.sha }}"
+
+
+def first_execution(step_name, fallback_outcome):
+    ctx = context("small", review={"execution_file": "/tmp/first.json"})
+    ctx["steps"]["fallback"]["outcome"] = fallback_outcome
+    return evaluate(expr(step(step_name)["env"]["FIRST_EXECUTION"]), ctx)
+
+
+def test_the_comment_and_verdict_get_the_first_run_only_when_the_fallback_ran():
+    for name in ("Post the review comment", "Fail unless the review approves"):
+        assert first_execution(name, "success") == "/tmp/first.json", name
+        assert first_execution(name, "failure") == "/tmp/first.json", name
+        assert first_execution(name, "skipped") == "", name
+        assert '--first-execution "$FIRST_EXECUTION"' in step(name)["run"], name

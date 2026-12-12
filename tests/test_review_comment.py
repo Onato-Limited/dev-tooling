@@ -106,3 +106,41 @@ def test_with_a_fingerprint_the_comment_ends_with_a_hidden_marker_of_the_verdict
     assert capsys.readouterr().out.endswith(
         f"at effort `high`.\n\n<!-- devtool-review: REQUEST_CHANGES {fp} on {'b' * 40} -->\n"
     )
+
+
+LIMIT = "You've hit your Fable limit · resets 5pm (Pacific/Auckland)."
+OPUS = {"type": "system", "subtype": "init", "model": "claude-opus-5-5"}
+
+
+def errored_run(tmp_path, text=LIMIT, is_error=True):
+    path = tmp_path / "first.json"
+    result = {"type": "result", "subtype": "success", "is_error": is_error, "result": text}
+    path.write_text(json.dumps([INIT, result]))
+    return path
+
+
+def test_a_first_model_that_errored_is_named_in_the_footer_with_its_error(tmp_path, capsys):
+    output = write_output(tmp_path, {"verdict": "APPROVE", "comment": "## Spec"})
+    argv = ["--output", str(output), "--execution", str(write_run(tmp_path, OPUS))]
+    argv += ["--effort", "high", "--first-execution", str(errored_run(tmp_path))]
+
+    assert main(argv, stdin=io.StringIO()) == 0
+    assert capsys.readouterr().out == (
+        "## Spec\n\n---\nReviewed by `claude-opus-5-5` at effort `high`.\n"
+        f"`claude-fable-5-2` ended in an error first, so the fallback reviewed: {LIMIT}\n"
+    )
+
+
+def test_a_first_run_without_an_error_or_none_given_leaves_the_footer_alone(tmp_path, capsys):
+    output = write_output(tmp_path, {"verdict": "APPROVE", "comment": "## Spec"})
+    base = ["--output", str(output), "--execution", str(write_run(tmp_path, OPUS))]
+    base += ["--effort", "high"]
+    footer = "## Spec\n\n---\nReviewed by `claude-opus-5-5` at effort `high`.\n"
+
+    for extra in (
+        [],
+        ["--first-execution", str(errored_run(tmp_path, is_error=False))],
+        ["--first-execution", ""],
+    ):
+        assert main(base + extra, stdin=io.StringIO()) == 0
+        assert capsys.readouterr().out == footer, extra
