@@ -66,7 +66,7 @@ jobs:
 | Check | What fails it | Inputs and files |
 |---|---|---|
 | `size` | More than `limit` changed lines, unless `approver`'s latest review approves the PR | `limit` (400), `approver`; `.github/pr-size-exclude` (gitignore-style paths not counted, and left out of the Claude review's diff, so list only vendored or generated files there) |
-| `protected-paths` | Changing, moving or deleting a file that matches a pattern | `protected-paths`: gitignore-style patterns, one per line (none by default, so it passes) |
+| `protected-paths` | Changing, moving or deleting a file that matches a pattern, or adding one | `protected-paths`: gitignore-style patterns, one per line (none by default, so it passes); `protected-paths-allow-additions` (false): when true, a PR may add files that match, for a folder that grows but whose files never change |
 | `codeowners` | Changing, moving or deleting a file that `CODEOWNERS` gives owners, until one of its owners approves the PR or [the owner gate](#asking-the-owner-only-when-a-change-could-weaken-a-check) passes it | `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS`, and `.github/owner-gate`, read from the base branch (none, so it passes); the `CLAUDE_CODE_OAUTH_TOKEN` secret for the gate |
 | `required-checks` | A name in `.github/required-checks` that no job reports on a PR, or a missing file | `.github/required-checks`: one check name per line, `#` comments |
 | `secrets` | gitleaks finding a possible secret in the PR's commits (redacted; each finding with its fingerprint and the fix) | `.gitleaks.toml` (extra rules) and `.gitleaksignore` (fingerprints of false positives), read from your repo root |
@@ -144,6 +144,10 @@ A multi-line input is a YAML block scalar:
         legacy/
         /config/production.yml
 ```
+
+On GitHub, a PR's checks read their inputs from the PR's own copy of the calling workflow;
+`devtool local-ci` reads them from the base branch. So a PR that adds a `protected-paths`
+pattern is held to it on GitHub, where its own new files then fail, and not by local-ci.
 
 `protected-paths` is for files no PR may change. For files a PR may change once someone has
 looked, use GitHub's `CODEOWNERS`, which also requests the owners' reviews. The last line that

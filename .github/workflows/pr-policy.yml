@@ -14,6 +14,10 @@ on:
         description: Gitignore-style patterns, one per line, for files no PR may change
         type: string
         default: ""
+      protected-paths-allow-additions:
+        description: Let a PR add files under protected-paths; changing, deleting or moving one still fails
+        type: boolean
+        default: false
       concurrency-pattern:
         description: A regex; added lines matching it need a `## Concurrency notes` section
         type: string
@@ -104,13 +108,15 @@ jobs:
           path: .devtool
       - uses: astral-sh/setup-uv@v10.3.3
       # --no-renames lists a moved file's old path too, so moving a file out of a protected
-      # path counts as changing it.
+      # path counts as changing it. --diff-filter=MDT leaves out added files alone.
       - name: Check protected paths
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PATTERNS: ${{ inputs.protected-paths }}
+          ALLOW_ADDITIONS: ${{ inputs.protected-paths-allow-additions }}
         run: >
           git --attr-source="origin/$BASE_REF" -c core.quotePath=false diff -z --name-only --no-renames "origin/$BASE_REF...HEAD"
+          $(test "$ALLOW_ADDITIONS" = true && echo --diff-filter=MDT)
           | uv run --quiet --frozen --no-dev --project .devtool devtool protected-paths
           --patterns "$PATTERNS"
   codeowners:

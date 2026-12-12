@@ -6,6 +6,11 @@ from typing import TextIO
 
 from devtool.gates import load_patterns, matches_any, paths
 
+STDIN = (
+    "Reads the changed files from stdin, NUL-separated as `git diff -z --name-only` lists them, "
+    "or one a line. A unified diff there matches nothing, so every PR passes."
+)
+
 FIX = (
     "Files matching the protected-paths input may not change in a PR. Revert the changes to these "
     "files. If one must change, remove its pattern from protected-paths in a PR of its own first."
@@ -13,7 +18,9 @@ FIX = (
 
 
 def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
-    parser = argparse.ArgumentParser(prog="devtool protected-paths", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="devtool protected-paths", description=__doc__, epilog=STDIN
+    )
     parser.add_argument(
         "--patterns",
         default="",

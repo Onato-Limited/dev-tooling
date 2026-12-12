@@ -2,8 +2,11 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+from test_quoted_paths import additions_repo
+
 from devtool import local_ci_run
-from devtool.local_ci import Devtool, Job
+from devtool.local_ci import JOBS, Devtool, Job
 from devtool.local_ci_run import authors, flags, reviews_file, run_pr_shape
 
 
@@ -65,3 +68,23 @@ def test_pr_shape_is_given_this_prs_labels_one_a_line(tmp_path, monkeypatch):
     labels = given[0][given[0].index("--labels-file") + 1]
     assert Path(labels).read_text() == "bug\nopened-by-owner\n"
     assert forge.asked == [("labels", "o/r", 7)]
+
+
+@pytest.mark.parametrize(
+    ("allow", "listed"),
+    [
+        ("true", ["docs/a.md", "docs/b.md", "docs/c.md"]),
+        ("false", ["docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md", "docs/new.md"]),
+    ],
+)
+def test_local_ci_protected_paths_fails_a_change_deletion_or_move_and_an_addition_unless_allowed(
+    tmp_path, capsys, allow, listed
+):
+    repo = additions_repo(tmp_path)  # adds new.md, changes a.md, deletes b.md, moves c.md to d.md
+    inputs = {"protected-paths": "docs/", "protected-paths-allow-additions": allow}
+    step = Devtool("pr-policy.yml", "v2", JOBS["pr-policy.yml"].jobs["protected-paths"], inputs)
+    ctx = local_ci_run.Context(None, "origin/main", repo, None, tmp_path)
+
+    assert local_ci_run.run_protected_paths(ctx, step) == 1
+    out = capsys.readouterr().out
+    assert sorted(line.strip() for line in out.splitlines() if line.startswith("  ")) == listed
