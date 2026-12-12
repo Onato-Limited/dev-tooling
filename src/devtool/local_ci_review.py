@@ -105,6 +105,10 @@ def failure(stderr: str, result: dict) -> str:
 FIELDS = {"path", "line", "body"}
 
 
+AGAIN = "run local-ci again"
+LOCAL = review_verdict.Next(
+    AGAIN, AGAIN, "the model or effort the caller's review job gives, or your `claude` sign-in"
+)
 UNREADABLE = "  The review returned an `inline` local-ci can't read; run local-ci again."
 
 
@@ -210,13 +214,18 @@ def run_review(ctx, step) -> int:
             "local-ci again."
         )
         return 1
-    execution, output = work / "execution.json", work / "output.json"
+    # Under the logs folder, so the files a failure's messages name outlive the scratch folder.
+    kept = work
+    if ctx.logs:
+        (ctx.logs / str(ctx.pr.number)).mkdir(parents=True, exist_ok=True)
+        kept = Path(tempfile.mkdtemp(dir=ctx.logs / str(ctx.pr.number), prefix="review-"))
+    execution, output = kept / "execution.json", kept / "output.json"
     execution.write_text(json.dumps(run))
     output.write_text(json.dumps(result.get("structured_output")))
     files = ["--output", str(output), "--execution", str(execution)]
     comment = io.StringIO()
     with contextlib.redirect_stdout(comment):
-        commented = review_comment.main([*files, "--effort", effort])
+        commented = review_comment.main([*files, "--effort", effort], again=AGAIN)
     if commented == 0:
         try:
             ctx.forge.comment(ctx.pr.repo, ctx.pr.number, comment.getvalue())
@@ -224,5 +233,17 @@ def run_review(ctx, step) -> int:
             print(f"Review: can't post the review comment to PR #{ctx.pr.number}: {error}")
             commented = 1
     found = result.get("structured_output")
-    posted = post_inline(ctx, (found.get("inline") if isinstance(found, dict) else None) or [])
-    return review_verdict.main(files) or commented or posted
+    said = io.StringIO()  # after the path to the run's messages, so the log ends with what to do
+    with contextlib.redirect_stdout(said):
+        inline = (found.get("inline") if isinstance(found, dict) else None) or []
+        failed = post_inline(ctx, inline)
+        failed = review_verdict.main(files, then=LOCAL) or commented or failed
+    if failed:
+        print(f"Review: failed. The run's messages are in {execution}.")
+    else:
+        shutil.rmtree(kept, ignore_errors=True)
+        with contextlib.suppress(OSError):  # left when another check kept its log there
+            kept.parent.rmdir()
+            kept.parent.parent.rmdir()
+    print(said.getvalue(), end="")
+    return failed

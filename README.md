@@ -661,7 +661,8 @@ worktree, and runs each check in the base's `.github/required-checks`, in order.
 runs last. It then posts a `## Checks run locally` comment on the PR, as the project's app, with
 a row per check and the head it ran at. Those results are the ones that count: GitHub still shows
 the jobs that couldn't start as failed. A failed check's whole log is kept under
-`~/.cache/devtool/local-ci/<pr>/`, and its path is printed.
+`~/.cache/devtool/local-ci/<pr>/`, and its path is printed. A failed review also keeps its
+run's messages and output there, in a `review-…` folder its log names.
 
 - `devtool local-ci <pr>` runs the checks and posts the results.
 - `devtool local-ci <pr> --merge` also merges the PR if every check passed, as

@@ -126,6 +126,7 @@ class Context:
     tree: Path
     forge: Forge
     scratch: Path
+    logs: Path | None = None  # where a failed check keeps what its log names
 
 
 def diff(ctx: Context, args: list[str]) -> str:
@@ -589,7 +590,7 @@ def run(
         tree = Path(scratch) / "tree"
         git("worktree", "add", str(tree), pr.head)  # a sha, so its HEAD is detached
         try:
-            results = run_all(Context(pr, base, tree, forge, Path(scratch)), steps, logs)
+            results = run_all(Context(pr, base, tree, forge, Path(scratch), logs), steps, logs)
         finally:
             git("worktree", "remove", "--force", str(tree))
     try:

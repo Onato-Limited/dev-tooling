@@ -996,6 +996,58 @@ def test_a_failed_claude_run_fails_the_review_with_its_error(
     assert len(forge.comments) == 1  # only the results
 
 
+def kept_path(log, name):
+    """The path the log names for the review's `name` file, kept under the logs folder."""
+    return Path(re.search(rf"(\S+/{name})", log).group(1))
+
+
+def test_a_review_with_no_verdict_keeps_its_runs_messages_under_the_logs_folder(
+    caller, tmp_path, claude
+):
+    claude({"summary": "s", "comment": "c"})
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 1
+    log = review_log(tmp_path)
+    output = kept_path(log, "output.json")
+    assert output.parent.parent == tmp_path / "logs" / "7"
+    assert json.loads(output.read_text()) == {"summary": "s", "comment": "c"}
+    messages = json.loads((output.parent / "execution.json").read_text())
+    assert [m["type"] for m in messages] == ["system", "result"]
+    assert f"Review: failed. The run's messages are in {output.parent / 'execution.json'}.\n" in log
+    assert log.endswith("; run local-ci again.\n")
+
+
+def test_a_review_whose_run_ended_in_an_error_says_to_run_local_ci_again(caller, tmp_path, claude):
+    claude(stdout=ERROR_RESULT)
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 1
+    log = review_log(tmp_path)
+    assert "Review: the Claude run ended in an error: Prompt is too long\n" in log
+    assert log.endswith(
+        "  Fix the cause it names (the model or effort the caller's review job gives, or your "
+        "`claude` sign-in), then run local-ci again.\n"
+    )
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in log
+    assert "re-run the review job" not in log
+
+
+def test_a_review_with_no_comment_says_to_run_local_ci_again(caller, tmp_path, claude):
+    claude({"verdict": "APPROVE", "summary": "s"})
+
+    run_local_ci(caller(reviewed()), tmp_path)
+
+    log = review_log(tmp_path)
+    assert "a non-empty `comment`; run local-ci again." in log
+    assert "re-run the review job" not in log
+
+
+def test_a_review_that_passes_keeps_nothing_under_the_logs_folder(caller, tmp_path, claude):
+    claude()
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 0
+    assert not (tmp_path / "logs").exists()
+
+
 def test_a_review_with_no_comment_fails_even_when_it_approves(caller, tmp_path, capsys, claude):
     claude({"verdict": "APPROVE", "summary": "s"})
 
