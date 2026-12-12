@@ -55,7 +55,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     try:
         chosen = resolve(given, from_base(args.base, PATH))
     except ReviewModelError as error:
-        print(error)
+        print(error, file=sys.stderr)
         return 1
     for key in KEYS:
         print(f"{key}={chosen[key]}")

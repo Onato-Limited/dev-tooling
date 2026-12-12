@@ -323,9 +323,12 @@ def test_when_the_pr_changes_the_calling_workflow_the_verdict_says_that_is_why(t
 def test_when_the_pr_leaves_the_calling_workflow_alone_the_verdict_gives_the_usual_causes(
     tmp_path,
 ):
-    said = verdict_without_a_run(tmp_path, changed=False)
-
-    assert said.startswith("Review: Claude did not run, so there is no review.")
+    assert verdict_without_a_run(tmp_path, changed=False) == (
+        "Review: Claude did not run, so there is no review. The Review step's log says\n"
+        "why. Most often the Claude GitHub App is not installed on this repository, or\n"
+        "the calling workflow differs from the default branch's copy: a PR cannot add or\n"
+        "change its own reviewer. Fix that, then re-run this job.\n"
+    )
 
 
 def test_the_verdict_reads_the_calling_workflow_base_and_head_from_github():

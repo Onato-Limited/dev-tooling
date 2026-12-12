@@ -88,5 +88,9 @@ def test_a_bad_file_fails_the_command_saying_why(repo, capsys):
 
     assert review_models.main(["--base", "base", "--model", "", "--fallback-model", ""]) == 1
 
-    out = capsys.readouterr().out
-    assert out.startswith("Review: .github/review-model on the base branch has an unknown key")
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err == (
+        "Review: .github/review-model on the base branch has an unknown key, modle, on line 1. "
+        "Its keys are model and fallback-model.\n"
+    )
