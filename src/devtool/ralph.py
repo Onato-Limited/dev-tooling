@@ -62,6 +62,7 @@ class PullRequest:
     checks: str = CHECKS_PASSED
     failed_checks: tuple[str, ...] = ()  # the head's failed checks, by name, sorted
     never_started: tuple[int, ...] = ()  # head runs with a job cancelled before any step
+    approval_runs: tuple[int, ...] = ()  # head runs whose size or codeowners job failed
     head: str = ""
     local_passed: bool | None = None  # the app's local-ci results at the head; None if none yet
 
@@ -196,8 +197,11 @@ def stuck_reason(outcome: Outcome, pr: PullRequest | None) -> str | None:
 
 def only_approval_fails(pr: PullRequest) -> bool:
     """Every failed check is one only a person's approving review passes."""
-    names = [name.rpartition("/")[2].strip() for name in pr.failed_checks]
-    return bool(names) and all(name in APPROVAL_CHECKS for name in names)
+    return bool(pr.failed_checks) and all(map(is_approval_check, pr.failed_checks))
+
+
+def is_approval_check(name: str) -> bool:
+    return name.rpartition("/")[2].strip() in APPROVAL_CHECKS
 
 
 def not_green(pr: PullRequest) -> bool:
@@ -753,8 +757,28 @@ class _Loop:
             return True
         if not_green(pr):
             first = self.red_since_approval.setdefault(pr.number, self.clock())
-            return self.clock() - first < RERUN_GRACE
+            return self.clock() - first < RERUN_GRACE or self.rerun_approval_runs(pr)
         return False
+
+    def rerun_approval_runs(self, pr: PullRequest) -> bool:
+        """Re-runs, once each, the runs whose size or codeowners job failed before the approval,
+        when nothing else is red, as approval-rerun.yml does where a repo has it. Whether one
+        was started, so the grace starts again; a refused one is left to a resumed session."""
+        if not only_approval_fails(pr):
+            return False
+        started = False
+        for run in [r for r in pr.approval_runs if r not in self.rerun]:
+            try:
+                self.github.rerun_failed(run)
+            except GitHubError as error:
+                self.say(f"PR #{pr.number}: run {run} can't be re-run: {error}")
+                continue
+            self.say(f"PR #{pr.number}: re-running run {run}, which failed before your approval")
+            self.rerun.add(run)
+            started = True
+        if started:
+            self.red_since_approval[pr.number] = self.clock()
+        return started
 
     def merge_approved(self, pr: PullRequest, issue: int) -> str | None:
         """Takes over the approved PR's merge, with no resumed session; or says why it can't, and

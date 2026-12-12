@@ -1398,3 +1398,17 @@ def test_the_pr_query_asks_for_steps_and_workflow_runs_on_the_head_commit_only()
     assert "workflowRun" not in history_part
     assert "steps(first: 1) { totalCount }" in head_part
     assert "checkSuite { workflowRun { databaseId } }" in head_part
+
+
+def test_pull_request_names_the_runs_of_the_heads_failed_size_and_codeowners():
+    head = runs_commit(
+        run("policy / size", "FAILURE", "2026-11-27T09:00:00Z", run_id=901),
+        run("policy / codeowners", "FAILURE", "2026-11-27T09:00:00Z", run_id=902),
+        run("policy / protected-paths", "FAILURE", "2026-11-27T09:00:00Z", run_id=903),
+        run("approval / size", "SUCCESS", "2026-11-27T09:00:00Z", run_id=904),
+        run("codeowners", "FAILURE", "2026-11-27T09:00:00Z", run_id=None),
+    )
+
+    pr = adapter(FakeGh(pr_reply(commits=[head]))).pull_request(41)
+
+    assert pr.approval_runs == (901, 902)

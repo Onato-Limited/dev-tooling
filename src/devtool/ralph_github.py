@@ -21,6 +21,7 @@ from devtool.ralph import (
     PullRequest,
     RedCheck,
     branch_name,
+    is_approval_check,
 )
 
 Run = Callable[[list[str], str | None], str]
@@ -340,6 +341,7 @@ class GitHubAdapter:
             checks=checks_state(commits[-1]),
             failed_checks=tuple(sorted(n for n, c in commits[-1].items() if c == FAILURE)),
             never_started=never_started(pr["headCommit"]["nodes"][-1]["commit"]),
+            approval_runs=approval_runs(pr["headCommit"]["nodes"][-1]["commit"]),
         )
 
     def rerun_failed(self, run: int) -> None:
@@ -696,6 +698,21 @@ def never_started(commit: dict) -> tuple[int, ...]:
         elif run["conclusion"] in ("CANCELLED", FAILURE):
             failed.add(number)
     return tuple(sorted(unstarted - failed))
+
+
+def approval_runs(commit: dict) -> tuple[int, ...]:
+    """The workflow runs whose size or codeowners job failed, which only an approval passes."""
+    return tuple(
+        sorted(
+            {
+                run["checkSuite"]["workflowRun"]["databaseId"]
+                for name, run in newest_runs(commit).items()
+                if run["conclusion"] == FAILURE
+                and is_approval_check(name)
+                and run["checkSuite"]["workflowRun"]
+            }
+        )
+    )
 
 
 def all_passed(runs: dict[str, str]) -> bool:

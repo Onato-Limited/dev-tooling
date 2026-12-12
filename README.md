@@ -231,6 +231,11 @@ check name ends in `/ size` or `/ codeowners`, it re-runs that run's failed jobs
 <run-id> --failed` does, since GitHub takes one re-run of a run at a time. A run still going is
 skipped, and named. Don't list it in `.github/required-checks`.
 
+The Ralph loop does the same for a PR it stopped for your approval, in a repo without
+`approval-rerun.yml`: five minutes after the approval, if only `size` and `codeowners` are still
+red, it re-runs those runs once, and merges the PR when they pass. If GitHub refuses the re-run,
+the issue goes back to Todo, and its resumed session says what the app lacks.
+
 ## Claude review
 
 Reviews a PR with Claude Code against your repo's rules, leaves inline comments and a summary
