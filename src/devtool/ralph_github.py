@@ -120,6 +120,16 @@ query($owner: String!, $repo: String!, $number: Int!) {
         nodes {
           commit {
             statusCheckRollup {
+              contexts(first: 100) { nodes { ... on CheckRun { name conclusion startedAt } } }
+            }
+          }
+        }
+      }
+      # Step counts on every run of 100 commits take GitHub past its timeout (HTTP 502).
+      headCommit: commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
               contexts(first: 100) { nodes { ... on CheckRun {
                 name conclusion startedAt
                 steps(first: 1) { totalCount }
@@ -329,7 +339,7 @@ class GitHubAdapter:
             and all_passed(commits[-1]),
             checks=checks_state(commits[-1]),
             failed_checks=tuple(sorted(n for n, c in commits[-1].items() if c == FAILURE)),
-            never_started=never_started(pr["commits"]["nodes"][-1]["commit"]),
+            never_started=never_started(pr["headCommit"]["nodes"][-1]["commit"]),
         )
 
     def rerun_failed(self, run: int) -> None:
