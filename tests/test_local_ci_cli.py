@@ -127,6 +127,30 @@ def test_local_ci_audit_audits_a_commit_on_main_through_github(monkeypatch):
     assert isinstance(seen[0][1], GhForge)
 
 
+USAGE = "usage: devtool local-ci [-h] [--plan] [--base BASE] [--merge] [--audit SHA] [pr]\n"
+
+
+def test_local_ci_help_says_what_it_does_and_what_each_option_is_for(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as exit_:
+        local_ci.main(["--help"])
+
+    assert exit_.value.code == 0
+    assert capsys.readouterr().out == (
+        f"{USAGE}\nRun a PR's required checks on this machine, as CI runs them, for when Actions "
+        "can't.\n\n"
+        "positional arguments:\n"
+        "  pr           the PR whose checks to run\n\n"
+        "options:\n"
+        "  -h, --help   show this help message and exit\n"
+        "  --plan       print each check's command, and stop\n"
+        "  --base BASE  --plan's ref to read the checks from (origin/HEAD)\n"
+        "  --merge      merge the PR, as merge-when-green would, if green\n"
+        "  --audit SHA  audit a commit on main that a PR merged as, from the results posted at "
+        "its head\n"
+    )
+
+
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
@@ -136,11 +160,12 @@ def test_local_ci_audit_audits_a_commit_on_main_through_github(monkeypatch):
         (["--audit", "5ca1ab1e", "--base", "x"], "--audit audits a commit on main: drop --base"),
     ],
 )
-def test_local_ci_audit_takes_no_pr_merge_or_plan(argv, error, capsys):
+def test_local_ci_audit_takes_no_pr_merge_or_plan(argv, error, capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "200")
     with pytest.raises(SystemExit):
         local_ci.main(argv)
 
-    assert error in capsys.readouterr().err
+    assert capsys.readouterr().err == f"{USAGE}devtool local-ci: error: {error}\n"
 
 
 SHA = "5ca1ab1e" * 5
@@ -177,12 +202,13 @@ def test_ghforge_finds_no_pr_for_a_commit_its_prs_didnt_merge_as():
         (["--plan", "--merge"], "--merge merges a PR: give its number instead of --plan"),
     ],
 )
-def test_arguments_that_dont_go_together_run_nothing_and_exit_2(argv, error, capsys):
+def test_arguments_that_dont_go_together_run_nothing_and_exit_2(argv, error, capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "200")
     with pytest.raises(SystemExit) as exit_:
         local_ci.main(argv)
 
     assert exit_.value.code == 2
-    assert error in capsys.readouterr().err
+    assert capsys.readouterr().err == f"{USAGE}devtool local-ci: error: {error}\n"
 
 
 def test_a_gh_call_that_fails_names_the_command():

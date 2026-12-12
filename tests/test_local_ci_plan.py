@@ -390,3 +390,18 @@ def test_a_quoted_false_is_read_as_required_checks_reads_it(repo, capsys):
     )
 
     assert plan(capsys) == (0, "policy / size: pr-size --limit 400 (pr-policy.yml@v2)\n")
+
+
+def test_with_no_base_the_plan_is_origin_heads(repo, capsys):
+    checkout = repo(
+        {
+            ".github/local-ci.toml": '[checks]\nbuild = "make test"\n',
+            ".github/required-checks": "build\n",
+        },
+        {".github/required-checks": "lint\n"},
+    )
+    git(checkout, "update-ref", "refs/remotes/origin/main", "main")
+    git(checkout, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+    assert main(["--plan"]) == 0
+    assert capsys.readouterr().out == "build: $ make test\n"
