@@ -15,7 +15,14 @@ from devtool.ralph import (
     PullRequest,
     RedCheck,
 )
-from devtool.ralph_github import GitHubAdapter, gh_runner
+from devtool.ralph_github import (
+    MILESTONE_QUERY,
+    OPEN_PRS_QUERY,
+    PULL_REQUEST_QUERY,
+    STATUS_LOOKUP_QUERY,
+    GitHubAdapter,
+    gh_runner,
+)
 
 
 class FakeGh:
@@ -53,7 +60,7 @@ def adapter(
         merge_mode=merge_mode,
         audit_check="main-audit / audit",
         inbox_url=inbox_url,
-        local_ci=local_ci,
+        **({"local_ci": True} if local_ci else {}),
     )
 
 
@@ -96,6 +103,7 @@ def test_milestone_issues_come_from_the_parents_sub_issues_with_status_and_open_
                             sub_issue(8, blockers=[(6, "CLOSED"), (7, "OPEN")]),
                             sub_issue(9, status="Todo", project=5),
                             sub_issue(10, labels=["bug", "draft"]),
+                            sub_issue(11, labels=["bug"]),
                         ]
                     }
                 }
@@ -111,6 +119,7 @@ def test_milestone_issues_come_from_the_parents_sub_issues_with_status_and_open_
         Issue(8, "Todo", open_blockers=(7,)),
         Issue(9, "No status"),
         Issue(10, "Todo", draft=True),
+        Issue(11, "Todo"),
     ]
     args, _ = gh.calls[0]
     assert args[:2] == ["api", "graphql"]
@@ -237,7 +246,7 @@ def test_gh_runner_sends_stdin_to_gh_and_returns_its_output():
     assert output == "ok\n"
     args, kwargs = process.calls[0]
     assert args == ["gh", "issue", "comment", "7"]
-    assert kwargs["input"] == "body"
+    assert kwargs == {"input": "body", "capture_output": True, "text": True}
 
 
 def test_gh_runner_raises_the_command_and_its_error_when_gh_fails():
@@ -812,11 +821,11 @@ def job(name, conclusion, steps, run_id, started_at="2026-11-27T08:00:00Z"):
 
 def test_pull_request_lists_the_runs_whose_head_job_was_cancelled_before_any_step():
     head = runs_commit(
+        job("other-app", "CANCELLED", 0, None),  # not an Actions run
         job("ci-ios", "CANCELLED", 0, 900),
         job("ci-android", "CANCELLED", 0, 900),  # one run, listed once
         job("lint", "CANCELLED", 2, 901),  # a step ran: cancelled for real
         job("build", "FAILURE", 0, 902),
-        job("other-app", "CANCELLED", 0, None),  # not an Actions run
         job("ci-mac", "CANCELLED", 0, 903, started_at="2026-11-27T07:00:00Z"),
         job("ci-mac", "SUCCESS", 4, 903),  # its re-run passed
         job("matrix-a", "FAILURE", 3, 904),  # fail-fast: a real failure...
@@ -1279,3 +1288,73 @@ def test_a_required_checks_read_that_fails_otherwise_is_raised_not_taken_as_none
 
     with pytest.raises(GitHubError, match="HTTP 403"):
         adapter(gh).red_checks()
+
+
+@pytest.mark.parametrize(
+    ("query", "reply", "read", "variables"),
+    [
+        (
+            MILESTONE_QUERY,
+            {"repository": {"issue": {"subIssues": {"nodes": []}}}},
+            lambda github: github.milestone_issues(2),
+            ["owner=owner", "repo=repo", "number=2"],
+        ),
+        (
+            PULL_REQUEST_QUERY,
+            pr_reply(commits=[commit()]),
+            lambda github: github.pull_request(41),
+            ["owner=owner", "repo=repo", "number=41"],
+        ),
+        (
+            OPEN_PRS_QUERY,
+            open_pr_reply(),
+            lambda github: github.issue_prs(119),
+            ["owner=owner", "repo=repo", "number=119", "branch=someone/119-ralph"],
+        ),
+        (
+            STATUS_LOOKUP_QUERY,
+            status_lookup([("PVTI_38", 2, "the-board")]),
+            lambda github: github.set_status(38, "Done"),
+            ["board_owner=the-board", "owner=owner", "repo=repo", "number=38", "project=2"],
+        ),
+    ],
+    ids=["milestone issues", "pull request", "issue PRs", "status lookup"],
+)
+def test_each_graphql_read_sends_its_query_with_this_repo_and_the_number_asked_about(
+    query, reply, read, variables
+):
+    gh = FakeGh(reply, {})
+
+    read(adapter(gh, board_owner="the-board"))
+
+    assert sent_query(gh.calls[0]) == f"query={query}"
+    assert sent_variables(gh.calls[0]) == variables
+
+
+def test_with_local_ci_a_results_comment_from_another_author_is_skipped_not_the_end():
+    comments = [
+        results(HEAD_A, ("build", "fail"), login="someone"),
+        results(HEAD_B, ("build", "fail")),
+    ]
+    gh = FakeGh(pr_reply(commits=RED, comments=comments))
+
+    assert adapter(gh, local_ci=True).pull_request(40).ci_failure_streak == 1
+
+
+def test_with_local_ci_a_head_run_again_after_another_counts_as_the_newest():
+    comments = [
+        results(HEAD_A, ("build", "fail")),
+        results(HEAD_B, ("build", "pass")),
+        results(HEAD_A, ("build", "fail")),
+    ]
+    gh = FakeGh(pr_reply(commits=RED, comments=comments))
+
+    assert adapter(gh, local_ci=True).pull_request(40).ci_failure_streak == 1
+
+
+def test_with_local_ci_a_results_comment_that_names_no_head_still_counts():
+    headless = results(HEAD_A, ("build", "fail"))
+    headless = {**headless, "body": headless["body"].replace(f" at {HEAD_A},", "")}
+    gh = FakeGh(pr_reply(commits=RED, comments=[headless]))
+
+    assert adapter(gh, local_ci=True).pull_request(40).ci_failure_streak == 1
