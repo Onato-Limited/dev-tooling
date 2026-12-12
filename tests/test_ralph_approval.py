@@ -33,14 +33,14 @@ def a_loop(github, said=None):
     )
 
 
-def first_waits(first_state):
-    """PR 50 for #5, set up per case, waits ahead of PR 60 for #6, approved and green."""
+def first_waits(first_state, said=None):
+    """PR 50 for #5, set up per case, waits ahead of PR 60 for #6, approved but red."""
     github = FakeGitHub([Issue(5, "In review"), Issue(6, "In review")])
     github.prs[50] = PullRequest(number=50, checks=CHECKS_PASSED)
     github.prs[60] = PullRequest(number=60, checks=CHECKS_FAILED, failed_checks=("ci / test",))
     github.reviewed = {60}
     first_state(github)
-    loop = a_loop(github)
+    loop = a_loop(github, said)
     loop.awaiting = {50: 5, 60: 6}
     loop.asked = {50: 5, 60: 6, 70: 7}
     loop.stuck = {6: "stopped for approval", 7: "other"}
@@ -71,9 +71,11 @@ def merging(github):
     ids=["closed", "not yet approved", "re-runs still running", "merged by the loop"],
 )
 def test_a_first_pr_still_waiting_or_done_does_not_stop_the_next_from_being_taken_back(first_state):
-    github, loop = first_waits(first_state)
+    said = []
+    github, loop = first_waits(first_state, said)
 
     assert loop.take_back_approved() is True
+    assert "#6 → Todo (PR #60 was approved, but ci / test failed)" in said
 
     assert 60 not in loop.awaiting
     assert loop.red_since_approval == {70: 0.0}
