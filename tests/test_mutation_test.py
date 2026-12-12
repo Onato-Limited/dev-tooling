@@ -147,11 +147,6 @@ def test_a_deleted_first_line_names_nothing(repo):
     assert scope("main", repo) == []
 
 
-def test_an_unknown_base_fails(repo):
-    with pytest.raises(subprocess.CalledProcessError):
-        scope("nope", repo)
-
-
 def test_an_unknown_base_fails_the_run_naming_the_ref(repo, capsys):
     mutmut = Mutmut()
 
@@ -358,5 +353,17 @@ def test_a_failed_run_without_a_base_fails_with_its_code(repo, capsys):
 
     assert capsys.readouterr().out == (
         "mutation-test: mutmut run failed (exit 2); its output is above. If it names a stale "
+        "mutants/ directory, delete that and run again.\n"
+    )
+
+
+def test_a_scoped_run_that_crashed_before_writing_mutants_fails_with_its_code(repo, capsys):
+    change(repo, "return x + 1", "return x + 2")
+    mutmut = Mutmut("", code=1, cwd=repo)
+
+    assert mutation_test.main(["--base", "main"], run=mutmut, cwd=repo) == 1
+
+    assert capsys.readouterr().out == (
+        "mutation-test: mutmut run failed (exit 1); its output is above. If it names a stale "
         "mutants/ directory, delete that and run again.\n"
     )

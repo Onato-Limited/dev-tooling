@@ -103,8 +103,9 @@ def main(
         if any(fnmatch.fnmatchcase(name, pattern) for pattern in names)
     }
     if code:
-        # mutmut refuses a run whose names match no mutant: the changed code has none.
-        if args.base and not mutants:
+        # mutmut refuses a run whose names match no mutant, after writing the project's other
+        # mutants: the changed code has none. A crash before that leaves no results at all.
+        if args.base and not mutants and RESULT.search(results):
             print(f"mutation-test: the functions changed since {args.base} have no mutants.")
             return 0
         print(
