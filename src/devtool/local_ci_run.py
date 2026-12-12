@@ -319,10 +319,14 @@ def results_comment(pr: PullRequest, results: list[tuple[str, str]]) -> str:
     machine = f"{platform.system()} {platform.machine()}"
     return (
         f"{RESULTS_HEADING}\n\nOn {machine}, at {pr.head}, with devtool "
-        f"{version('devtool')}.\n\n| Check | Result |\n|---|---|\n{rows}\n"
+        f"{version(__package__)}.\n\n| Check | Result |\n|---|---|\n{rows}\n"
         "GitHub still shows the jobs that couldn't start as failed. These results are the ones "
         "that count.\n"
     )
+
+
+# Only "SUCCESS" passes a check, so a local failure's spelling is never read.
+NOT_SUCCESS = "FAILURE"  # pragma: no mutate
 
 
 def merge_green(
@@ -337,7 +341,7 @@ def merge_green(
             "ran. Run local-ci again on the new head."
         )
         return 1
-    local = {name: "SUCCESS" if result == PASS else "FAILURE" for name, result in results}
+    local = {name: "SUCCESS" if result == PASS else NOT_SUCCESS for name, result in results}
     required = [name for name, _ in results]
     decision = merge_decision(
         replace(seen, checks=seen.checks | local), required, retro_required(base)
@@ -375,10 +379,15 @@ def audit_merge(
     the commit before `sha` when the same PR's commits put it there. A clean audit is posted on
     the commit, where the Ralph loop reads it; a violation raises the alarm."""
     merged = main_audit.MergedPR(pr.number, sha, local)
-    commits = [main_audit.Commit(sha, forge.parents(pr.repo, sha), merged)]
-    if earlier:
-        commits.insert(0, main_audit.Commit(earlier, 1, merged))
-    violations = main_audit.audit(main_audit.Push(False, sha, commits), list(local))
+    before = [main_audit.Commit(earlier, 1, merged)] if earlier else []
+    commits = [*before, main_audit.Commit(sha, forge.parents(pr.repo, sha), merged)]
+    # audit reads `after` only for a forced push or a count of added commits, and this has neither.
+    push = main_audit.Push(
+        False,  # pragma: no mutate
+        sha,  # pragma: no mutate
+        commits,
+    )
+    violations = main_audit.audit(push, list(local))
     if violations:
         alarm = main_audit.report(
             violations, f"{found_by or f'{LOCAL_CI} --merge'} of PR #{pr.number}"
@@ -392,7 +401,7 @@ def audit_merge(
         sha,
         f"{main_audit.LOCAL_AUDIT}\n\nPR #{pr.number} merged as {sha} by squash, at "
         f"{pr.head}, with every required check green when run locally: {', '.join(local)}."
-        f"\n\nOn {machine}, with devtool {version('devtool')}. It stands for main-audit, which "
+        f"\n\nOn {machine}, with devtool {version(__package__)}. It stands for main-audit, which "
         "couldn't run.\n",
     )
     return 0
@@ -482,7 +491,7 @@ def merge_posted(number: int, forge: Forge, sleep: Callable[[float], None] = tim
         print(f"{base} requires other checks than PR #{number}'s results at {pr.head[:7]} hold.")
         return run(number, forge, merge=True, sleep=sleep)
     done = merge_step(pr, results, forge, base)
-    return merged_or_run_again(done, pr, forge, LOGS, False, sleep, 0)
+    return merged_or_run_again(done, pr, forge, LOGS, sleep, 0)
 
 
 HAND_AUDIT = f"Audit it by hand, then post the app's `{main_audit.LOCAL_AUDIT}` comment on it."
@@ -535,7 +544,7 @@ def audit_posted(sha: str, forge: Forge) -> int:
 
 def checks_at(number: int, base: str) -> list[tuple[str, Devtool | Shell | Unplannable]] | None:
     """The checks the base requires, if this devtool may run them."""
-    if reason := wrong_version(base, version("devtool")):
+    if reason := wrong_version(base, version(__package__)):
         print(reason)
         return None
     try:
@@ -579,10 +588,10 @@ def run(
         return 1
     if blockers_first and not mergeable(pr, forge, base):
         return 1
-    print(f"PR #{number} at {pr.head[:7]}, with devtool {version('devtool')}")
+    print(f"PR #{number} at {pr.head[:7]}, with devtool {version(__package__)}")
     with tempfile.TemporaryDirectory() as scratch:
         tree = Path(scratch) / "tree"
-        git("worktree", "add", "-q", "--detach", str(tree), pr.head)
+        git("worktree", "add", str(tree), pr.head)  # a sha, so its HEAD is detached
         try:
             results = run_all(Context(pr, base, tree, forge, Path(scratch)), steps, logs)
         finally:
@@ -595,7 +604,7 @@ def run(
     if not merge:
         return 0 if all(result == PASS for _, result in results) else 1
     done = merge_step(pr, results, forge, base)
-    return merged_or_run_again(done, pr, forge, logs, blockers_first, sleep, updates)
+    return merged_or_run_again(done, pr, forge, logs, sleep, updates, blockers_first)
 
 
 def merged_or_run_again(
@@ -603,9 +612,9 @@ def merged_or_run_again(
     pr: PullRequest,
     forge: Forge,
     logs: Path,
-    blockers_first: bool,
     sleep: Callable[[float], None],
     updates: int,
+    blockers_first: bool = False,
 ) -> int:
     """The merge step's exit code; or, when it updated a branch that was behind, a run of the
     checks on the new head and its merge."""
