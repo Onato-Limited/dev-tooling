@@ -309,6 +309,8 @@ class ClaudeSession:
         return self._off_main(prompt, "improve", while_running, "Improver started")
 
     def fix_main(self, check: RedCheck, while_running: Callable[[], None]) -> Improvement:
+        if check.pr is None:
+            return Improvement(needs_human=f"`{check.name}` is red with no PR to blame")
         prompt = (
             files("devtool")
             .joinpath("ralph_fix_main.md")

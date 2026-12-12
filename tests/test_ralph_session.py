@@ -680,6 +680,18 @@ def test_the_fix_main_prompt_says_whether_the_blamed_prs_work_comes_back(tmp_pat
     assert said in processes.claude()[0][2]
 
 
+def test_a_check_with_no_pr_to_blame_starts_no_fix_main_session(tmp_path):
+    processes = FakeProcesses(result("PR: #70"))
+    _, claude = session(tmp_path, processes)
+
+    fixed = claude.fix_main(
+        RedCheck("lint", "https://github.com/o/r/actions/runs/9", None), nothing
+    )
+
+    assert fixed == Improvement(needs_human="`lint` is red with no PR to blame")
+    assert processes.calls == []
+
+
 def test_a_fix_main_session_without_a_worktree_needs_a_human_and_starts_no_claude(tmp_path):
     processes = FakeProcesses(result("PR: #70"))
     processes.fails = {"fetch": subprocess.CompletedProcess([], 128, "", "fatal: offline\n")}
