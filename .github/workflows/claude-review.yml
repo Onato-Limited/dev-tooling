@@ -162,6 +162,7 @@ jobs:
           OUTPUT: ${{ steps.fallback.outputs.structured_output || steps.review.outputs.structured_output }}
           EXECUTION_FILE: ${{ steps.fallback.outputs.execution_file || steps.review.outputs.execution_file }}
           EFFORT: ${{ inputs.effort }}
+          FIRST_EXECUTION: ${{ steps.fallback.outcome != 'skipped' && steps.review.outputs.execution_file || '' }}
           FINGERPRINT: ${{ steps.unchanged.outputs.fingerprint }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
@@ -171,6 +172,7 @@ jobs:
           uv run --quiet --frozen --no-dev --project .devtool devtool review-comment \
             --output "$RUNNER_TEMP/output.json" --execution "$EXECUTION_FILE" \
             --effort "$EFFORT" --fingerprint "$FINGERPRINT" --head "$HEAD_SHA" \
+            --first-execution "$FIRST_EXECUTION" \
             > "$RUNNER_TEMP/comment.md"
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
       # Runs even when the review or the comment failed, so a refused tool or a missing verdict
@@ -181,6 +183,7 @@ jobs:
           OUTPUT: ${{ steps.fallback.outputs.structured_output || steps.review.outputs.structured_output }}
           EXECUTION_FILE: ${{ steps.fallback.outputs.execution_file || steps.review.outputs.execution_file }}
           FALLBACK_OUTCOME: ${{ steps.fallback.outcome }}
+          FIRST_EXECUTION: ${{ steps.fallback.outcome != 'skipped' && steps.review.outputs.execution_file || '' }}
           FALLBACK_MODEL: ${{ steps.models.outputs.fallback-model }}
           CALLER: ${{ github.workflow_ref }}
           BASE_REF: ${{ github.base_ref }}
@@ -220,4 +223,5 @@ jobs:
           fi
           printf '%s' "$OUTPUT" > "$RUNNER_TEMP/output.json"
           uv run --quiet --frozen --no-dev --project .devtool devtool review-verdict \
-            --output "$RUNNER_TEMP/output.json" --execution "$EXECUTION_FILE"
+            --output "$RUNNER_TEMP/output.json" --execution "$EXECUTION_FILE" \
+            --first-execution "$FIRST_EXECUTION"

@@ -6,15 +6,7 @@ from pathlib import Path
 from typing import TextIO
 
 from devtool.review_skip import marker
-from devtool.review_verdict import VERDICTS, read_json
-
-
-def model_that_ran(execution: Path) -> str | None:
-    messages = read_json(execution)
-    for message in messages if isinstance(messages, list) else []:
-        if isinstance(message, dict) and message.get("subtype") == "init":
-            return message.get("model")
-    return None
+from devtool.review_verdict import VERDICTS, first_model_error, model_that_ran, read_json
 
 
 def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
@@ -26,6 +18,9 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
         "--fingerprint", help="what was reviewed, from review-skip; recorded in a hidden marker"
     )
     parser.add_argument("--head", default="", help="the PR's head commit the review judged")
+    parser.add_argument(
+        "--first-execution", type=Path, help="the review's model's run, when the fallback ran"
+    )
     args = parser.parse_args(argv)
 
     output = read_json(args.output)
@@ -40,6 +35,8 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     model = model_that_ran(args.execution)
     by = f"`{model}`" if model else "an unknown model (the run has no init message naming one)"
     footer = f"Reviewed by {by} at effort `{args.effort}`."
+    if failed := first_model_error(args.first_execution):
+        footer += f"\n{failed}"
     verdict = output.get("verdict")
     if args.fingerprint and verdict in VERDICTS:
         footer += f"\n\n{marker(verdict, args.fingerprint, args.head)}"
