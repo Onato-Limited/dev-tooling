@@ -1147,7 +1147,7 @@ LINT_RED = "`lint` (https://github.com/owner/repo/actions/runs/9), with no PR to
 def test_main_is_red_when_a_required_checks_newest_completed_run_failed(history, red):
     gh = FakeGh(REQUIRED, main_history(*history))
 
-    assert adapter(gh).red_main() == red
+    assert ", ".join(map(str, adapter(gh).red_checks())) == (red or "")
     assert gh.calls[0][0] == [
         "api",
         "repos/owner/repo/contents/.github/required-checks",
@@ -1254,23 +1254,23 @@ def test_a_red_checks_text_names_the_pr_it_blames(check, text):
     assert str(check) == text
 
 
-def test_red_main_names_each_red_check_with_the_pr_it_blames():
+def test_red_checks_name_each_red_check_with_the_pr_it_blames():
     history = main_history(
         [audit_run("FAILURE", name="lint"), audit_run("FAILURE", name="policy / size", run_id=10)],
         [audit_run("SUCCESS", name="lint")],
     )
     gh = FakeGh(REQUIRED, merged_by(history, 0, 40, 12))
 
-    assert adapter(gh).red_main() == (
+    assert ", ".join(map(str, adapter(gh).red_checks())) == (
         f"`lint` ({LINT}), turned red by PR #40 (closes #12), "
         "`policy / size` (https://github.com/owner/repo/actions/runs/10), with no PR to blame"
     )
 
 
-def test_a_repo_without_required_checks_has_no_red_main():
+def test_a_repo_without_required_checks_has_no_red_checks():
     gh = FakeGh(GitHubError("gh api: HTTP 404: Not Found"))
 
-    assert adapter(gh).red_main() is None
+    assert adapter(gh).red_checks() == []
     assert len(gh.calls) == 1
 
 
@@ -1278,4 +1278,4 @@ def test_a_required_checks_read_that_fails_otherwise_is_raised_not_taken_as_none
     gh = FakeGh(GitHubError("gh api: HTTP 403: rate limited"))
 
     with pytest.raises(GitHubError, match="HTTP 403"):
-        adapter(gh).red_main()
+        adapter(gh).red_checks()

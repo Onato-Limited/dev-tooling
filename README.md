@@ -802,14 +802,25 @@ Before it takes each issue, and once it runs out of issues, it reads `main`'s re
 from `.github/required-checks`. If one's newest run on `main`'s latest commits failed or timed
 out, it takes no more issues and starts no improver. A cancelled run doesn't count, so the run
 before it decides. A newest run Actions refused before any step means Actions no longer checks
-`main` (`--local-ci` checks each PR instead), so an older red run doesn't hold. Its open PRs still
-get their hour to merge, and then it stops with `NEEDS_HUMAN: main is red: …`, naming each red
-check, its run, and the PR that turned it red with the issues that PR closed: the PR that merged
-the oldest commit of the check's red streak, back to its last green run. When main's last 20
-commits show no green run of it, that commit came from no PR, or a commit between it and the
-green run has no run of the check (none, refused or cancelled), so either could have broken it,
-it says there is no PR to blame.
-Revert or fix the PR that broke `main`, then start the loop again.
+`main` (`--local-ci` checks each PR instead), so an older red run doesn't hold.
+
+The PR to blame for a red check is the one that merged the oldest commit of its red streak, back
+to its last green run. There is none when main's last 20 commits show no green run of it, when
+that commit came from no PR, or when a commit between it and the green run has no run of the
+check (none, refused or cancelled), since either could have broken it.
+
+With a PR to blame, the loop first reopens each issue that PR closed, moves it to Todo, and
+comments there why, so a revert can never leave the issue closed. Then a fix-main session, in a
+detached worktree of `main` with the packaged `ralph_fix_main.md` prompt, reverts the PR as a PR of
+its own with auto-merge on, or fixes it forward when the fix is one or two obvious lines. The loop
+messages you which PR reverts it, and waits for that PR to merge and for `main`'s checks to run on
+it, for up to an hour each. Each blamed PR gets one fix-main session a run.
+
+The loop stops with `NEEDS_HUMAN: main is red: …` when there is no PR to blame, when the
+fix-main session needs you or opens no PR, when its PR doesn't merge within the hour, or when
+`main` is still red an hour after it merged. Its open PRs still get their hour to merge first.
+The stop names each red check, its run, and the PR it blames with the issues that PR closed, or
+says there is no PR to blame. Revert or fix the PR that broke `main`, then start the loop again.
 
 After every pass the loop removes the worktree and branch of each closed issue, however its PR
 merged: by you, by auto-merge while the loop was stopped, or in another run. It keeps the

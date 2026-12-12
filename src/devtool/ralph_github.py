@@ -545,9 +545,6 @@ class GitHubAdapter:
         ]
         return trailing_failures([FAILURE if f else SUCCESS for f in failed])
 
-    def red_main(self) -> str | None:
-        return ", ".join(str(check) for check in self.red_checks()) or None
-
     def red_checks(self) -> list[RedCheck]:
         """main's required checks whose newest completed run on its latest commits failed. A
         repo without .github/required-checks requires none."""

@@ -24,7 +24,8 @@ class FakeGitHub:
         self.undrafted = []
         self.plan_asked = 0
         self.audit_failed = None  # the URL of main's latest audit run, if it is red
-        self.red = None  # main's red required checks, as `red_main` names them
+        self.red = []  # main's red required checks
+        self.reopened = []
         self.unaudited = []  # main's merges whose audit runs Actions refused, oldest first
         self.violations = []  # open policy-violation issues
         self.reviewed = set()  # PRs the owner has approved by review
@@ -83,8 +84,8 @@ class FakeGitHub:
     def policy_violations(self):
         return self.violations
 
-    def red_main(self):
-        return self.red
+    def red_checks(self):
+        return list(self.red)
 
     def plan_approved(self, parent):
         assert parent == 2
@@ -102,6 +103,10 @@ class FakeGitHub:
     def set_status(self, issue, status):
         self.moves.append((issue, status))
         self.issues[issue] = replace(self.issues[issue], status=status)
+
+    def reopen(self, issue):
+        self.reopened.append(issue)
+        self.issues[issue] = replace(self.issues[issue], is_open=True)
 
     def comment(self, issue, body):
         self.comments.append((issue, body))
@@ -152,6 +157,13 @@ class FakeSession:
         self.improvement = Improvement()
         self.improver_merges = True  # whether the improver's PRs merge at once
         self.improver_pr = {}  # the rest of each improver PR's state, such as its failed checks
+        # (the check, what had been reopened, moved and commented by then) per fix-main run
+        self.fixed_main = []
+        self.fix = Improvement(prs=(70,))
+        self.fix_merges = True  # whether the fix-main PR merges at once
+        self.fix_unmerged = ()  # fix-main PRs that stay open even so
+        self.fix_pr = {}  # the rest of the fix-main PR's state, such as its failed checks
+        self.red_after_fix = []  # main's red checks once the fix-main PR merges
 
     def remove(self, issue):
         self.removed.append(issue)
@@ -183,6 +195,17 @@ class FakeSession:
                 number=number, merged=self.improver_merges, **self.improver_pr
             )
         return self.improvement
+
+    def fix_main(self, check, while_running):
+        gh = self.github
+        self.fixed_main.append((check, list(gh.reopened), list(gh.moves), list(gh.comments)))
+        while_running()
+        for number in self.fix.prs:
+            merges = self.fix_merges and number not in self.fix_unmerged
+            gh.prs[number] = PullRequest(number=number, merged=merges, **self.fix_pr)
+            if merges:
+                gh.red = list(self.red_after_fix)
+        return self.fix
 
     def work(self, issue, while_running):
         self.worked.append(issue.number)
