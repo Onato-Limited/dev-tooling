@@ -136,7 +136,6 @@ def diff(ctx: Context, args: list[str]) -> str:
         cwd=ctx.tree,
         check=True,
         capture_output=True,
-        text=True,
         errors="surrogateescape",
     ).stdout
 
@@ -300,8 +299,8 @@ def run_step(ctx: Context, step: object, log: io.StringIO) -> str:
             return FAIL
 
 
-def git(*args: str) -> None:
-    subprocess.run(["git", *args], check=True, capture_output=True)
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
 
 
 def run_all(ctx: Context, steps: list, logs: Path) -> list[tuple[str, str]]:
@@ -408,9 +407,9 @@ def fetch(number: int, forge: Forge) -> PullRequest | None:
     """The PR, with its base and head fetched from origin."""
     pr = forge.pull(number)
     try:
-        git("fetch", "-q", "origin", pr.base, f"refs/pull/{number}/head")
+        git("fetch", "origin", pr.base, f"refs/pull/{number}/head")
     except subprocess.CalledProcessError as error:
-        print(f"Can't fetch PR #{number} from origin: {error.stderr.decode().strip()}")
+        print(f"Can't fetch PR #{number} from origin: {error.stderr.strip()}")
         return None
     return pr
 
@@ -429,9 +428,8 @@ def fetched(number: int, forge: Forge) -> tuple[PullRequest, str] | None:
         )
         return None
     if pr.author not in allowed:
-        people = " or ".join(sorted(name for name in allowed if not name.startswith("app/")))
         print(
-            f"PR #{number} is by {pr.author}. local-ci runs only PRs by {people} or the Ralph "
+            f"PR #{number} is by {pr.author}. local-ci runs only PRs by {viewer} or the Ralph "
             "app, since the PR's code runs here as you."
         )
         return None
@@ -532,9 +530,7 @@ def audit_posted(sha: str, forge: Forge) -> int:
     local = {name: "SUCCESS" for name, _ in results}
     # A rebase merge's last commit is the PR's merge_commit_sha too: only the commit before it,
     # if it's the same PR's, tells it from a squash.
-    parent = subprocess.run(
-        ["git", "rev-parse", before], check=True, capture_output=True, text=True
-    ).stdout.strip()
+    parent = git("rev-parse", before).strip()
     earlier = parent if number in forge.pr_numbers(parent) else None
     return audit_merge(pr, local, forge, sha, f"{LOCAL_CI} --audit {sha}", earlier)
 
