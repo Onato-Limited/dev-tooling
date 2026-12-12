@@ -96,7 +96,13 @@ def audit(push: Push, required: list[str]) -> list[Violation]:
             f"{len(push.commits)}"
         )
         violations.append(Violation(UNLISTED, push.after, found, UNLISTED_FIX))
-    for commit in push.commits:
+    return violations + commit_violations(push.commits, required)
+
+
+def commit_violations(commits: list[Commit], required: list[str]) -> list[Violation]:
+    """What each commit broke: a PR, its squash, and its checks."""
+    violations = []
+    for commit in commits:
         if commit.pr is None:
             found = "This commit was pushed to main without a PR"
             violations.append(Violation(NO_PR, commit.sha, found, NO_PR_FIX))
@@ -111,7 +117,7 @@ def audit(push: Push, required: list[str]) -> list[Violation]:
             )
             violations.append(Violation(SQUASH, commit.sha, found, SQUASH_FIX))
         not_green = [
-            f"{name} ({commit.pr.checks.get(name, 'missing').lower()})"
+            f"{name} ({commit.pr.checks[name].lower() if name in commit.pr.checks else 'missing'})"
             for name in required
             if commit.pr.checks.get(name) not in GREEN
         ]

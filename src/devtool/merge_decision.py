@@ -4,7 +4,8 @@ from dataclasses import dataclass
 
 LABEL = "merge-when-green"
 RETRO_HEADING = "## Retro notes"
-GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+FAILURE, SUCCESS = "FAILURE", "SUCCESS"
+GREEN = {SUCCESS, "NEUTRAL", "SKIPPED"}
 NO_LABEL = f"no `{LABEL}` label"
 DRAFT = "a draft; mark it ready for review"
 

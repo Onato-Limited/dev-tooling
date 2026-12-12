@@ -44,8 +44,15 @@ from devtool.local_ci import (
     wrong_version,
 )
 from devtool.local_ci_review import OffTheDiff, run_review
+from devtool.merge_decision import (
+    FAILURE,
+    SUCCESS,
+    UpdateBranch,
+    Wait,
+    merge_blockers,
+    merge_decision,
+)
 from devtool.merge_decision import PullRequest as MergeView
-from devtool.merge_decision import UpdateBranch, Wait, merge_blockers, merge_decision
 from devtool.merge_when_green import GitHubError
 from devtool.ralph_config import ConfigError
 from devtool.ralph_token import TokenError
@@ -325,10 +332,6 @@ def results_comment(pr: PullRequest, results: list[tuple[str, str]]) -> str:
     )
 
 
-# Only "SUCCESS" passes a check, so a local failure's spelling is never read.
-NOT_SUCCESS = "FAILURE"  # pragma: no mutate
-
-
 def merge_green(
     pr: PullRequest, results: list[tuple[str, str]], forge: Forge, base: str
 ) -> int | UpdateBranch:
@@ -341,7 +344,7 @@ def merge_green(
             "ran. Run local-ci again on the new head."
         )
         return 1
-    local = {name: "SUCCESS" if result == PASS else NOT_SUCCESS for name, result in results}
+    local = {name: SUCCESS if result == PASS else FAILURE for name, result in results}
     required = [name for name, _ in results]
     decision = merge_decision(
         replace(seen, checks=seen.checks | local), required, retro_required(base)
@@ -381,13 +384,7 @@ def audit_merge(
     merged = main_audit.MergedPR(pr.number, sha, local)
     before = [main_audit.Commit(earlier, 1, merged)] if earlier else []
     commits = [*before, main_audit.Commit(sha, forge.parents(pr.repo, sha), merged)]
-    # audit reads `after` only for a forced push or a count of added commits, and this has neither.
-    push = main_audit.Push(
-        False,  # pragma: no mutate
-        sha,  # pragma: no mutate
-        commits,
-    )
-    violations = main_audit.audit(push, list(local))
+    violations = main_audit.commit_violations(commits, list(local))  # a merge forces no push
     if violations:
         alarm = main_audit.report(
             violations, f"{found_by or f'{LOCAL_CI} --merge'} of PR #{pr.number}"

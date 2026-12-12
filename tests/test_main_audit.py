@@ -89,3 +89,15 @@ def test_a_commit_whose_pr_merged_as_another_commit_is_a_rebase_merge():
             fix=SQUASH_FIX,
         )
     ]
+
+
+def test_a_commit_with_no_pr_does_not_stop_the_next_commit_being_audited():
+    no_pr = Commit("ccc3333", parents=1, pr=None)
+    push = Push(forced=False, after="ddd4444", commits=[no_pr, squashed("ddd4444", 9, {})])
+
+    found = [(violation.sha, violation.found) for violation in audit(push, REQUIRED)]
+
+    assert found == [
+        ("ccc3333", "This commit was pushed to main without a PR"),
+        ("ddd4444", "#9 merged with lint (missing), policy / size (missing)"),
+    ]
