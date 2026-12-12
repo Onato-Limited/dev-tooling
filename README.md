@@ -814,7 +814,8 @@ comments there why, so a revert can never leave the issue closed. Then a fix-mai
 detached worktree of `main` with the packaged `ralph_fix_main.md` prompt, reverts the PR as a PR of
 its own with auto-merge on, or fixes it forward when the fix is one or two obvious lines. The loop
 messages you which PR reverts it, and waits for that PR to merge and for `main`'s checks to run on
-it, for up to an hour each. Each blamed PR gets one fix-main session a run.
+it, for up to an hour each, even when no issue is left to take. Each blamed PR gets one fix-main
+session a run, and the stop summary lists them under "Reverted or fixed forward".
 
 The loop stops with `NEEDS_HUMAN: main is red: …` when there is no PR to blame, when the
 fix-main session needs you or opens no PR, when its PR doesn't merge within the hour, or when

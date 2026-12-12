@@ -2360,7 +2360,10 @@ def test_a_red_main_with_a_pr_to_blame_reopens_its_issues_before_the_fix_main_se
     assert (12, TODO) in moves
     [(issue, body)] = comments
     assert issue == 12
-    assert "`lint`" in body and RUN_5 in body and "reverting PR #40" in body
+    assert body == (
+        f"Back in Todo: main's `lint` failed ({RUN_5}) after PR #40 merged, and the loop is "
+        "reverting PR #40."
+    )
 
 
 def test_once_the_revert_merges_and_main_is_green_the_loop_takes_issues_again():
@@ -2378,12 +2381,16 @@ def test_the_notifier_names_the_revert_and_the_issues_back_in_todo():
     session = FakeSession(github, {7: merged_run(41), 12: merged_run(42)})
     notes = []
 
-    loop(github, session, notes=notes)
+    stop = loop(github, session, notes=notes)
 
     assert (
         "Ralph loop: main's `lint` is red since PR #40: PR #70 reverts or fixes it, "
         "and #12 is back in Todo."
     ) in notes
+    assert stop == (
+        "Ralph loop stopped: milestone complete.\n"
+        "Reverted or fixed forward:\n- PR #40 by PR #70 (#12 back in Todo)"
+    )
 
 
 def test_a_revert_that_does_not_merge_within_the_hour_stops_with_main_red():
@@ -2406,11 +2413,14 @@ def test_a_blamed_pr_that_closed_no_issue_is_reverted_with_nothing_reopened():
     session = FakeSession(github, {7: merged_run(41)})
     notes = []
 
-    loop(github, session, notes=notes)
+    stop = loop(github, session, notes=notes)
 
     assert github.reopened == [] and github.comments == []
     assert len(session.fixed_main) == 1
     assert "Ralph loop: main's `lint` is red since PR #40: PR #70 reverts or fixes it." in notes
+    assert stop == (
+        "Ralph loop stopped: milestone complete.\nReverted or fixed forward:\n- PR #40 by PR #70"
+    )
     assert session.worked == [7]
 
 
@@ -2505,3 +2515,23 @@ def test_main_still_red_when_another_fix_pr_never_merges_names_both():
 
     assert "main is still red an hour after PR #71 merged" in stop
     assert "auto-merge still pending after 60 minutes: PR #70" in stop
+
+
+def test_with_no_issue_left_the_loop_waits_for_main_s_checks_on_the_merged_revert():
+    github = FakeGitHub([])
+    github.red = [RedCheck("lint", RUN_5, 40)]
+    session = FakeSession(github, {})
+    session.red_after_fix = [RedCheck("lint", RUN_5, 40)]
+    clock = Clock()
+
+    def checks_finish():
+        if len(clock.sleeps) == 3:
+            github.red = []
+
+    clock.on_sleep = checks_finish
+
+    stop = loop(github, session, clock=clock)
+
+    assert len(session.fixed_main) == 1
+    assert len(clock.sleeps) >= 3
+    assert stop.startswith("Ralph loop stopped: milestone complete.\n")

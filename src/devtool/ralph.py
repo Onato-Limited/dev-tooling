@@ -318,6 +318,7 @@ class _Loop:
     fix_merged_at: dict[int, float] = field(default_factory=dict)  # fix PR → seen merged
     still_red: set[int] = field(default_factory=set)  # fix PRs main stayed red after
     fix_needs: list[str] = field(default_factory=list)  # why a fix-main session stopped
+    reverted: list[str] = field(default_factory=list)  # each blamed PR, its fix, its issues
 
     def run(self) -> str:
         if off := workflows_off(self.github):
@@ -419,7 +420,8 @@ class _Loop:
         if self.take_back_answered() | self.take_back_approved() | self.send_back_failed():
             return None  # the issue is Todo again; the next pass reads the board afresh
         self.refresh_pending()
-        halt = None if issue is None else self.halt()
+        # With no issue left, main is still read while a merged fix's checks may be running.
+        halt = self.halt() if issue is not None or self.reverts else None
         if issue is None or halt:
             if (halt is None or halt.startswith(RED_MAIN)) and self.fix_red_main():
                 return None  # its PRs need merging, and main's checks re-reading
@@ -511,10 +513,13 @@ class _Loop:
                 self.wait_on(number, None)
         fixes = ", ".join(f"PR #{n}" for n in fix.prs)
         said = f"main's `{check.name}` is red since PR #{pr}: {fixes} reverts or fixes it"
+        reverted = f"PR #{pr} by {fixes}"
         if check.issues:
             back = ", ".join(f"#{n}" for n in check.issues)
             said += f", and {back} {'is' if len(check.issues) == 1 else 'are'} back in Todo"
+            reverted += f" ({back} back in Todo)"
         self.tell(said)
+        self.reverted.append(reverted)
         # False would only reach the same wait for its PRs through this pass, not the next.
         return True  # pragma: no mutate
 
@@ -962,6 +967,8 @@ class _Loop:
         no_notes = [n for n in self.opened if not self.github.pull_request(n).has_retro_notes]
         if no_notes:
             lines.append("Missing retro notes: " + ", ".join(f"PR #{n}" for n in no_notes))
+        if self.reverted:
+            lines += ["Reverted or fixed forward:", *(f"- {r}" for r in self.reverted)]
         if self.fixed:
             moved = ", ".join(f"#{n}" for n in self.fixed)
             lines.append(f"Moved to Done (closed, but the board had not moved them): {moved}")
