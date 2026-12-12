@@ -141,6 +141,7 @@ class FakeForge:
         return self.given_reviews
 
     def pull(self, number):
+        assert number is not None
         return self.pr
 
     def viewer(self):
@@ -734,13 +735,11 @@ def test_the_results_are_posted_as_one_comment_on_the_pr(caller, tmp_path, monke
     assert run_local_ci(forge, tmp_path) == 0
     [(repository, number, body)] = forge.comments
     assert (repository, number) == ("o/r", 7)
-    assert body.startswith(
+    assert body == (
         f"## Checks run locally\n\nOn Darwin arm64, at {forge.pr.head}, with devtool {DECLARED}."
         f"\n\n| Check | Result |\n|---|---|\n| build | pass |\n| lint | pass |\n"
-    )
-    assert (
         "\nGitHub still shows the jobs that couldn't start as failed. These results are the "
-        "ones that count.\n" in body
+        "ones that count.\n"
     )
 
 
@@ -1574,9 +1573,9 @@ HAND_AUDIT = "Audit it by hand, then post the app's `## Audit run locally` comme
 @pytest.mark.parametrize(
     ("rows", "said"),
     [
-        ((("build", "fail"),), "without every check green: build: fail."),
-        ((), "PR #7 has no local-ci results at"),
-        ((("lint", "pass"),), "required other checks than PR #7's results at"),
+        ((("build", "fail"),), "PR #7 merged at {head} without every check green: build: fail. "),
+        ((), "PR #7 has no local-ci results at {head}, the head that merged. "),
+        ((("lint", "pass"),), "{sha}^ required other checks than PR #7's results at {head} hold. "),
     ],
     ids=["a check failed", "no results at the head", "other checks"],
 )
@@ -1588,9 +1587,8 @@ def test_a_merge_whose_results_at_its_head_arent_all_green_isnt_audited(
 
     assert audit_posted(sha, forge) == 1
     assert forge.commit_comments == []
-    out = capsys.readouterr().out
-    assert said in out
-    assert HAND_AUDIT in out
+    lines = capsys.readouterr().out.splitlines()
+    assert said.format(head=forge.pr.head[:7], sha=sha) + HAND_AUDIT in lines
 
 
 def test_a_commit_no_pr_merged_as_isnt_audited(caller, capsys):
@@ -1599,8 +1597,9 @@ def test_a_commit_no_pr_merged_as_isnt_audited(caller, capsys):
     assert audit_posted(MERGED_AS, forge) == 1
     assert forge.commit_comments == []
     out = capsys.readouterr().out
-    assert f"No PR merged as {MERGED_AS[:7]}" in out
-    assert HAND_AUDIT in out
+    assert (
+        out == f"No PR merged as {MERGED_AS[:7]}: only a PR's squash can be audited. {HAND_AUDIT}\n"
+    )
 
 
 def test_a_merge_commit_raises_the_alarm_naming_the_audit(caller, tmp_path):
@@ -1630,7 +1629,9 @@ def test_a_merge_whose_base_required_no_checks_isnt_audited(caller, tmp_path, ca
     assert audit_posted(sha, forge) == 1
     assert forge.commit_comments == []
     assert forge.asked_for == []
-    assert f"No .github/required-checks at {sha}^" in capsys.readouterr().out
+    assert f"No .github/required-checks at {sha}^, PR #7's base. Add it there.\n" in (
+        capsys.readouterr().out
+    )
 
 
 def test_a_rebase_merge_of_several_commits_raises_the_alarm(caller, tmp_path):
@@ -2002,3 +2003,42 @@ def test_a_clean_audit_names_every_check_where_it_ran_and_what_it_stands_for(cal
         f"On {platform.system()} {platform.machine()}, with devtool {version('devtool')}. "
         "It stands for main-audit, which couldn't run.\n"
     )
+
+
+def test_a_merge_with_several_checks_failed_names_each_and_isnt_audited(caller, tmp_path, capsys):
+    forge = caller(checks('build = "true"\nlint = "true"\n', "build\nlint\n") | LOOP_APP)
+    sha = merged_from_github(forge, tmp_path, ("build", "fail"), ("lint", "fail"))
+
+    assert audit_posted(sha, forge) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert (
+        f"PR #7 merged at {forge.pr.head[:7]} without every check green: build: fail; lint: fail. "
+        + HAND_AUDIT
+    ) in lines
+
+
+def test_a_diff_git_cant_make_is_an_error_not_an_empty_diff(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    ctx = local_ci_run.Context(None, "no-such-ref", tmp_path, None, tmp_path)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        local_ci_run.diff(ctx, ["diff"])
+
+
+def test_a_shell_check_inherits_the_environment_local_ci_runs_in(
+    caller, tmp_path, capsys, monkeypatch
+):
+    monkeypatch.setenv("LOCAL_CI_TEST_SEEN", "inherited")
+    forge = caller(checks('build = "test \\"$LOCAL_CI_TEST_SEEN\\" = inherited"\n', "build\n"))
+
+    assert run_local_ci(forge, tmp_path) == 0
+    assert "build: pass" in capsys.readouterr().out.splitlines()
+
+
+def test_every_failed_checks_log_is_kept_beside_the_others(caller, tmp_path):
+    forge = caller(checks('build = "echo b; false"\nlint = "echo l; false"\n', "build\nlint\n"))
+
+    assert run_local_ci(forge, tmp_path) == 1
+    kept = tmp_path / "logs" / "7"
+    assert (kept / "build.log").read_text() == "b\n"
+    assert (kept / "lint.log").read_text() == "l\n"
