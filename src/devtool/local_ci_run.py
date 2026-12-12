@@ -212,7 +212,7 @@ def run_mutation_test(ctx: Context, step: Devtool) -> int:
     """The PR's own `make mutation-test`, scoped to its base as the workflow scopes it."""
     env = {key: value for key, value in os.environ.items() if key not in TOKENS}
     done = subprocess.run(
-        ["make", "mutation-test", f"BASE={ctx.base}"],
+        ["make", "--no-print-directory", "mutation-test", f"BASE={ctx.base}"],
         cwd=ctx.tree,
         env=env,
         stdout=subprocess.PIPE,
