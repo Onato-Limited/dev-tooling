@@ -208,6 +208,21 @@ def run_secrets(ctx: Context, step: Devtool) -> int:
     return secrets_report.main(["--report", str(report)])
 
 
+def run_mutation_test(ctx: Context, step: Devtool) -> int:
+    """The PR's own `make mutation-test`, scoped to its base as the workflow scopes it."""
+    env = {key: value for key, value in os.environ.items() if key not in TOKENS}
+    done = subprocess.run(
+        ["make", "--no-print-directory", "mutation-test", f"BASE={ctx.base}"],
+        cwd=ctx.tree,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    print(done.stdout, end="")
+    return done.returncode
+
+
 Runner = Callable[[Context, Devtool], int]
 RUNNERS: dict[str, Runner] = {
     "required-checks": lambda ctx, step: required_checks.main(
@@ -222,6 +237,7 @@ RUNNERS: dict[str, Runner] = {
     "pr-shape": run_pr_shape,
     "gitleaks + secrets-report": run_secrets,
     "review-prompt + claude -p": run_review,
+    "make mutation-test": run_mutation_test,
 }
 
 

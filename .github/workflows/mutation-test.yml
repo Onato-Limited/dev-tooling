@@ -1,0 +1,66 @@
+name: mutation-test
+# Runs the caller's `make mutation-test`. On a PR it passes BASE, so only what the PR changed is
+# mutated. Any other run (a schedule, a manual run) mutates everything; its failure opens or
+# updates one issue labelled `mutation-test`, and a later passing run closes it.
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: The runner, e.g. macos-latest for Swift
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: The job's time limit; a whole-project run can take hours
+        type: number
+        default: 60
+      setup:
+        description: The shell command that installs the toolchain the target needs
+        type: string
+        default: make bootstrap
+permissions: {}
+jobs:
+  mutation-test:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Set up
+        run: ${{ inputs.setup }}
+      - name: Mutation-test the PR's changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: make mutation-test BASE="origin/$BASE_REF"
+      - name: Mutation-test everything
+        if: github.event_name != 'pull_request'
+        run: make mutation-test
+      - name: Open or update the mutation-test issue
+        if: failure() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create mutation-test --force --description "make mutation-test found survivors"
+          open=$(gh issue list --label mutation-test --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "Mutants still survive: $RUN"
+          else
+            gh issue create --label mutation-test --title "make mutation-test: mutants survive" \
+              --body "The whole-project run left mutants alive, or failed: $RUN. Its log lists each survivor's change. Add a test that fails on each, or say why none can."
+          fi
+      - name: Close the mutation-test issue
+        if: success() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open=$(gh issue list --label mutation-test --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue close "$open" --comment "No mutant survives: $RUN"
+          fi
