@@ -16,10 +16,12 @@ class FakeGh:
         self.outputs, self.fail = outputs, fail
         self.calls = []
         self.envs = []
+        self.options = []  # every keyword but env, for each call
 
     def __call__(self, args, **kwargs):
         self.calls.append(args)
         self.envs.append(kwargs.get("env"))
+        self.options.append({k: v for k, v in kwargs.items() if k != "env"})
         if self.fail:
             return subprocess.CompletedProcess(args, 1, "", self.fail)
         key = next(k for k in self.outputs if " ".join(args[1:]).startswith(k))
@@ -44,6 +46,12 @@ def test_ghforge_reads_the_pr_its_repository_and_who_is_running_it_through_gh():
 
     assert forge.pull(7) == PullRequest(7, "o/r", "abc1234", "main", "app/loop-app", "t", "b")
     assert forge.viewer() == "owner"
+    assert gh.calls == [
+        ["gh", "pr", "view", "7", "--json", "number,headRefOid,baseRefName,author,title,body"],
+        ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+        ["gh", "api", "user", "-q", ".login"],
+    ]
+    assert gh.options == [{"capture_output": True, "text": True}] * 3
 
 
 def test_in_a_ralph_session_no_one_is_running_it_but_the_app(monkeypatch):
@@ -66,7 +74,8 @@ def test_ghforge_fetches_files_and_queries_through_gh():
 
     assert forge.fetch("o/r", ".github/workflows/x.yml", "v2") == "on: push\n"
     assert forge.query("{viewer{login}}", {}) == {"viewer": {"login": "o"}}
-    assert [call[:2] for call in gh.calls] == [["gh", "api"], ["gh", "api"]]
+    assert gh.calls[0][-1] == "repos/o/r/contents/.github/workflows/x.yml?ref=v2"
+    assert "query={viewer{login}}" in gh.calls[1]
 
 
 def test_ghforge_reads_every_page_of_the_prs_reviews():
@@ -148,6 +157,7 @@ def test_ghforge_finds_the_pr_that_merged_as_the_commit(given):
     gh = FakeGh({"repo view": "o/r\n", f"api repos/o/r/commits/{given}/pulls": reply})
 
     assert GhForge(run=gh).merged_pr(given) == (13, SHA)
+    assert gh.calls[0] == ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]
 
 
 def test_ghforge_finds_no_pr_for_a_commit_its_prs_didnt_merge_as():
@@ -335,7 +345,7 @@ def test_a_line_github_cant_place_a_comment_on_is_off_the_diff(caller_repo):
     gh = RefusingGh("gh: Validation Failed (HTTP 422)")
     forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
 
-    with pytest.raises(OffTheDiff):
+    with pytest.raises(OffTheDiff, match=r"Validation Failed \(HTTP 422\)"):
         forge.inline_comment("o/r", 7, "abc1234", "a.py", 99, "x")
 
 
@@ -405,6 +415,7 @@ def test_ghforge_reads_the_pr_as_merge_when_green_would():
         ["## Retro notes"],
     )
     assert gh.calls[0][-6:] == ["-f", "owner=o", "-f", "name=r", "-F", "number=7"]
+    assert f"query={local_ci_run.MERGE_VIEW_QUERY}" in gh.calls[0]
 
 
 def test_ghforge_counts_a_commits_parents(caller_repo):
@@ -442,6 +453,7 @@ def test_ghforge_raises_the_alarm_as_the_app_for_whoever_runs_it(caller_repo, ca
 
     opened = [args for args in gh.calls if args[3:5] == ["POST", "repos/o/r/issues"]]
     assert "assignees[]=owner" in opened[0]
+    assert any("- **PRs merge by squash** (5ca1ab1e): ..." in arg for arg in opened[0])
     assert gh.envs[-1]["GH_TOKEN"] == "ghs_app"
     assert capsys.readouterr().out == "main-audit: opened #12 for owner.\n"
 
@@ -491,6 +503,7 @@ def test_ghforge_reads_the_apps_newest_results_at_the_head():
     posted = GhForge(run=gh).posted_results("o/r", 7, head, "loop-app[bot]")
 
     assert posted == [("build", "pass"), ("claude / review", "pass")]
+    assert gh.calls[0][-2:] == ["--jq", ".[]"]
     assert GhForge(run=gh).posted_results("o/r", 7, "c" * 40, "loop-app[bot]") is None
 
 
@@ -505,6 +518,7 @@ def test_ghforge_lists_every_pr_a_commit_is_in():
     gh = FakeGh({"repo view": "o/r\n", f"api repos/o/r/commits/{SHA}/pulls": "3\n7\n"})
 
     assert GhForge(run=gh).pr_numbers(SHA) == {3, 7}
+    assert gh.calls[0] == ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]
     assert gh.calls[-1][-2:] == ["--jq", ".[].number"]
 
 

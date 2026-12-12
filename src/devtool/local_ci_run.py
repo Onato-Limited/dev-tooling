@@ -145,7 +145,8 @@ def flags(step: Devtool) -> list[str]:
 
 
 def reviews_file(ctx: Context) -> str:
-    path = ctx.scratch / "reviews.json"
+    # Only local-ci reads this file back, so any name in the scratch directory would do.
+    path = ctx.scratch / "reviews.json"  # pragma: no mutate
     path.write_text(json.dumps(ctx.forge.reviews(ctx.pr.repo, ctx.pr.number)))
     return str(path)
 
@@ -158,7 +159,9 @@ def run_size(ctx: Context, step: Devtool) -> int:
 
 
 def run_codeowners(ctx: Context, step: Devtool) -> int:
-    owners = ctx.scratch / "CODEOWNERS"  # left missing when the base has none
+    # Left missing when the base has none. Only local-ci reads it back, so any name in the
+    # scratch directory would do.
+    owners = ctx.scratch / "CODEOWNERS"  # pragma: no mutate
     found = (read_at(ctx.base, place) for place in OWNERS_PLACES)
     if (text := next((t for t in found if t is not None), None)) is not None:
         owners.write_text(text)
@@ -173,9 +176,11 @@ def run_protected_paths(ctx: Context, step: Devtool) -> int:
 
 
 def run_pr_shape(ctx: Context, step: Devtool) -> int:
-    body = ctx.scratch / "body.md"
+    # Only local-ci reads this file back, so any name in the scratch directory would do.
+    body = ctx.scratch / "body.md"  # pragma: no mutate
     body.write_text(ctx.pr.body)
-    labels = ctx.scratch / "labels.txt"
+    # Only local-ci reads this file back, so any name in the scratch directory would do.
+    labels = ctx.scratch / "labels.txt"  # pragma: no mutate
     labels.write_text("".join(f"{name}\n" for name in ctx.forge.labels(ctx.pr.repo, ctx.pr.number)))
     argv = ["--title", ctx.pr.title, "--body-file", str(body), *flags(step)]
     argv += ["--author", ctx.pr.author, "--labels-file", str(labels)]
@@ -189,8 +194,10 @@ def run_secrets(ctx: Context, step: Devtool) -> int:
             "No gitleaks on your PATH. Install it (`brew install gitleaks`, or a release from "
             "https://github.com/gitleaks/gitleaks/releases), then run local-ci again."
         )
-        return 1
-    report = ctx.scratch / "gitleaks.json"
+        # Any exit but 0 fails the check, and nothing else reads this one.
+        return 1  # pragma: no mutate
+    # Only local-ci reads this file back, so any name in the scratch directory would do.
+    report = ctx.scratch / "gitleaks.json"  # pragma: no mutate
     # Two dots, as the job's --log-opts: the commits on the PR's branch, not the diff.
     command = [gitleaks, "git", f"--log-opts={ctx.base}..HEAD", *GITLEAKS_FLAGS]
     done = subprocess.run(
@@ -198,8 +205,7 @@ def run_secrets(ctx: Context, step: Devtool) -> int:
         cwd=ctx.tree,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
+        errors="replace",  # which reads its output as text too
     )
     print(done.stdout, end="")
     if done.returncode not in (0, 2):  # 2: it found leaks; anything else: it failed to run
@@ -653,16 +659,18 @@ class GhForge:
     def pull(self, number: int) -> PullRequest:
         fields = "number,headRefOid,baseRefName,author,title,body"
         found = json.loads(self._gh("pr", "view", str(number), "--json", fields))
-        repo = self._gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
         return PullRequest(
             found["number"],
-            repo.strip(),
+            self._repository(),
             found["headRefOid"],
             found["baseRefName"],
             found["author"]["login"],
             found["title"],
             found["body"],
         )
+
+    def _repository(self) -> str:
+        return self._gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
 
     def viewer(self) -> str | None:
         """Who is running local-ci. None in a Ralph session, which acts as the app: GitHub
@@ -731,7 +739,7 @@ class GhForge:
         """The PR that merged as `sha` (or a commit it starts) and the commit's full sha. A PR
         that merged as another commit doesn't count: a rebase merge lists the PR on each of its
         commits."""
-        repo = self._gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+        repo = self._repository()
         for pr in json.loads(self._gh("api", f"repos/{repo}/commits/{sha}/pulls")):
             merged = pr["merge_commit_sha"]
             if merged and merged.startswith(sha):
@@ -740,7 +748,7 @@ class GhForge:
 
     def pr_numbers(self, sha: str) -> set[int]:
         """Every PR GitHub lists `sha` in."""
-        repo = self._gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+        repo = self._repository()
         found = self._gh("api", f"repos/{repo}/commits/{sha}/pulls", "--jq", ".[].number")
         return {int(number) for number in found.split()}
 
@@ -760,12 +768,12 @@ class GhForge:
         return posted
 
     def merge_view(self, repository: str, number: int) -> MergeView:
-        owner, name = repository.split("/", 1)
+        owner, name = re.fullmatch(r"([^/]+)/([^/]+)", repository).groups()
         variables = {"owner": owner, "name": name, "number": number}
         node = self.query(MERGE_VIEW_QUERY, variables)["repository"]["pullRequest"]
 
-        def rest(method: str, path: str, fields: dict | None = None) -> dict:
-            return merge_when_green.gh_rest(method, path, fields, run=self.run)
+        def rest(method: str, path: str) -> dict:  # a snapshot only reads
+            return merge_when_green.gh_rest(method, path, run=self.run)
 
         return merge_when_green.snapshot(repository, node, self.query, rest)
 
