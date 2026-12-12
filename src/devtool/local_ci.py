@@ -49,6 +49,8 @@ class Workflow:
 
 
 SIZE = Job("pr-size", {"limit": "--limit", "approver": "--approver"})
+# Only the runner and the toolchain's setup: locally, your machine is both.
+MUTATION_INPUTS = ("runs-on", "timeout-minutes", "setup")
 CODEOWNERS = Job("codeowners", {})
 # In pr-policy.yml, these two run only `if: inputs.approval-checks`.
 SWITCHED = "approval-checks"
@@ -103,6 +105,10 @@ JOBS = {
         },
     ),
     "review-threads.yml": Workflow({"threads": Job("review-threads", {})}, {}),
+    "mutation-test.yml": Workflow(
+        {"mutation-test": Job("make mutation-test", dict.fromkeys(MUTATION_INPUTS))},
+        {"runs-on": "ubuntu-latest", "timeout-minutes": "60", "setup": "make bootstrap"},
+    ),
 }
 
 

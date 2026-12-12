@@ -43,16 +43,38 @@ def test_any_other_run_mutates_everything_and_passes_no_base():
     assert "env" not in whole
 
 
-def test_a_failed_whole_run_opens_or_updates_one_labelled_issue_and_a_passing_one_closes_it():
+LOOKUP = (
+    "open=$(gh issue list --label mutation-test --state open --limit 1 --json number "
+    "--jq '.[0].number // empty')\n"
+)
+
+
+def test_a_failed_whole_run_comments_on_the_open_issue_or_opens_one():
     failed = step("Open or update the mutation-test issue")
-    passed = step("Close the mutation-test issue")
 
     assert failed["if"] == "failure() && github.event_name != 'pull_request'"
-    assert passed["if"] == "success() && github.event_name != 'pull_request'"
-    for s in (failed, passed):
-        assert s["env"]["GH_TOKEN"] == "${{ github.token }}"
-        assert "--label mutation-test" in s["run"]
-    assert "gh issue comment" in failed["run"]
-    assert "gh issue create" in failed["run"]
-    assert "gh issue close" in passed["run"]
+    assert failed["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert failed["run"] == (
+        'gh label create mutation-test --force --description "make mutation-test found survivors"\n'
+        + LOOKUP
+        + 'if [ -n "$open" ]; then\n'
+        '  gh issue comment "$open" --body "Mutants still survive: $RUN"\n'
+        "else\n"
+        '  gh issue create --label mutation-test --title "make mutation-test: mutants survive" \\\n'
+        '    --body "The whole-project run left mutants alive, or failed: $RUN. Its log lists each '
+        "survivor's change. Add a test that fails on each, or say why none can.\"\n"
+        "fi\n"
+    )
     assert JOB["permissions"] == {"contents": "read", "issues": "write"}
+
+
+def test_a_passing_whole_run_closes_the_open_issue():
+    passed = step("Close the mutation-test issue")
+
+    assert passed["if"] == "success() && github.event_name != 'pull_request'"
+    assert passed["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert passed["run"] == (
+        LOOKUP + 'if [ -n "$open" ]; then\n'
+        '  gh issue close "$open" --comment "No mutant survives: $RUN"\n'
+        "fi\n"
+    )

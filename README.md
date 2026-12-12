@@ -563,6 +563,9 @@ on:
 jobs:
   mutation-test:
     uses: Onato-Limited/dev-tooling/.github/workflows/mutation-test.yml@v2
+    permissions:
+      contents: read
+      issues: write           # the issue a failed whole-project run opens
     with:
       runs-on: macos-latest   # default ubuntu-latest
       timeout-minutes: 120    # default 60
@@ -595,20 +598,36 @@ mutation-test:
 ```
 
 For Swift, [Muter](https://github.com/muter-mutation-testing/muter) takes the changed files with
-`--files-to-mutate` (from `git diff --name-only $(BASE)...HEAD -- '*.swift'`). Its docs don't say
-that it exits non-zero when a mutant survives, so have the target read Muter's report and fail on
-any survivor.
+`--files-to-mutate`. Its docs don't say that it exits non-zero when a mutant survives, so the
+target reads its Stryker-format report and fails on each `Survived` or `NoCoverage` mutant:
+
+```make
+mutation-test:
+	scripts/mutation-test.sh $(BASE)
+```
+
+```sh
+#!/bin/sh
+# make mutation-test with Muter: $1 is the base ref, or nothing to mutate everything.
+set -e
+if [ -n "$1" ]; then
+  files=$(git diff --name-only --diff-filter=AM "$1"...HEAD -- '*.swift' | paste -sd, -)
+  if [ -z "$files" ]; then echo "No Swift file changed since $1, so nothing to mutate."; exit 0; fi
+  set -- --files-to-mutate "$files"
+fi
+muter run --format stryker --output muter-report.json "$@"
+jq -r '.files | to_entries[] | .key as $file | .value.mutants[]
+  | select(.status == "Survived" or .status == "NoCoverage")
+  | "\($file):\(.location.start.line): \(.mutatorName) \(.status)"' muter-report.json > survivors.txt
+cat survivors.txt
+test ! -s survivors.txt
+```
 
 `devtool mutation-test` is the Python runner: it maps the diff to mutmut's names for the changed
 functions (see [Develop](#develop)).
 
-[Local CI](#local-ci) runs it as one of your own checks: list it in `.github/local-ci.toml` with
-the base it gives.
-
-```toml
-[checks]
-"mutation-test / mutation-test" = 'make mutation-test BASE="$LOCAL_CI_BASE"'
-```
+[Local CI](#local-ci) runs a required mutation-test check itself: `make mutation-test` with
+`BASE` set to the PR's base, in the PR's tree, on your machine's toolchain (`setup` isn't run).
 
 ## Local CI
 
@@ -651,7 +670,8 @@ the jobs that couldn't start as failed. A failed check's whole log is kept under
 
 **What it runs.** A check from one of dev-tooling's workflows (pr-policy, pr-approval, the Claude
 review, review-threads) runs the same devtool command its job runs, with the inputs your call
-passes. The review runs `claude -p` locally on your sign-in, with the call's `model`, falling back
+passes. One from mutation-test runs your `make mutation-test`, with `BASE` set to the PR's base.
+The review runs `claude -p` locally on your sign-in, with the call's `model`, falling back
 to `fallback-model` as the workflow does. Every other required check runs only what
 `.github/local-ci.toml` on the base branch gives it, one shell command each:
 
