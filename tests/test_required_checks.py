@@ -4,7 +4,13 @@ import textwrap
 
 import pytest
 
-from devtool.required_checks import FetchError, gh_fetch, main, parse_required
+from devtool.required_checks import (
+    FetchError,
+    gh_fetch,
+    main,
+    parse_required,
+    runs_on_pull_requests,
+)
 
 CI = """
 on:
@@ -554,3 +560,11 @@ def test_a_turned_off_name_whose_replacement_is_listed_is_told_to_go(tmp_path, c
     assert capsys.readouterr().out.endswith(
         "Remove it from .github/required-checks, since `approval / size` is listed already.\n"
     )
+
+
+def test_a_quoted_on_key_names_the_triggers():
+    assert runs_on_pull_requests({"on": ["pull_request"]})
+
+
+def test_a_workflow_with_no_triggers_doesnt_run_on_pull_requests():
+    assert not runs_on_pull_requests({})
