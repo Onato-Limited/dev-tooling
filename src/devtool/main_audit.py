@@ -155,10 +155,18 @@ def merged_pr(repo: str, sha: str, rest: Rest, app: str | None = None) -> Merged
     head = pr["head"]["sha"]
     checks = head_checks(repo, head, rest)
     if app:  # a PR local-ci merged, while Actions couldn't run, has its checks in a comment
-        comments = rest("GET", f"repos/{repo}/issues/{pr['number']}/comments?per_page=100")
-        rows = posted_rows(comments, head, f"{app}[bot]") or []
+        rows = posted_rows(issue_comments(repo, pr["number"], rest), head, f"{app}[bot]") or []
         checks |= {name: "SUCCESS" for name, result in rows if result == "pass"}
     return MergedPR(pr["number"], pr["merge_commit_sha"], checks)
+
+
+def issue_comments(repo: str, number: int, rest: Rest) -> list[dict]:
+    """Every comment on the PR, oldest first, past the 100 GitHub lists a page."""
+    comments, page = [], 1
+    while found := rest("GET", f"repos/{repo}/issues/{number}/comments?per_page=100&page={page}"):
+        comments += found
+        page += 1
+    return comments
 
 
 def gather(repo: str, event: dict, rest: Rest, app: str | None = None) -> Push:

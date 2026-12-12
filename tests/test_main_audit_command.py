@@ -51,8 +51,9 @@ class FakeGitHub:
             listed = self.commits[: self.listed]
             found = listed[(page - 1) * 100 : page * 100]
             return {"total_commits": len(self.commits), "commits": found}
-        if found := re.fullmatch(r"repos/o/r/issues/(\d+)/comments\?per_page=100", path):
-            return self.comments.get(int(found.group(1)), [])
+        if found := re.fullmatch(r"repos/o/r/issues/(\d+)/comments\?per_page=100&page=(\d+)", path):
+            page = int(found.group(2))
+            return self.comments.get(int(found.group(1)), [])[(page - 1) * 100 : page * 100]
         sha = path.split("/commits/")[-1].split("/")[0]
         if path.endswith("/pulls"):
             return self.pulls.get(sha, [])
@@ -359,3 +360,21 @@ def test_help_names_every_option(capsys, monkeypatch):
         main(["--help"])
 
     assert capsys.readouterr().out == HELP
+
+
+def test_the_apps_newest_results_past_the_first_hundred_comments_are_read(tmp_path):
+    sha, pulls, runs = red_squash()
+    chatter = [{"user": {"login": "someone", "type": "User"}, "body": "ok"}] * 99
+    posted = [results("head7", [("lint", "pass")]), *chatter, results("head7", [("lint", "fail")])]
+    github = FakeGitHub([sha], pulls, runs, comments={7: posted})
+
+    assert run(github, tmp_path, config=LOOP_CONFIG) == 1
+
+
+def test_the_apps_results_on_the_first_page_still_count_when_more_pages_follow(tmp_path):
+    sha, pulls, runs = red_squash()
+    chatter = [{"user": {"login": "someone", "type": "User"}, "body": "ok"}] * 150
+    posted = [results("head7", [("lint", "pass")]), *chatter]
+    github = FakeGitHub([sha], pulls, runs, comments={7: posted})
+
+    assert run(github, tmp_path, config=LOOP_CONFIG) == 0
