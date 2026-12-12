@@ -2010,7 +2010,11 @@ def test_a_merge_with_several_checks_failed_names_each_and_isnt_audited(caller, 
     sha = merged_from_github(forge, tmp_path, ("build", "fail"), ("lint", "fail"))
 
     assert audit_posted(sha, forge) == 1
-    assert "without every check green: build: fail; lint: fail. " in capsys.readouterr().out
+    lines = capsys.readouterr().out.splitlines()
+    assert (
+        f"PR #7 merged at {forge.pr.head[:7]} without every check green: build: fail; lint: fail. "
+        + HAND_AUDIT
+    ) in lines
 
 
 def test_a_diff_git_cant_make_is_an_error_not_an_empty_diff(tmp_path):
@@ -2028,7 +2032,7 @@ def test_a_shell_check_inherits_the_environment_local_ci_runs_in(
     forge = caller(checks('build = "test \\"$LOCAL_CI_TEST_SEEN\\" = inherited"\n', "build\n"))
 
     assert run_local_ci(forge, tmp_path) == 0
-    assert "build: pass\n" in capsys.readouterr().out
+    assert "build: pass" in capsys.readouterr().out.splitlines()
 
 
 def test_every_failed_checks_log_is_kept_beside_the_others(caller, tmp_path):
