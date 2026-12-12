@@ -847,6 +847,15 @@ repo.
 ```sh
 make bootstrap
 make test lint coverage
+make mutation-test BASE=origin/main
 ```
+
+`make mutation-test` runs [mutmut](https://github.com/boxed/mutmut) through `devtool
+mutation-test`. With `BASE`, it mutates only the functions holding a line changed since the branch
+left that ref, committed or not: module-level functions and the methods of module-level classes,
+with a nested function counted as part of the one holding it. A new or renamed module counts as
+changed throughout. Without `BASE` it mutates every function, which takes hours. It fails when a
+mutant survives or no test runs its code, after `mutmut show` prints each one's change. Changed
+functions that give mutmut nothing to mutate (an f-string alone, a decorated function) pass.
 
 See `CLAUDE.md` for the workflow and `CODING_STANDARDS.md` for the rules.
