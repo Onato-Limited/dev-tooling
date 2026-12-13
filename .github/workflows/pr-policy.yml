@@ -7,7 +7,7 @@ on:
         type: number
         default: 400
       approver:
-        description: The only login whose approving review passes an oversized PR
+        description: The only login whose approving review passes an oversized PR; `pr-shape` fails a PR they open themselves
         type: string
         default: ""
       protected-paths:
