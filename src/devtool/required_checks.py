@@ -160,8 +160,10 @@ Off = tuple[str, str, str, str]
 
 # A `with:` value that passes on one of its own workflow's inputs, as it is.
 FORWARD = re.compile(r"^\s*\$\{\{\s*inputs\.([\w-]+)\s*\}\}\s*$")
-# Where a forwarded value came from: the workflow whose `with:` set it, or why it's off.
-Origins = dict[str, "str | Off"]
+# Where each forwarded value was written, as an `Off`: under what name and by which workflow,
+# either `caller`, in its `with:` for `called`, or `default`, as `called`'s default that `caller`
+# left alone.
+Origins = dict[str, Off]
 
 
 def forwarded(
@@ -175,19 +177,24 @@ def forwarded(
             continue
         own = found.group(1)
         if own in given:
-            passed[key], came_from[key] = given[own], origins.get(own, caller)
+            passed[key], came_from[key] = (
+                given[own],
+                origins.get(own, (own, "caller", file, caller)),
+            )
         elif own in defaults:
             passed[key], came_from[key] = defaults[own], (own, "default", file, caller)
     return passed, came_from
 
 
 def traced(switch: tuple[str, str], file: str, caller: str, origins: Origins) -> Off:
-    """Why a job is off, named where the value that turned it off was set."""
+    """Why a job is off, named where the value that turned it off was written."""
     name, by = switch
-    origin = origins.get(name, caller)
-    if isinstance(origin, tuple):
-        return origin
-    return name, by, file, origin
+    if by == "undeclared" or name not in origins:
+        return name, by, file, caller
+    written_as, where, called, writer = origins[name]
+    if by == "expression":
+        return written_as, by, called, writer if where == "caller" else called
+    return written_as, where, called, writer
 
 
 def job_names(
