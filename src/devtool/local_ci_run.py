@@ -299,15 +299,9 @@ def run_step(ctx: Context, step: object, log: io.StringIO) -> str:
     if isinstance(step, Shell):
         env = {key: value for key, value in os.environ.items() if key not in TOKENS}
         # The tree is a worktree of this checkout, so the base's remote ref resolves in it.
-        env |= {
-            **(
-                {"LOCAL_CI_PR": str(ctx.pr.number), "LOCAL_CI_TITLE": ctx.pr.title}
-                if ctx.pr
-                else {}
-            ),
-            "LOCAL_CI_BASE": ctx.base,
-            "LOCAL_CI_HEAD": ctx.head,
-        }
+        env |= {"LOCAL_CI_BASE": ctx.base, "LOCAL_CI_HEAD": ctx.head}
+        if ctx.pr:
+            env |= {"LOCAL_CI_PR": str(ctx.pr.number), "LOCAL_CI_TITLE": ctx.pr.title}
         # One stream, so an error stays next to the output it came after.
         done = subprocess.run(
             step.command,
@@ -340,8 +334,7 @@ def git(*args: str) -> str:
 
 
 def run_all(ctx: Context, steps: list, kept_in: Path) -> list[tuple[str, str]]:
-    """Each check's name and its result, in the order they ran. A failed check's log is kept in
-    `kept_in`."""
+    """Each check's name and its result, in run order. A failed check's log goes in `kept_in`."""
     results = []
     for name, step in steps:
         log = io.StringIO()
@@ -636,13 +629,7 @@ def run(
 
 
 def checked_out(
-    head: str,
-    pr: PullRequest | None,
-    base: str,
-    forge: Forge,
-    steps: list,
-    logs: Path,
-    kept_in: Path,
+    head: str, pr: PullRequest | None, base: str, forge: Forge, steps: list, logs: Path, kept: Path
 ) -> list[tuple[str, str]]:
     """The steps' results, run in a worktree of `head` that is removed after."""
     with tempfile.TemporaryDirectory() as scratch:
@@ -650,7 +637,7 @@ def checked_out(
         git("worktree", "add", str(tree), head)  # a sha, so its HEAD is detached
         try:
             ctx = Context(pr, base, tree, forge, Path(scratch), logs, head)
-            return run_all(ctx, steps, kept_in)
+            return run_all(ctx, steps, kept)
         finally:
             git("worktree", "remove", "--force", str(tree))
 
@@ -685,7 +672,8 @@ def run_branch(forge: Forge, logs: Path = LOGS) -> int:
         return 1
     print(f"Branch {branch} at {head[:7]}, with devtool {version(__package__)}. Nothing is posted.")
     results = checked_out(head, None, base, forge, steps, logs, logs / slug(branch))
-    return 1 if any(result == FAIL for _, result in results) else 0
+    # A check that can't run here can't on the PR either, so the branch isn't clear to push.
+    return 0 if all(result in (PASS, SKIPPED, NEEDS_APPROVAL) for _, result in results) else 1
 
 
 def merged_or_run_again(

@@ -674,14 +674,3 @@ def test_with_no_pr_it_checks_the_branch(monkeypatch):
 
     assert local_ci.main([]) == 0
     assert [type(forge).__name__ for forge in ran] == ["GhForge"]
-
-
-def test_a_github_error_on_a_branch_names_it(monkeypatch, capsys):
-    def refuse(forge):
-        raise GitHubError("gh api: no access")
-
-    monkeypatch.setattr(local_ci, "too_old", lambda version: None)
-    monkeypatch.setattr("devtool.local_ci_run.run_branch", refuse)
-
-    assert local_ci.main([]) == 1
-    assert capsys.readouterr().out == "Can't run the branch's checks: gh api: no access\n"

@@ -18,25 +18,22 @@ def branch(tmp_path, monkeypatch):
     """A checkout on a branch, cut from origin's `main` once it took `files`, that commits
     `branch_files` and pr.txt. `main` then gains `main_after`."""
 
+    def commit(repo, files):
+        for path, text in files.items():
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(text)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "c")
+
     def make(files, branch_files=None, main_after=None):
         origin, checkout = tmp_path / "origin", tmp_path / "checkout"
         git(tmp_path, "init", "-q", "-b", "main", str(origin))
-        for path, text in files.items():
-            (origin / path).parent.mkdir(parents=True, exist_ok=True)
-            (origin / path).write_text(text)
-        git(origin, "add", "-A")
-        git(origin, "commit", "-q", "--allow-empty", "-m", "main")
+        commit(origin, files)
         git(tmp_path, "clone", "-q", str(origin), str(checkout))
         git(checkout, "checkout", "-q", "-b", "work")
-        for path, text in {"pr.txt": "the branch\n", **(branch_files or {})}.items():
-            (checkout / path).write_text(text)
-        git(checkout, "add", "-A")
-        git(checkout, "commit", "-q", "-m", "work")
+        commit(checkout, {"pr.txt": "the branch\n", **(branch_files or {})})
         if main_after:
-            for path, text in main_after.items():
-                (origin / path).write_text(text)
-            git(origin, "add", "-A")
-            git(origin, "commit", "-q", "-m", "main, after the branch")
+            commit(origin, main_after)
         monkeypatch.chdir(checkout)
         return FakeForge(None)
 
@@ -47,9 +44,12 @@ def run_it(forge, tmp_path):
     return run_branch(forge, logs=tmp_path / "logs")
 
 
-def test_the_branchs_checks_run_against_origins_default_branch(branch, tmp_path, capsys):
+def test_the_branchs_checks_run_against_origins_default_branch_posting_nothing(
+    branch, tmp_path, capsys
+):
     lint = "lint = 'test \"$(git diff --name-only $LOCAL_CI_BASE...HEAD)\" = pr.txt'\n"
     forge = branch(checks(lint, "lint\n"), main_after={"later.txt": "main moved on\n"})
+    forge.cant_comment = "no token can be minted"
 
     assert run_it(forge, tmp_path) == 0
     head = git(tmp_path / "checkout", "rev-parse", "HEAD")
@@ -58,6 +58,7 @@ def test_the_branchs_checks_run_against_origins_default_branch(branch, tmp_path,
     )
     fetched = git(tmp_path / "checkout", "rev-parse", "origin/main")
     assert fetched == git(tmp_path / "origin", "rev-parse", "main")
+    assert forge.comments == []
 
 
 @pytest.mark.parametrize(
@@ -118,8 +119,14 @@ def test_a_check_only_an_approval_passes_says_so_keeps_its_log_and_doesnt_fail(
             None,
             "call / codeowners",
         ),
+        (policy("size", "      limit: 400.0\n      approver: boss\n"), None, "call / size"),
+        (
+            policy("protected-paths", "      protected-paths: pr.txt\n"),
+            None,
+            "call / protected-paths",
+        ),
     ],
-    ids=["no approver", "owned only by a team and an email"],
+    ids=["no approver", "owned only by a team and an email", "a bad input", "not approvable"],
 )
 def test_a_check_no_approval_can_pass_fails(branch, tmp_path, capsys, files, branch_files, name):
     forge = branch(files, branch_files)
@@ -136,20 +143,6 @@ def test_required_checks_reads_the_called_workflows_through_the_forge(branch, tm
     assert forge.fetched == [("Onato-Limited/dev-tooling", ".github/workflows/pr-policy.yml")]
 
 
-def test_a_failed_check_an_approval_cant_pass_fails(branch, tmp_path, capsys):
-    forge = branch(policy("protected-paths", "      protected-paths: pr.txt\n"))
-
-    assert run_it(forge, tmp_path) == 1
-    assert "call / protected-paths: fail\n" in capsys.readouterr().out
-
-
-def test_a_size_check_that_fails_for_another_reason_fails(branch, tmp_path, capsys):
-    forge = branch(policy("size", "      limit: 400.0\n"))
-
-    assert run_it(forge, tmp_path) == 1
-    assert "call / size: fail\n" in capsys.readouterr().out
-
-
 def test_a_failing_command_fails_the_run_and_keeps_its_log(branch, tmp_path, capsys):
     forge = branch(checks('lint = "echo the cause; false"\n', "lint\n"))
 
@@ -157,14 +150,6 @@ def test_a_failing_command_fails_the_run_and_keeps_its_log(branch, tmp_path, cap
     kept = tmp_path / "logs" / "work" / "lint.log"
     assert kept.read_text() == "the cause\n"
     assert f"lint: fail\n  the whole log: {kept}\n" in capsys.readouterr().out
-
-
-def test_nothing_is_posted_and_no_token_is_minted(branch, tmp_path):
-    forge = branch(checks('lint = "true"\n', "lint\n"))
-    forge.cant_comment = "no token can be minted"
-
-    assert run_it(forge, tmp_path) == 0
-    assert forge.comments == []
 
 
 def test_uncommitted_changes_refuse_the_run_naming_them(branch, tmp_path, capsys):
@@ -191,24 +176,33 @@ def test_a_base_with_no_required_checks_runs_nothing(branch, tmp_path, capsys):
     )
 
 
-def test_an_origin_it_cant_fetch_from_runs_nothing(branch, tmp_path, capsys):
+NO_DEFAULT = (
+    "origin has no default branch here. Run `git remote set-head origin --auto`, then local-ci "
+    "again.\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        (["remote set-url origin gone"], "Can't fetch from origin: "),
+        # From git 2.48 a fetch puts origin/HEAD back, unless told not to.
+        (["remote set-head origin -d", "config remote.origin.followRemoteHEAD never"], NO_DEFAULT),
+    ],
+    ids=["unreachable", "no default branch"],
+)
+def test_an_origin_it_cant_use_runs_nothing(branch, tmp_path, capsys, change, said):
     forge = branch(checks('lint = "touch ../ran"\n', "lint\n"))
-    git(tmp_path / "checkout", "remote", "set-url", "origin", str(tmp_path / "gone"))
+    for args in change:
+        git(tmp_path / "checkout", *args.split())
 
     assert run_it(forge, tmp_path) == 1
-    assert capsys.readouterr().out.startswith("Can't fetch from origin: ")
+    assert capsys.readouterr().out.startswith(said)
     assert not (tmp_path / "ran").exists()
 
 
-def test_an_origin_with_no_default_branch_names_the_fix(branch, tmp_path, capsys):
-    forge = branch(checks('lint = "touch ../ran"\n', "lint\n"))
-    git(tmp_path / "checkout", "remote", "set-head", "origin", "--delete")
-    # A fetch puts it back otherwise, from git 2.48.
-    git(tmp_path / "checkout", "config", "remote.origin.followRemoteHEAD", "never")
+def test_a_required_check_that_cant_be_run_fails_the_branch(branch, tmp_path, capsys):
+    forge = branch({".github/required-checks": "nightly\n"})
 
     assert run_it(forge, tmp_path) == 1
-    assert capsys.readouterr().out == (
-        "origin has no default branch here. Run `git remote set-head origin --auto`, then "
-        "local-ci again.\n"
-    )
-    assert not (tmp_path / "ran").exists()
+    assert "nightly: not run: " in capsys.readouterr().out

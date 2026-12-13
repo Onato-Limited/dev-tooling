@@ -423,11 +423,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
         from devtool import local_ci_run
 
         if args.pr is None:
-            try:
-                return local_ci_run.run_branch(local_ci_run.GhForge())
-            except GitHubError as error:
-                print(f"Can't run the branch's checks: {error}")
-                return 1
+            return local_ci_run.run_branch(local_ci_run.GhForge())
         try:
             return local_ci_run.run(
                 args.pr, local_ci_run.GhForge(), merge=args.merge, blockers_first=args.merge
