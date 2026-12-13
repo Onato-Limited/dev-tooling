@@ -704,7 +704,11 @@ class GhForge:
         except (ConfigError, TokenError) as error:
             raise GitHubError(str(error)) from error
         except OSError as error:  # no `security` or `openssl` to run
-            raise GitHubError(f"{LOCAL_CI} can't get the app's token: {error}") from error
+            raise GitHubError(
+                f"{LOCAL_CI} can't get the app's token: {error}. The app's key is read from the "
+                "macOS login keychain with `security` and signed with `openssl`: both must be on "
+                "the PATH."
+            ) from error
 
     def ready_to_comment(self) -> None:
         """Mints a token, so a run that couldn't post its results stops before any check."""
