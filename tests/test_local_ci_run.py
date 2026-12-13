@@ -1036,6 +1036,21 @@ def test_a_review_whose_run_ended_in_an_error_says_to_run_local_ci_again(caller,
     assert "re-run the review job" not in log
 
 
+def test_a_review_whose_run_never_finished_names_its_kept_messages_and_says_to_run_again(
+    caller, tmp_path, claude
+):
+    claude(stdout=json.dumps({"type": "system", "subtype": "init", "model": "m"}) + "\n")
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 1
+    log = review_log(tmp_path)
+    execution = kept_path(log, "execution.json")
+    assert execution.parent.parent == tmp_path / "logs" / "7"
+    assert log.endswith(
+        f"Review: no run result in {execution}. A review counts only once its run finishes; "
+        "run local-ci again.\n"
+    )
+
+
 def test_a_review_with_no_comment_says_to_run_local_ci_again(caller, tmp_path, claude):
     claude({"verdict": "APPROVE", "summary": "s"})
 
