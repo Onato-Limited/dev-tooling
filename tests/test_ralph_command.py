@@ -1,7 +1,10 @@
 import io
+import os
 import re
 import subprocess
 import sys
+import time
+import urllib.request
 from dataclasses import replace
 from datetime import datetime
 
@@ -548,3 +551,35 @@ def test_the_session_runs_the_devtool_running_this_loop(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["/opt/devtool/bin/devtool", "ralph"])
 
     assert parts(tmp_path).session.devtool == "/opt/devtool/bin/devtool"
+
+
+def test_a_live_run_wires_the_real_processes_network_clock_and_mode(tmp_path, monkeypatch):
+    built, ran = {}, {}
+
+    def assemble_(*args, **kwargs):
+        built.update(kwargs, args=args)
+
+    def key(slug, run):
+        ran["key"] = run
+        return "key"
+
+    def signer(key, run):
+        ran["sign"] = run
+        return lambda data: b"signed"
+
+    monkeypatch.setattr(ralph_command, "assemble", assemble_)
+    monkeypatch.setattr(ralph_command, "runner", lambda run, sleep=None, say=None: ("gh", run))
+    monkeypatch.setattr(ralph_command, "github_post", lambda urlopen: ("post", urlopen))
+    monkeypatch.setattr(ralph_command, "keychain_key", key)
+    monkeypatch.setattr(ralph_command, "openssl_signer", signer)
+
+    ralph_command.live(CONFIG, tmp_path, True)
+    tokens = built["tokens"]
+    tokens.sign(b"claims")
+
+    assert built["args"] == (
+        CONFIG, tmp_path, ("gh", subprocess.run), subprocess.run, subprocess.Popen, dict(os.environ)
+    )  # fmt: skip
+    assert built["local_ci"] is True
+    assert (tokens.post, tokens.clock) == (("post", urllib.request.urlopen), time.time)
+    assert ran == {"key": subprocess.run, "sign": subprocess.run}

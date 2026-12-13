@@ -213,7 +213,8 @@ def main(
         for checkout in args.checkouts or [root or repo_root(WHO)]:
             settings = app_settings(checkout / ".ralph" / "config", WHO)
             gh = gh_at(checkout)  # `gh repo view` names the repo of the directory it runs in
-            repo = gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], None)
+            view = ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]
+            repo = gh(view, None)  # pragma: no mutate  (a runner's stdin is None unless given)
             named[repo.strip()] = (gh, f"{settings['app_slug']}[bot]")
         owner = approver(next(iter(named.values()))[0])
         githubs = {
@@ -226,7 +227,8 @@ def main(
         print(f"{WHO} can't start: {error}")
         return 1
     try:
-        serving = server(Inbox(githubs, secrets.token_urlsafe(32)), args.port, args.host)
+        token = secrets.token_urlsafe(32)  # pragma: no mutate  (None is 32 bytes too)
+        serving = server(Inbox(githubs, token), args.port, args.host)
     except OSError as error:
         print(f"{WHO} can't start: port {args.port} can't be used ({error}). Pass --port <other>.")
         return 1

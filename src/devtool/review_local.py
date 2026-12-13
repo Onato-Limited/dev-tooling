@@ -57,12 +57,16 @@ def review_inputs(base: str) -> dict[str, str] | None:
 
 def checked(base: str, gh: Run | None) -> tuple[dict[str, str], str]:
     """The review's inputs and the repository's name, once nothing stands in the review's way."""
-    if git("rev-parse", "--is-inside-work-tree").returncode != 0:
+    # Only the exit codes of these `rev-parse` calls count: it echoes a flag it doesn't know, and
+    # fails only outside a repository or on a revision that isn't there.
+    inside = git("rev-parse", "--is-inside-work-tree")  # pragma: no mutate
+    if inside.returncode != 0:
         raise Stop(
             "Review: this isn't a git repository. Run devtool review --local from your checkout "
             "of the branch."
         )
-    if git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
+    found = git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")  # pragma: no mutate
+    if found.returncode != 0:
         raise Stop(
             f"Review: there is no {base}. Fetch it with `git fetch origin`, or name the base "
             "with --base."
@@ -83,10 +87,13 @@ def checked(base: str, gh: Run | None) -> tuple[dict[str, str], str]:
     missing = review_prompt.missing_standards(base, inputs["standards"])
     if missing:
         raise Stop(missing)
-    if not shutil.which("claude"):
+    # A case-insensitive file system, as macOS has, finds a program under any case of its name.
+    claude = "claude"  # pragma: no mutate
+    if not shutil.which(claude):
         raise Stop("Review: no `claude` on the PATH. Install Claude Code, or put it on the PATH.")
     if gh is None:
-        if not shutil.which("gh"):
+        gh_cli = "gh"  # pragma: no mutate  (as for claude)
+        if not shutil.which(gh_cli):
             raise Stop(
                 "Review: no `gh` on the PATH. Install the GitHub CLI, and sign in with "
                 "`gh auth login`."
