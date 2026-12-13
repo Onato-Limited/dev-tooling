@@ -600,7 +600,10 @@ def test_its_help_names_the_command_and_says_what_each_argument_is_for(capsys, m
     out = capsys.readouterr().out
     helps = {line.rsplit("  ", 1)[-1] for line in out.splitlines()}  # each after its argument
     assert out.startswith("usage: devtool inbox ")
-    assert inbox_command.__doc__.strip().split("\n")[0] in out
+    assert (
+        "Serve the page the owner decides from, on this machine only: a PR's brief, with Approve "
+        "and a text field that post through `gh`, as the owner."
+    ) in out
     assert {
         "each repo's checkout to serve, with its .ralph/config (this checkout)",
         "the port on 127.0.0.1 (8377)",
