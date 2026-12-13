@@ -265,3 +265,11 @@ def test_a_test_that_passed_from_the_start_names_the_mutant_it_kills_instead():
         "mutant from `make mutation-test` that it kills, or, where the project has none, says it "
         "passed from the start and why it is kept." in prompt_text()
     )
+
+
+def test_before_the_first_push_the_session_runs_local_ci_on_its_branch():
+    assert (
+        "Before the first push, run `{devtool} local-ci` with no PR number: it runs the "
+        "project's checks on the branch as committed, and posts nothing. Fix each check that "
+        "fails; one that needs approval is decided on the PR." in prompt_text()
+    )

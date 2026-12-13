@@ -38,7 +38,10 @@ What to do:
    between them. Then cut this issue down to the first part and carry on with it; the loop takes
    the rest later. Only when the work can't be divided, open the PR anyway and ask for approval
    as below.
-5. Before the push that opens the PR, write its body to a file and run `{devtool} review
+5. Before the first push, run `{devtool} local-ci` with no PR number: it runs the project's
+   checks on the branch as committed, and posts nothing. Fix each check that fails; one that
+   needs approval is decided on the PR. Before the push that opens the PR, write its body to a
+   file and run `{devtool} review
    --local --base origin/main --body-file <file>`. Fix each hard finding and run it once more,
    at most twice in all. Fix or answer in the PR body each finding still open after that, hard
    or judgement, and leave it to the PR's own review. The local review posts nothing and decides

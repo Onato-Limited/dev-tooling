@@ -140,7 +140,7 @@ def test_local_ci_help_says_what_it_does_and_what_each_option_is_for(capsys, mon
         f"{USAGE}\nRun a PR's required checks on this machine, as CI runs them, for when Actions "
         "can't.\n\n"
         "positional arguments:\n"
-        "  pr           the PR whose checks to run\n\n"
+        "  pr           the PR whose checks to run; with none, the branch's\n\n"
         "options:\n"
         "  -h, --help   show this help message and exit\n"
         "  --plan       print each check's command, and stop\n"
@@ -196,7 +196,7 @@ def test_ghforge_finds_no_pr_for_a_commit_its_prs_didnt_merge_as():
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
-        ([], "give a PR number to run its checks, or --plan"),
+        (["--merge"], "--merge merges a PR: give its number"),
         (["7", "--plan"], "--plan prints the plan for --base, not a PR's: drop the 7"),
         (["7", "--base", "release"], "--base is for --plan: a PR's checks come from its own base"),
         (["--plan", "--merge"], "--merge merges a PR: give its number instead of --plan"),
@@ -610,3 +610,23 @@ def test_an_audit_runs_no_diff_so_any_git_will_do(monkeypatch):
     monkeypatch.setattr(local_ci_run, "audit_posted", lambda sha, forge: 0)
 
     assert local_ci.main(["--audit", "5ca1ab1e"]) == 0
+
+
+def test_with_no_pr_it_checks_the_branch(monkeypatch):
+    ran = []
+    monkeypatch.setattr(local_ci, "too_old", lambda version: None)
+    monkeypatch.setattr("devtool.local_ci_run.run_branch", lambda forge: ran.append(forge) or 0)
+
+    assert local_ci.main([]) == 0
+    assert [type(forge).__name__ for forge in ran] == ["GhForge"]
+
+
+def test_a_github_error_on_a_branch_names_it(monkeypatch, capsys):
+    def refuse(forge):
+        raise GitHubError("gh api: no access")
+
+    monkeypatch.setattr(local_ci, "too_old", lambda version: None)
+    monkeypatch.setattr("devtool.local_ci_run.run_branch", refuse)
+
+    assert local_ci.main([]) == 1
+    assert capsys.readouterr().out == "Can't run the branch's checks: gh api: no access\n"
