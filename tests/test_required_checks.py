@@ -355,6 +355,100 @@ def test_a_switch_set_to_a_plain_string_leaves_its_job_on(tmp_path, capsys):
     assert run(argv) == 0
 
 
+def forwarding(default="", forwarded="${{ inputs.approval-checks }}"):
+    """outer.yml, which passes its own `approval-checks` on to policy.yml as `forwarded`."""
+    declared = f"\n        default: {default}" if default else ""
+    return f"""
+on:
+  workflow_call:
+    inputs:
+      approval-checks:
+        type: boolean{declared}
+jobs:
+  inner:
+    uses: ./.github/workflows/policy.yml
+    with:
+      limit: 400
+      approval-checks: {forwarded}
+"""
+
+
+def calls_outer(with_block=""):
+    return f"""
+on: pull_request
+jobs:
+  outer:
+    uses: ./.github/workflows/outer.yml
+{with_block}"""
+
+
+REQUIRED = "outer / inner / size\nouter / inner / secrets\n"
+
+
+def test_a_switch_forwarded_from_an_input_its_caller_sets_true_leaves_the_job_on(tmp_path):
+    caller = calls_outer("    with:\n      approval-checks: true\n")
+    argv = repo(tmp_path, REQUIRED, pr=caller, outer=forwarding(), policy=SWITCHED)
+
+    assert run(argv) == 0
+
+
+def test_a_switch_forwarded_from_an_input_its_caller_sets_false_names_that_caller(tmp_path, capsys):
+    caller = calls_outer("    with:\n      approval-checks: false\n")
+    argv = repo(tmp_path, REQUIRED, pr=caller, outer=forwarding(), policy=SWITCHED)
+
+    assert run(argv) == 1
+    assert capsys.readouterr().out.startswith(
+        "outer / inner / size: pr.yml turns its job off with `approval-checks: false`, so it's "
+        "skipped, and a skipped check passes."
+    )
+
+
+def test_a_switch_forwarded_twice_names_the_file_that_set_it(tmp_path, capsys):
+    top = forwarding().replace("inner:", "outer:").replace("policy.yml", "outer.yml")
+    caller = calls_outer("    with:\n      approval-checks: false\n").replace(
+        "outer.yml", "top.yml"
+    )
+    argv = repo(
+        tmp_path,
+        "outer / outer / inner / size\n",
+        pr=caller,
+        top=top,
+        outer=forwarding(),
+        policy=SWITCHED,
+    )
+
+    assert run(argv) == 1
+    assert capsys.readouterr().out.startswith(
+        "outer / outer / inner / size: pr.yml turns its job off with `approval-checks: false`"
+    )
+
+
+def test_a_switch_forwarded_from_an_input_that_defaults_to_false_says_so(tmp_path, capsys):
+    argv = repo(tmp_path, REQUIRED, pr=calls_outer(), outer=forwarding("false"), policy=SWITCHED)
+
+    assert run(argv) == 1
+    assert capsys.readouterr().out.startswith(
+        "outer / inner / size: outer.yml's `approval-checks` defaults to false and pr.yml doesn't "
+        "set it, so its job is skipped, and a skipped check passes."
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["${{ inputs.approval-checks && vars.x }}", "${{ inputs.undeclared }}"],
+    ids=["within a larger expression", "an input outer.yml doesn't declare"],
+)
+def test_a_switch_forwarded_any_other_way_still_counts_as_an_expression(tmp_path, capsys, value):
+    caller = calls_outer("    with:\n      approval-checks: true\n")
+    outer = forwarding(forwarded=value)
+    argv = repo(tmp_path, REQUIRED, pr=caller, outer=outer, policy=SWITCHED)
+
+    assert run(argv) == 1
+    assert capsys.readouterr().out.startswith(
+        "outer / inner / size: outer.yml sets `approval-checks` from an expression"
+    )
+
+
 APPROVAL = """
 on: pull_request
 jobs:

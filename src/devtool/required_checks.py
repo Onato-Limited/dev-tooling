@@ -158,26 +158,65 @@ def input_defaults(workflow: dict) -> dict:
 Off = tuple[str, str, str, str]
 
 
+# A `with:` value that passes on one of its own workflow's inputs, as it is.
+FORWARD = re.compile(r"^\s*\$\{\{\s*inputs\.([\w-]+)\s*\}\}\s*$")
+# Where a forwarded value came from: the workflow whose `with:` set it, or why it's off.
+Origins = dict[str, "str | Off"]
+
+
+def forwarded(
+    passing: dict, given: dict, defaults: dict, file: str, caller: str, origins: Origins
+) -> tuple[dict, Origins]:
+    """`passing`, a `with:` in `file`, with each input it forwards as it is read from `given`, or
+    else from its default, and where each such value came from."""
+    passed, came_from = dict(passing), {}
+    for key, value in passing.items():
+        if not (isinstance(value, str) and (found := FORWARD.match(value))):
+            continue
+        own = found.group(1)
+        if own in given:
+            passed[key], came_from[key] = given[own], origins.get(own, caller)
+        elif own in defaults:
+            passed[key], came_from[key] = defaults[own], (own, "default", file, caller)
+    return passed, came_from
+
+
+def traced(switch: tuple[str, str], file: str, caller: str, origins: Origins) -> Off:
+    """Why a job is off, named where the value that turned it off was set."""
+    name, by = switch
+    origin = origins.get(name, caller)
+    if isinstance(origin, tuple):
+        return origin
+    return name, by, file, origin
+
+
 def job_names(
-    workflow: dict, source: Source, file: str, given: dict | None = None, caller: str = ""
+    workflow: dict,
+    source: Source,
+    file: str,
+    given: dict | None = None,
+    caller: str = "",
+    origins: Origins | None = None,
 ) -> tuple[list[str], dict[str, Off]]:
     """The checks a workflow's jobs report; a job calling a workflow reports one per called job.
     Also the checks of jobs their caller's inputs turn off. `file` is this workflow's file name,
-    `caller` the one whose `with:` gave `given`."""
-    names, off = [], {}
+    `caller` the one whose `with:` gave `given`, and `origins` where its forwarded values came
+    from."""
+    names, off, origins = [], {}, origins or {}
     defaults = input_defaults(workflow)
     for job_id, job in workflow.get("jobs", {}).items():
         name = job_label(job_id, job)
         # Only a called workflow's inputs come from its caller; read directly, its jobs are left
         # alone, as `inputs` is empty on a pull_request run whatever the default says.
         if given is not None and (switch := switched_off(job, defaults, given)):
-            off[name] = (*switch, file, caller)
+            off[name] = traced(switch, file, caller, origins)
         elif "uses" in job:
             called, called_from = source.load(job["uses"])
             called_file = PurePosixPath(job["uses"].split("@", 1)[0]).name
-            inner, inner_off = job_names(
-                called, called_from, called_file, job.get("with") or {}, file
-            )
+            passing, came_from = job.get("with") or {}, {}
+            if given is not None:  # only a called workflow has inputs to pass on
+                passing, came_from = forwarded(passing, given, defaults, file, caller, origins)
+            inner, inner_off = job_names(called, called_from, called_file, passing, file, came_from)
             names += [f"{name} / {called_name}" for called_name in inner]
             off |= {f"{name} / {called_name}": why for called_name, why in inner_off.items()}
         else:
