@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from devtool import local_ci_run
+from devtool import local_ci_run, review_prompt
 from devtool.local_ci_review import post_inline
 from devtool.local_ci_run import (
     GITLEAKS_FLAGS,
@@ -996,7 +996,9 @@ def test_the_review_runs_the_local_claude_isolated_from_an_empty_directory(
     assert schema["required"] == ["verdict", "summary", "comment"]
     assert schema["properties"]["inline"]["items"]["required"] == ["path", "line", "body"]
     assert seen.joinpath("listing").read_text() == ""
-    assert Path(seen.joinpath("cwd").read_text().strip()) != Path(tree)
+    started = Path(seen.joinpath("cwd").read_text().strip()).resolve()
+    # A folder of its own, in the run's scratch folder beside the tree.
+    assert (started.name, started.parent.parent) == ("cwd", Path(tree).parent)
     assert seen.joinpath("env").read_text() == "1\no/r\n"
     prompt = seen.joinpath("stdin").read_text()
     assert f"The PR branch is checked out at `{tree}`." in prompt
@@ -1197,14 +1199,65 @@ def test_a_review_comment_github_refuses_fails_the_review(caller, tmp_path, caps
     )
 
 
-def test_no_claude_fails_the_review_saying_how_to_install_it(caller, tmp_path, capsys, monkeypatch):
+@pytest.fixture
+def review_returns(monkeypatch):
+    """What each review run returned, as local-ci's runner saw it."""
+    returned, review = [], local_ci_run.RUNNERS["review-prompt + claude -p"]
+
+    def recorded(ctx, step):
+        returned.append(review(ctx, step))
+        return returned[-1]
+
+    monkeypatch.setitem(local_ci_run.RUNNERS, "review-prompt + claude -p", recorded)
+    return returned
+
+
+def test_a_failed_claude_run_returns_1(caller, tmp_path, claude, review_returns):
+    claude(output=None, status=1, stderr=LIMIT)
+
+    run_local_ci(caller(reviewed()), tmp_path)
+
+    assert review_returns == [1]
+
+
+def test_a_refused_review_comment_returns_1(caller, tmp_path, claude, review_returns):
+    claude()
+    forge = caller(reviewed())
+    forge.refuse_comment = "Resource not accessible by integration"
+
+    run_local_ci(forge, tmp_path)
+
+    assert review_returns == [1]
+
+
+def test_with_no_ralph_config_only_cis_reviewer_counts(caller, tmp_path, claude, monkeypatch):
+    claude()
+    given, prompt = [], review_prompt.main
+    monkeypatch.setattr(
+        review_prompt, "main", lambda argv, **kw: given.append(argv) or prompt(argv, **kw)
+    )
+
+    run_local_ci(caller(reviewed()), tmp_path)
+
+    (argv,) = given
+    reviewers = [argv[at + 1] for at, word in enumerate(argv) if word == "--reviewer"]
+    assert reviewers == [review_prompt.REVIEWER]
+
+
+def test_no_claude_fails_the_review_saying_how_to_install_it(
+    caller, tmp_path, capsys, monkeypatch, review_returns
+):
     forge = caller(reviewed())
     monkeypatch.setattr(shutil, "which", lambda name: None)
 
     run_local_ci(forge, tmp_path)
 
     assert "call / review: fail\n" in capsys.readouterr().out
-    assert "No claude on your PATH. Install Claude Code" in review_log(tmp_path)
+    assert review_returns == [1]
+    assert review_log(tmp_path) == (
+        "No claude on your PATH. Install Claude Code (https://claude.com/claude-code) and sign "
+        "in, then run local-ci again.\n"
+    )
 
 
 def test_a_review_whose_standards_are_missing_fails_without_running_claude(
@@ -1719,6 +1772,15 @@ def test_a_review_with_no_verdict_runs_again_on_the_fallback_model_whose_verdict
     assert run_local_ci(forge, tmp_path) == 0
     assert seen.joinpath("models").read_text().split() == ["claude-opus-5-5", FALLBACK]
     assert f"`{FALLBACK}`" in forge.comments[0][2]
+
+
+def test_with_no_model_given_the_fallback_line_names_the_default_model(caller, tmp_path, claude):
+    claude(output=None, status=1, stderr=LIMIT, fallback=None)
+
+    run_local_ci(caller(reviewed(f"    with:\n      fallback-model: {FALLBACK}\n")), tmp_path)
+
+    expected = f"Review: no verdict from the default model ({LIMIT}), so it runs on {FALLBACK}.\n"
+    assert expected in review_log(tmp_path)
 
 
 def test_a_fallback_with_no_verdict_either_fails_and_its_log_says_both_ran(
