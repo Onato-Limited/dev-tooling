@@ -421,6 +421,16 @@ def test_a_line_github_cant_place_a_comment_on_is_off_the_diff(caller_repo):
         forge.inline_comment("o/r", 7, "abc1234", "a.py", 99, "x")
 
 
+def test_a_finding_that_quotes_a_422_is_refused_as_what_github_said(caller_repo):
+    gh = RefusingGh("gh: Resource not accessible by integration (HTTP 403)")
+    forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)
+
+    with pytest.raises(GitHubError) as raised:
+        forge.inline_comment("o/r", 7, "abc1234", "a.py", 1, "Maps (HTTP 422) to OffTheDiff")
+
+    assert not isinstance(raised.value, OffTheDiff)
+
+
 def test_any_other_refusal_of_an_inline_comment_is_a_github_error(caller_repo):
     gh = RefusingGh("gh: Resource not accessible by integration (HTTP 403)")
     forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo)

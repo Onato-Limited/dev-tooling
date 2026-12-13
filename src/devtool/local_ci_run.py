@@ -728,7 +728,7 @@ class GhForge:
             )
         except GitHubError as error:
             # GitHub's answer for a line that isn't an added or context line of the diff.
-            if "(HTTP 422)" in str(error):
+            if "(HTTP 422)" in error.said:
                 raise OffTheDiff(str(error)) from error
             raise
 

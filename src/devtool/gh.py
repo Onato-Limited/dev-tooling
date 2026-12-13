@@ -21,7 +21,12 @@ PASSING = re.compile(
 
 
 class GitHubError(Exception):
-    """A GitHub call failed; the message names the command and its error."""
+    """A GitHub call failed; the message names the command and its error. `said` is what `gh`
+    wrote, apart from the command, which may quote anything a caller sent."""
+
+    def __init__(self, message: str, said: str = ""):
+        super().__init__(message)
+        self.said = said
 
 
 def runner(
@@ -50,7 +55,7 @@ def runner(
             if retry is None:
                 gave_up = passing and backoffs
                 after = f" (gave up after {len(backoffs)} retries)" if gave_up else ""
-                raise GitHubError(f"gh {command}: {error}{after}")
+                raise GitHubError(f"gh {command}: {error}{after}", error)
             number, wait = retry
             say(
                 f"gh {command} failed with {passing[0]}; "

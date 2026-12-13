@@ -140,6 +140,11 @@ def test_the_runner_raises_the_command_and_its_error_when_gh_fails():
         runner(process)(["api", "graphql"], None)
 
     assert str(error.value) == "gh api graphql: HTTP 401: Bad credentials"
+    assert error.value.said == "HTTP 401: Bad credentials"
+
+
+def test_an_error_gh_didnt_write_holds_nothing_gh_said():
+    assert GitHubError("can't get the app's token").said == ""
 
 
 def test_the_runner_errors_shorten_a_multi_line_query_to_its_name():
