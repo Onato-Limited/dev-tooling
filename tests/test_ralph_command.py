@@ -390,7 +390,7 @@ def test_a_live_run_retries_githubs_5xx_answers_with_a_real_sleep_and_says_each(
     given = []
     monkeypatch.setattr(ralph_command, "assemble", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        ralph_command, "gh_runner", lambda run, sleep=None, say=None: given.append((sleep, say))
+        ralph_command, "runner", lambda run, sleep=None, say=None: given.append((sleep, say))
     )
 
     ralph_command.live(CONFIG, tmp_path, False)

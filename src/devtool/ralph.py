@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Protocol
 
 from devtool import brief
+from devtool.gh import GitHubError
 from devtool.main_audit import LOCAL_AUDIT
 
 TODO, IN_PROGRESS, IN_REVIEW, DONE = "Todo", "In progress", "In review", "Done"
@@ -104,10 +105,6 @@ class RedCheck:
             return f"`{self.name}` ({self.url}), with no PR to blame"
         closes = f" (closes {', '.join(f'#{n}' for n in self.issues)})" if self.issues else ""
         return f"`{self.name}` ({self.url}), turned red by PR #{self.pr}{closes}"
-
-
-class GitHubError(Exception):
-    """A GitHub call failed; the message names the command and its error."""
 
 
 class ReadsBoard(Protocol):

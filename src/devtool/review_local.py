@@ -12,10 +12,9 @@ from pathlib import Path
 from typing import TextIO
 
 from devtool import local_ci, review_models, review_prompt, review_verdict
+from devtool.gh import GitHubError, Run, runner
 from devtool.local_ci import Devtool
 from devtool.local_ci_review import command, messages, without_inline_denials
-from devtool.ralph import GitHubError
-from devtool.ralph_github import Run, gh_runner
 
 INPUT_DIR = ".review-pr"
 GATHER = (
@@ -92,7 +91,7 @@ def checked(base: str, gh: Run | None) -> tuple[dict[str, str], str]:
                 "Review: no `gh` on the PATH. Install the GitHub CLI, and sign in with "
                 "`gh auth login`."
             )
-        gh = gh_runner(subprocess.run)
+        gh = runner(subprocess.run)
     try:
         repo = gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], None)
     except GitHubError as error:
