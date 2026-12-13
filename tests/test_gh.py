@@ -1,9 +1,10 @@
+import os
 import socket
 import subprocess
 
 import pytest
 
-from devtool.gh import GitHubError, runner
+from devtool.gh import GitHubError, paginate, rest, runner
 
 
 class Replies:
@@ -155,3 +156,54 @@ def test_tests_cannot_reach_github():
         runner(subprocess.run)(["--version"], None)
     with pytest.raises(RuntimeError, match="tests must not touch the network"):
         socket.create_connection(("api.github.com", 443))
+
+
+def test_a_call_with_a_token_runs_gh_as_its_holder_and_leaves_the_environment_alone(monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "ghp_whoever_runs_it")
+    process = FakeSubprocess(stdout="ok\n")
+
+    runner(process, token="ghs_app")(["api", "user"], None)
+
+    env = process.calls[0][1]["env"]
+    assert (env["GH_TOKEN"], env["PATH"]) == ("ghs_app", os.environ["PATH"])
+    assert os.environ["GH_TOKEN"] == "ghp_whoever_runs_it"
+
+
+class Answers:
+    """A fake `Run`: records each call and answers it with `output`."""
+
+    def __init__(self, output):
+        self.output = output
+        self.calls = []
+
+    def __call__(self, args, stdin=None):
+        self.calls.append(args)
+        return self.output
+
+
+def test_a_paginated_listing_is_one_parsed_item_per_json_line_across_pages():
+    # `gh --paginate --jq '.[]'` writes each item of each page on its own line.
+    run = Answers('{"id": 1}\n{"id": 2}\n{"id": 3}\n')
+
+    assert paginate(run, "repos/o/r/issues/7/comments") == [{"id": 1}, {"id": 2}, {"id": 3}]
+    assert run.calls == [["api", "--paginate", "repos/o/r/issues/7/comments", "--jq", ".[]"]]
+
+
+def test_a_listed_item_holding_a_line_separator_stays_one_item():
+    # gh's encoder leaves U+2028 raw inside a string, where only "\n" ends an item.
+    run = Answers('{"body": "pasted text"}\n')
+
+    assert paginate(run, "repos/o/r/pulls/7/reviews") == [{"body": "pasted text"}]
+
+
+def test_an_empty_listing_is_no_items():
+    assert paginate(Answers(""), "repos/o/r/issues/7/comments") == []
+
+
+def test_a_rest_call_sends_each_field_raw_and_returns_what_github_answered():
+    run = Answers('{"sha": "abc"}')
+
+    assert rest(run, "PUT", "repos/o/r/pulls/7/merge", {"commit_message": "@me"}) == {"sha": "abc"}
+    assert run.calls == [
+        ["api", "-X", "PUT", "repos/o/r/pulls/7/merge", "-f", "commit_message=@me"]
+    ]

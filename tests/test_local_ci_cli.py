@@ -51,7 +51,27 @@ def test_ghforge_reads_the_pr_its_repository_and_who_is_running_it_through_gh():
         ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
         ["gh", "api", "user", "-q", ".login"],
     ]
-    assert gh.options == [{"capture_output": True, "text": True}] * 3
+    assert gh.options == [{"input": None, "capture_output": True, "text": True}] * 3
+
+
+class FlakyGh(FakeGh):
+    """`gh` whose first call meets a GitHub outage."""
+
+    def __call__(self, args, **kwargs):
+        if not self.calls:
+            self.calls.append(args)
+            return subprocess.CompletedProcess(args, 1, "", "HTTP 504: Gateway Timeout\n")
+        return super().__call__(args, **kwargs)
+
+
+def test_ghforge_reads_a_pr_again_after_github_fails_with_a_5xx():
+    gh = FlakyGh({"pr view 7": PR_JSON, "repo view": "o/r\n"})
+    sleeps = []
+
+    pr = GhForge(run=gh, sleep=sleeps.append).pull(7)
+
+    assert (pr.number, sleeps) == (7, [30])
+    assert [args[1:3] for args in gh.calls] == [["pr", "view"], ["pr", "view"], ["repo", "view"]]
 
 
 def test_in_a_ralph_session_no_one_is_running_it_but_the_app(monkeypatch):
@@ -91,10 +111,11 @@ def test_ghforge_reads_every_page_of_the_prs_reviews():
 
 
 def test_ghforge_reads_every_page_of_the_prs_labels():
-    gh = FakeGh({"api --paginate repos/o/r/issues/7/labels": "opened-by-owner\nbug\n"})
+    labels = '{"name": "opened-by-owner"}\n{"name": "bug"}\n'
+    gh = FakeGh({"api --paginate repos/o/r/issues/7/labels": labels})
 
     assert GhForge(run=gh).labels("o/r", 7) == ["opened-by-owner", "bug"]
-    assert gh.calls[0][-2:] == ["--jq", ".[].name"]
+    assert gh.calls[0][-2:] == ["--jq", ".[]"]
 
 
 def test_local_ci_with_a_pr_number_runs_its_checks_through_github(monkeypatch):
@@ -212,7 +233,7 @@ def test_arguments_that_dont_go_together_run_nothing_and_exit_2(argv, error, cap
 
 
 def test_a_gh_call_that_fails_names_the_command():
-    with pytest.raises(GitHubError, match="^gh api user: no access$"):
+    with pytest.raises(GitHubError, match="^gh api user -q .login: no access$"):
         GhForge(run=FakeGh({}, fail="no access")).viewer()
 
 
@@ -220,7 +241,9 @@ def test_a_pr_github_cant_read_fails_with_its_message(monkeypatch, capsys):
     monkeypatch.setattr(local_ci_run, "GhForge", lambda: GhForge(run=FakeGh({}, fail="not found")))
 
     assert local_ci.main(["7"]) == 1
-    assert capsys.readouterr().out == "Can't run PR #7's checks: gh pr view: not found\n"
+    out = capsys.readouterr().out
+    assert out.startswith("Can't run PR #7's checks: gh pr view 7 --json ")
+    assert out.endswith(": not found\n")
 
 
 KEY = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"
@@ -428,6 +451,25 @@ def test_ghforge_merges_and_updates_a_branch_as_the_app(caller_repo):
     assert [env["GH_TOKEN"] for env in gh.envs if env] == ["ghs_app", "ghs_app"]
 
 
+class FlakyAppGh(AppGh):
+    """`gh` as the app, whose first call meets a GitHub outage."""
+
+    def __call__(self, args, **kwargs):
+        if args[0] == "gh" and not self.calls:
+            self.calls.append(args)
+            return subprocess.CompletedProcess(args, 1, "", "HTTP 502: Bad Gateway\n")
+        return super().__call__(args, **kwargs)
+
+
+def test_ghforge_merges_again_after_github_fails_with_a_5xx(caller_repo):
+    gh = FlakyAppGh({"api -X PUT": '{"sha": "5ca1ab1e"}'})
+    sleeps = []
+    forge = GhForge(run=gh, urlopen=token_endpoint, root=caller_repo, sleep=sleeps.append)
+
+    assert forge.merge("o/r", 7, "t (#7)", "b", "abc1234") == "5ca1ab1e"
+    assert (len(gh.calls), sleeps) == (2, [30])
+
+
 def test_ghforge_reads_the_pr_as_merge_when_green_would():
     node = {
         "number": 7,
@@ -559,7 +601,9 @@ def test_an_audit_github_cant_read_fails_with_its_message(monkeypatch, capsys):
     monkeypatch.setattr(local_ci_run, "GhForge", lambda: GhForge(run=FakeGh({}, fail="no access")))
 
     assert local_ci.main(["--audit", "5ca1ab1e"]) == 1
-    assert capsys.readouterr().out == "Can't audit 5ca1ab1: gh repo view: no access\n"
+    assert capsys.readouterr().out == (
+        "Can't audit 5ca1ab1: gh repo view --json nameWithOwner -q .nameWithOwner: no access\n"
+    )
 
 
 def test_ghforge_lists_every_pr_a_commit_is_in():
