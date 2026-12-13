@@ -965,6 +965,10 @@ def test_a_denial_of_a_tool_the_review_needs_still_fails_it(caller, tmp_path, ca
 
     assert run_local_ci(caller(reviewed()), tmp_path) == 1
     assert "call / review: fail\n" in capsys.readouterr().out
+    assert review_log(tmp_path).endswith(
+        "if the same calls are refused again, local-ci's allowed tools (`ALLOWED` in "
+        "local_ci_review.py) are missing them.\n"
+    )
 
 
 ERROR_RESULT = json.dumps({"type": "result", "is_error": True, "result": "Prompt is too long"})
@@ -996,6 +1000,88 @@ def test_a_failed_claude_run_fails_the_review_with_its_error(
     assert len(forge.comments) == 1  # only the results
 
 
+def kept_path(log, name):
+    """The path the log names for the review's `name` file, kept under the logs folder."""
+    return Path(re.search(rf"(\S+/{name})", log).group(1))
+
+
+def test_a_review_with_no_verdict_keeps_its_runs_messages_under_the_logs_folder(
+    caller, tmp_path, claude
+):
+    claude({"summary": "s", "comment": "c"})
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 1
+    log = review_log(tmp_path)
+    output = kept_path(log, "output.json")
+    assert output.parent.parent == tmp_path / "logs" / "7"
+    assert output.parent.name.startswith("review-")
+    assert json.loads(output.read_text()) == {"summary": "s", "comment": "c"}
+    messages = json.loads((output.parent / "execution.json").read_text())
+    assert [m["type"] for m in messages] == ["system", "result"]
+    assert f"Review: failed. The run's messages are in {output.parent / 'execution.json'}.\n" in log
+    assert log.endswith("; run local-ci again.\n")
+
+
+def test_a_review_whose_run_ended_in_an_error_says_to_run_local_ci_again(caller, tmp_path, claude):
+    claude(stdout=ERROR_RESULT)
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 1
+    log = review_log(tmp_path)
+    assert "Review: the Claude run ended in an error: Prompt is too long\n" in log
+    assert log.endswith(
+        "  Fix the cause it names (the model or effort the caller's review job gives, or your "
+        "`claude` sign-in), then run local-ci again.\n"
+    )
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in log
+    assert "re-run the review job" not in log
+
+
+def test_a_review_whose_run_never_finished_names_its_kept_messages_and_says_to_run_again(
+    caller, tmp_path, claude
+):
+    claude(stdout=json.dumps({"type": "system", "subtype": "init", "model": "m"}) + "\n")
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 1
+    log = review_log(tmp_path)
+    execution = kept_path(log, "execution.json")
+    assert execution.parent.parent == tmp_path / "logs" / "7"
+    assert log.endswith(
+        f"Review: no run result in {execution}. A review counts only once its run finishes; "
+        "run local-ci again.\n"
+    )
+
+
+def test_a_review_with_no_comment_says_to_run_local_ci_again(caller, tmp_path, claude):
+    claude({"verdict": "APPROVE", "summary": "s"})
+
+    run_local_ci(caller(reviewed()), tmp_path)
+
+    log = review_log(tmp_path)
+    assert log.startswith("Review: failed. The run's messages are in ")
+    assert log.endswith("a non-empty `comment`; run local-ci again.\n")
+    assert "re-run the review job" not in log
+
+
+def test_a_review_that_passes_after_a_failed_check_leaves_that_checks_log(
+    caller, tmp_path, capsys, claude
+):
+    claude()
+    files = reviewed() | checks('lint = "false"\n', "lint\ncall / review\n")
+
+    run_local_ci(caller(files), tmp_path)
+
+    out = capsys.readouterr().out
+    assert "lint: fail\n" in out and "call / review: pass\n" in out
+    assert [p.name for p in (tmp_path / "logs" / "7").iterdir()] == ["lint.log"]
+
+
+def test_a_review_that_passes_keeps_nothing_under_the_logs_folder(caller, tmp_path, claude):
+    claude()
+
+    assert run_local_ci(caller(reviewed()), tmp_path) == 0
+    assert not (tmp_path / "logs").exists()
+
+
 def test_a_review_with_no_comment_fails_even_when_it_approves(caller, tmp_path, capsys, claude):
     claude({"verdict": "APPROVE", "summary": "s"})
 
@@ -1012,7 +1098,13 @@ def test_a_review_comment_github_refuses_fails_the_review(caller, tmp_path, caps
     run_local_ci(forge, tmp_path)
 
     assert "call / review: fail\n" in capsys.readouterr().out
-    assert "Review: can't post the review comment to PR #7: HTTP 403\n" in review_log(tmp_path)
+    log = review_log(tmp_path)
+    assert log.startswith("Review: failed. The run's messages are in ")
+    assert log.endswith(
+        "Review: can't post the review comment to PR #7: HTTP 403\n"
+        "  Give the app read and write access to pull requests, or fix what GitHub names, then "
+        "run local-ci again.\n"
+    )
 
 
 def test_no_claude_fails_the_review_saying_how_to_install_it(caller, tmp_path, capsys, monkeypatch):
@@ -2082,7 +2174,7 @@ def test_a_merge_with_several_checks_failed_names_each_and_isnt_audited(caller, 
 
 def test_a_diff_git_cant_make_is_an_error_not_an_empty_diff(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    ctx = local_ci_run.Context(None, "no-such-ref", tmp_path, None, tmp_path)
+    ctx = local_ci_run.Context(None, "no-such-ref", tmp_path, None, tmp_path, tmp_path)
 
     with pytest.raises(subprocess.CalledProcessError):
         local_ci_run.diff(ctx, ["diff"])

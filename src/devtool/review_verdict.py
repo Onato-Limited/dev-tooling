@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
@@ -65,9 +66,20 @@ def describe(denial: dict) -> str:
 
 
 FIX = "Fix the hard findings in the review comment and push."
+AGAIN = "re-run the review job"
 
 
-def main(argv: list[str], stdin: TextIO = sys.stdin, fix: str = FIX) -> int:
+@dataclass(frozen=True)
+class Next:
+    """How to run the review again, and what can make its run fail, where it runs."""
+
+    again: str = AGAIN
+    unfinished: str = f"{AGAIN}, and check its Review step's log if it fails again"
+    cause: str = "the model, effort or CLAUDE_CODE_OAUTH_TOKEN the workflow was given"
+    tools: str = "the workflow's allowed tools"
+
+
+def main(argv: list[str], stdin: TextIO = sys.stdin, fix: str = FIX, then: Next = Next()) -> int:
     parser = argparse.ArgumentParser(prog="devtool review-verdict", description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="the review's structured output")
     parser.add_argument("--execution", type=Path, required=True, help="the run's execution file")
@@ -82,16 +94,13 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, fix: str = FIX) -> int:
     if result is None:
         print(
             f"Review: no run result in {args.execution}. A review counts only once its run "
-            "finishes; re-run the review job, and check its Review step's log if it fails again."
+            f"finishes; {then.unfinished}."
         )
         return 1
     if result.get("is_error"):
         # claude-code-action hides Claude's output, so this is the only place the cause shows.
         print(f"Review: the Claude run ended in an error: {error_text(result)}")
-        print(
-            "  Fix the cause it names (the model, effort or CLAUDE_CODE_OAUTH_TOKEN the workflow "
-            "was given), then re-run the review job."
-        )
+        print(f"  Fix the cause it names ({then.cause}), then {then.again}.")
         return 1
     denials = result.get("permission_denials") or []
     count = max(len(denials), result.get("permission_denials_count") or 0)
@@ -106,7 +115,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, fix: str = FIX) -> int:
         print(
             "Review: a review that was refused a tool it needs to read the PR or post its "
             "findings does not count, whatever its verdict. Re-run it; if the same calls are "
-            "refused again, the workflow's allowed tools are missing them."
+            f"refused again, {then.tools} are missing them."
         )
         return 1
     output = read_json(args.output)
@@ -114,7 +123,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, fix: str = FIX) -> int:
     if verdict not in VERDICTS:
         print(
             f"Review: no verdict in {args.output}. A review counts only when it returns "
-            f"{' or '.join(VERDICTS)}; re-run the review job."
+            f"{' or '.join(VERDICTS)}; {then.again}."
         )
         return 1
     if verdict == "APPROVE":

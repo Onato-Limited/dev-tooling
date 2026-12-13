@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import TextIO
 
 from devtool.review_skip import marker
-from devtool.review_verdict import VERDICTS, first_model_error, model_that_ran, read_json
+from devtool.review_verdict import AGAIN, VERDICTS, first_model_error, model_that_ran, read_json
 
 
-def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
+def main(argv: list[str], stdin: TextIO = sys.stdin, again: str = AGAIN) -> int:
     parser = argparse.ArgumentParser(prog="devtool review-comment", description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="the review's structured output")
     parser.add_argument("--execution", type=Path, required=True, help="the run's execution file")
@@ -28,7 +28,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     if not comment:
         print(
             f"Review: no comment to post in {args.output}. The review's structured output needs "
-            "a non-empty `comment`; re-run the review job.",
+            f"a non-empty `comment`; {again}.",
             file=sys.stderr,
         )
         return 1
