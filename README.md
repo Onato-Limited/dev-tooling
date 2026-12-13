@@ -127,7 +127,9 @@ whose job `approval-checks: false` turns off, and says which check to list inste
 does the same for any job an input turns off: one its caller sets false; one it doesn't set,
 whose default is false; or one the called workflow doesn't declare, which is always empty. From
 v2.79.0, an input its caller sets from an expression counts as off too, since it may be false
-when the workflow runs.
+when the workflow runs. From v2.83.0, a called workflow that passes one of its own inputs on as
+just `${{ inputs.<name> }}` passes on the value its caller gave, or else that input's default, and
+a check it turns off names the file that set it.
 
 `approval.yml` leaves out `edited`, which would re-run both jobs on every title or body edit.
 GitHub also sends `edited` when a PR's base branch changes, so after a retarget push a commit:
