@@ -402,11 +402,11 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
         ):
             if given:
                 parser.error(f"--audit audits a commit on main: drop {name}")
-        # Imported here, since local_ci_run builds on this module.
-        from devtool import local_ci_run
+        # Imported here, since both build on this module.
+        from devtool import local_ci_forge, local_ci_run
 
         try:
-            return local_ci_run.audit_posted(args.audit, local_ci_run.GhForge())
+            return local_ci_run.audit_posted(args.audit, local_ci_forge.GhForge())
         except GitHubError as error:
             print(f"Can't audit {args.audit[:7]}: {error}")
             return 1
@@ -419,14 +419,14 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
             parser.error("--merge merges a PR: give its number")
         if args.base is not None:
             parser.error("--base is for --plan: a PR's checks come from its own base")
-        # Imported here, since local_ci_run builds on this module.
-        from devtool import local_ci_run
+        # Imported here, since both build on this module.
+        from devtool import local_ci_forge, local_ci_run
 
         if args.pr is None:
-            return local_ci_run.run_branch(local_ci_run.GhForge())
+            return local_ci_run.run_branch(local_ci_forge.GhForge())
         try:
             return local_ci_run.run(
-                args.pr, local_ci_run.GhForge(), merge=args.merge, blockers_first=args.merge
+                args.pr, local_ci_forge.GhForge(), merge=args.merge, blockers_first=args.merge
             )
         except GitHubError as error:
             print(f"Can't run PR #{args.pr}'s checks: {error}")
