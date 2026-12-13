@@ -57,6 +57,9 @@ def test_cancelled_is_whether_the_run_was_cancelled_as_the_test_says(cancelled):
         "startsWith(github.event_name, 'p')",
         "contains(github.event_name, 'p')",
         "== 'push'",
+        "true",
+        "false || github.event_name == 'push'",
+        "inputs.x",  # no `inputs` in the context
     ],
 )
 def test_it_refuses_what_it_doesnt_model_rather_than_guess(expression):

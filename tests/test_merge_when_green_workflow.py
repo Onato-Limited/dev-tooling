@@ -107,3 +107,12 @@ def test_a_scheduled_or_manual_run_on_the_default_branch_doesnt_start(event):
 
 def test_a_forks_own_main_doesnt_start():
     assert not starts("workflow_run", run(prs=(), branch="main", event="push", repo="f/r"))
+
+
+def test_a_run_for_a_forks_pr_doesnt_start():
+    # What a fork's PR run sends: GitHub lists no PRs for a head in another repository.
+    assert not starts("workflow_run", run(prs=(), branch="main", repo="f/r"))
+
+
+def test_a_pr_run_on_the_default_branch_with_no_pr_listed_doesnt_start():
+    assert not starts("workflow_run", run(prs=(), branch="main", event="pull_request"))
