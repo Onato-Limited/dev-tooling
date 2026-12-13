@@ -33,6 +33,7 @@ def context(
     """`review` and `fallback_run` are each step's outputs; None means the step didn't run.
     `fallback` is the fallback model review-models chose."""
     return {
+        "github": {},  # read only for the verdict step's env, whose values the tests stub
         "inputs": {},
         "steps": {
             "prompt": {"outcome": prompt},
