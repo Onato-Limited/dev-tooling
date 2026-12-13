@@ -342,7 +342,7 @@ def test_gh_rest_sends_the_method_path_and_fields_and_returns_the_json():
     assert calls == [
         (
             ["gh", "api", "-X", "PUT", "repos/o/r/pulls/1/merge", "-f", "sha=abc", "-f", "n=2"],
-            {"capture_output": True, "text": True},
+            {"input": None, "capture_output": True, "text": True},
         )
     ]
 

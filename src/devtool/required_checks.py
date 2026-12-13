@@ -11,6 +11,7 @@ from typing import TextIO
 
 import yaml
 
+from devtool import gh
 from devtool.gates import load_patterns
 
 FIX = (
@@ -80,22 +81,13 @@ class Unreadable(Exception):
         self.target, self.reason, self.caller = target, reason, ""
 
 
-def gh_fetch(repository: str, path: str, ref: str, run=subprocess.run) -> str:
-    """A file from another repo at a ref, through `gh` and its GH_TOKEN."""
-    result = run(
-        [
-            "gh",
-            "api",
-            "-H",
-            "Accept: application/vnd.github.raw",
-            f"repos/{repository}/contents/{path}?ref={ref}",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise FetchError(result.stderr.strip())
-    return result.stdout
+def gh_fetch(repository: str, path: str, ref: str, run=subprocess.run, sleep=None) -> str:
+    """A file from another repo at a ref, through `gh` and its GH_TOKEN. With `sleep`, a 5xx is
+    tried again."""
+    try:
+        return gh.fetch(gh.runner(run, sleep), repository, path, ref)
+    except gh.GitHubError as error:
+        raise FetchError(error.said) from error
 
 
 @dataclass(frozen=True)

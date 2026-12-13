@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from devtool.gh import GitHubError, paginate, rest, runner
+from devtool.gh import GitHubError, fetch, graphql, paginate, rest, runner
 
 
 class Replies:
@@ -212,3 +212,26 @@ def test_a_rest_call_sends_each_field_raw_and_returns_what_github_answered():
     assert run.calls == [
         ["api", "-X", "PUT", "repos/o/r/pulls/7/merge", "-f", "commit_message=@me"]
     ]
+
+
+def test_a_graphql_query_sends_each_variable_typed_and_returns_the_data():
+    run = Answers('{"data": {"ok": 1}}')
+
+    data = graphql(run, "query Q", {"owner": "o", "number": 12, "after": "c1", "before": None})
+
+    assert data == {"ok": 1}
+    # -F sends a number as a number; -f keeps a string, such as a cursor, a string.
+    assert run.calls == [
+        ["api", "graphql", "-f", "query=query Q", "-f", "owner=o", "-F", "number=12",
+         "-f", "after=c1"]
+    ]  # fmt: skip
+
+
+def test_a_file_is_fetched_raw_from_a_repo_at_a_ref():
+    run = Answers("on: workflow_call\n")
+
+    assert fetch(run, "some-org/tools", ".github/workflows/x.yml", "v1") == "on: workflow_call\n"
+    assert run.calls == [
+        ["api", "-H", "Accept: application/vnd.github.raw",
+         "repos/some-org/tools/contents/.github/workflows/x.yml?ref=v1"]
+    ]  # fmt: skip

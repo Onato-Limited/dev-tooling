@@ -76,3 +76,19 @@ def rest(run: Run, method: str, path: str, fields: dict[str, str] | None = None)
     # -f sends the value raw; -F would read a value starting with @ as a file name.
     pairs = [arg for key, value in (fields or {}).items() for arg in ("-f", f"{key}={value}")]
     return json.loads(run(["api", "-X", method, path, *pairs]))
+
+
+def graphql(run: Run, query: str, variables: dict) -> dict:
+    """The `data` of a GraphQL query. A variable that is None is left out."""
+    args = ["api", "graphql", "-f", f"query={query}"]
+    for key, value in variables.items():
+        if value is not None:
+            # -F sends a number as a number; -f keeps a string, such as a cursor, a string.
+            args += ["-F" if isinstance(value, int) else "-f", f"{key}={value}"]
+    return json.loads(run(args))["data"]
+
+
+def fetch(run: Run, repository: str, path: str, ref: str) -> str:
+    """A file from a repo at a ref, as it is."""
+    raw = "Accept: application/vnd.github.raw"
+    return run(["api", "-H", raw, f"repos/{repository}/contents/{path}?ref={ref}"])
