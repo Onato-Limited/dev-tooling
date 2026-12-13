@@ -101,18 +101,18 @@ def test_ghforge_fetches_files_and_queries_through_gh():
 
 
 @pytest.mark.parametrize(
-    "read",
+    ("read", "expected"),
     [
-        lambda forge: forge.fetch("o/r", ".github/workflows/x.yml", "v2"),
-        lambda forge: forge.query("{viewer{login}}", {}),
+        (lambda forge: forge.fetch("o/r", ".github/workflows/x.yml", "v2"), "on: push\n"),
+        (lambda forge: forge.query("{viewer{login}}", {}), {"viewer": {"login": "o"}}),
     ],
     ids=["fetch", "query"],
 )
-def test_ghforge_reads_a_file_or_a_query_again_after_github_fails_with_a_5xx(read):
+def test_ghforge_reads_a_file_or_a_query_again_after_github_fails_with_a_5xx(read, expected):
     gh = FlakyGh({"api -H": "on: push\n", "api graphql": '{"data": {"viewer": {"login": "o"}}}'})
     sleeps = []
 
-    assert read(GhForge(run=gh, sleep=sleeps.append))
+    assert read(GhForge(run=gh, sleep=sleeps.append)) == expected
     assert (len(gh.calls), sleeps) == (2, [30])
 
 
