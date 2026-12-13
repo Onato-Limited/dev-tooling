@@ -19,6 +19,7 @@ from typing import Protocol
 
 from devtool import (
     codeowners,
+    gh,
     main_audit,
     merge_when_green,
     pr_create,
@@ -738,16 +739,18 @@ class GhForge:
     run: Callable = subprocess.run
     urlopen: Callable = urllib.request.urlopen
     root: Path | None = None  # the caller's checkout, holding .ralph/config; else git finds it
+    sleep: Callable[[float], None] = time.sleep
 
-    def _gh(self, *args: str, env: dict[str, str] | None = None) -> str:
-        result = self.run(["gh", *args], capture_output=True, text=True, env=env)
-        if result.returncode != 0:
-            raise GitHubError(f"gh {' '.join(args[:2])}: {result.stderr.strip()}")
-        return result.stdout
+    @property
+    def _gh(self) -> gh.Run:
+        return gh.runner(self.run, self.sleep)
+
+    def _as_app(self) -> gh.Run:
+        return gh.runner(self.run, self.sleep, token=self.app_token())
 
     def pull(self, number: int) -> PullRequest:
         fields = "number,headRefOid,baseRefName,author,title,body"
-        found = json.loads(self._gh("pr", "view", str(number), "--json", fields))
+        found = json.loads(self._gh(["pr", "view", str(number), "--json", fields]))
         return PullRequest(
             found["number"],
             self._repository(),
@@ -759,14 +762,14 @@ class GhForge:
         )
 
     def _repository(self) -> str:
-        return self._gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+        return self._gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]).strip()
 
     def viewer(self) -> str | None:
         """Who is running local-ci. None in a Ralph session, which acts as the app: GitHub
         refuses `user` to an installation token."""
         if os.environ.get("RALPH_TOKEN_FILE"):
             return None
-        return self._gh("api", "user", "-q", ".login").strip()
+        return self._gh(["api", "user", "-q", ".login"]).strip()
 
     def fetch(self, repository: str, path: str, ref: str) -> str:
         return required_checks.gh_fetch(repository, path, ref, run=self.run)
@@ -775,9 +778,7 @@ class GhForge:
         return review_threads.gh_graphql(text, variables, run=self.run)
 
     def reviews(self, repository: str, number: int) -> list[dict]:
-        path = f"repos/{repository}/pulls/{number}/reviews"
-        lines = self._gh("api", "--paginate", path, "--jq", ".[]").split("\n")
-        return [json.loads(line) for line in lines if line]
+        return gh.paginate(self._gh, f"repos/{repository}/pulls/{number}/reviews")
 
     def app_token(self) -> str:
         """A fresh token for the project's app: each is minted, as Tokens does."""
@@ -798,8 +799,7 @@ class GhForge:
         self.app_token()
 
     def _review_comment(self, repository: str, number: int, fields: list[str]) -> None:
-        env = {**os.environ, "GH_TOKEN": self.app_token()}
-        self._gh("api", f"repos/{repository}/pulls/{number}/comments", *fields, env=env)
+        self._as_app()(["api", f"repos/{repository}/pulls/{number}/comments", *fields])
 
     def inline_comment(
         self, repository: str, number: int, commit: str, path: str, line: int, body: str
@@ -811,7 +811,7 @@ class GhForge:
             )
         except GitHubError as error:
             # GitHub's answer for a line that isn't an added or context line of the diff.
-            if "(HTTP 422)" in str(error):
+            if "(HTTP 422)" in error.said:
                 raise OffTheDiff(str(error)) from error
             raise
 
@@ -820,20 +820,19 @@ class GhForge:
         self._review_comment(repository, number, [*fields, "-f", f"body={body}"])
 
     def comment(self, repository: str, number: int, body: str) -> None:
-        token = self.app_token()
         path = f"repos/{repository}/issues/{number}/comments"
-        self._gh("api", path, "-f", f"body={body}", env={**os.environ, "GH_TOKEN": token})
+        self._as_app()(["api", path, "-f", f"body={body}"])
 
     def labels(self, repository: str, number: int) -> list[str]:
         path = f"repos/{repository}/issues/{number}/labels"
-        return self._gh("api", "--paginate", path, "--jq", ".[].name").splitlines()
+        return [label["name"] for label in gh.paginate(self._gh, path)]
 
     def merged_pr(self, sha: str) -> tuple[int, str] | None:
         """The PR that merged as `sha` (or a commit it starts) and the commit's full sha. A PR
         that merged as another commit doesn't count: a rebase merge lists the PR on each of its
         commits."""
         repo = self._repository()
-        for pr in json.loads(self._gh("api", f"repos/{repo}/commits/{sha}/pulls")):
+        for pr in json.loads(self._gh(["api", f"repos/{repo}/commits/{sha}/pulls"])):
             merged = pr["merge_commit_sha"]
             if merged and merged.startswith(sha):
                 return pr["number"], merged
@@ -842,7 +841,7 @@ class GhForge:
     def pr_numbers(self, sha: str) -> set[int]:
         """Every PR GitHub lists `sha` in."""
         repo = self._repository()
-        found = self._gh("api", f"repos/{repo}/commits/{sha}/pulls", "--jq", ".[].number")
+        found = self._gh(["api", f"repos/{repo}/commits/{sha}/pulls", "--jq", ".[].number"])
         return {int(number) for number in found.split()}
 
     def posted_results(
@@ -850,8 +849,7 @@ class GhForge:
     ) -> list[tuple[str, str]] | None:
         """The rows of `login`'s newest results comment at `head`; None if there is none."""
         path = f"repos/{repository}/issues/{number}/comments"
-        lines = self._gh("api", "--paginate", path, "--jq", ".[]").splitlines()
-        return posted_rows(map(json.loads, lines), head, login)
+        return posted_rows(gh.paginate(self._gh, path), head, login)
 
     def merge_view(self, repository: str, number: int) -> MergeView:
         owner, name = re.fullmatch(r"([^/]+)/([^/]+)", repository).groups()
@@ -859,36 +857,30 @@ class GhForge:
         node = self.query(MERGE_VIEW_QUERY, variables)["repository"]["pullRequest"]
 
         def rest(method: str, path: str) -> dict:  # a snapshot only reads
-            return merge_when_green.gh_rest(method, path, run=self.run)
+            return gh.rest(self._gh, method, path)
 
         return merge_when_green.snapshot(repository, node, self.query, rest)
 
-    def _as_app(self, method: str, path: str, fields: dict[str, str]) -> str:
-        pairs = [arg for key, value in fields.items() for arg in ("-f", f"{key}={value}")]
-        env = {**os.environ, "GH_TOKEN": self.app_token()}
-        return self._gh("api", "-X", method, path, *pairs, env=env)
-
     def merge(self, repository: str, number: int, title: str, body: str, sha: str) -> str:
         fields = {"merge_method": "squash", "commit_title": title, "commit_message": body}
-        merged = self._as_app(
-            "PUT", f"repos/{repository}/pulls/{number}/merge", fields | {"sha": sha}
-        )
-        return json.loads(merged)["sha"]
+        path = f"repos/{repository}/pulls/{number}/merge"
+        return gh.rest(self._as_app(), "PUT", path, fields | {"sha": sha})["sha"]
 
     def update_branch(self, repository: str, number: int, sha: str) -> None:
         path = f"repos/{repository}/pulls/{number}/update-branch"
-        self._as_app("PUT", path, {"expected_head_sha": sha})
+        gh.rest(self._as_app(), "PUT", path, {"expected_head_sha": sha})
 
     def parents(self, repository: str, sha: str) -> int:
         return int(
-            self._gh("api", f"repos/{repository}/commits/{sha}", "--jq", ".parents | length")
+            self._gh(["api", f"repos/{repository}/commits/{sha}", "--jq", ".parents | length"])
         )
 
     def commit_comment(self, repository: str, sha: str, body: str) -> None:
-        self._as_app("POST", f"repos/{repository}/commits/{sha}/comments", {"body": body})
+        path = f"repos/{repository}/commits/{sha}/comments"
+        gh.rest(self._as_app(), "POST", path, {"body": body})
 
     def raise_alarm(self, repository: str, alarm: str) -> None:
         def rest(method: str, path: str, fields: dict | None = None) -> dict:
-            return json.loads(self._as_app(method, path, fields or {}))
+            return gh.rest(self._as_app(), method, path, fields)
 
         print(main_audit.raise_alarm(repository, alarm, self.viewer(), rest, main_audit.AUDIT))
