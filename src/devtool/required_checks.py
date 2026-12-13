@@ -46,7 +46,7 @@ def runs_on_pull_requests(workflow: dict) -> bool:
 
 
 UNKNOWN = "…"
-EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
+EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)  # a `|` block keeps its newlines
 
 
 def job_label(job_id: str, job: dict) -> str:
@@ -211,6 +211,8 @@ def turned_off(name: str, off: Off, existing: set[str], required: list[str]) -> 
         advice = f"In .github/required-checks, rename it to {names}."
     else:
         advice = "Remove the name from .github/required-checks, or list the check that replaces it."
+    if by == "expression":
+        advice += f" Or keep the job: set `{switch}` to a literal `true` in {caller}."
     return f"{name}: {why}, and a skipped check passes. {advice}"
 
 

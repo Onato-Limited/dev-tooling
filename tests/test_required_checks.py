@@ -323,11 +323,18 @@ def test_a_job_its_caller_turns_off_reports_no_check_and_fails_saying_which_inpu
     )
 
 
-@pytest.mark.parametrize("value", ["${{ false }}", "${{ inputs.size }}", "on-${{ vars.x }}"])
+BLOCK = "|-\n        ${{\n          github.event_name == 'pull_request'\n        }}"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["'${{ false }}'", "'${{ inputs.size }}'", "'on-${{ vars.x }}'", BLOCK],
+    ids=["false", "an input", "within a string", "across lines"],
+)
 def test_a_switch_set_from_an_expression_fails_saying_the_job_can_be_skipped(
     tmp_path, capsys, value
 ):
-    caller = calls_switched(f"    with:\n      approval-checks: '{value}'\n")
+    caller = calls_switched(f"    with:\n      approval-checks: {value}\n")
     argv = repo(tmp_path, "policy / size\npolicy / secrets\n", pr=caller, policy=SWITCHED)
 
     code = run(argv)
@@ -336,7 +343,8 @@ def test_a_switch_set_from_an_expression_fails_saying_the_job_can_be_skipped(
     assert capsys.readouterr().out == (
         "policy / size: pr.yml sets `approval-checks` from an expression, so the job can be "
         "skipped, and a skipped check passes. Remove the name from .github/required-checks, or "
-        "list the check that replaces it.\n"
+        "list the check that replaces it. Or keep the job: set `approval-checks` to a literal "
+        "`true` in pr.yml.\n"
     )
 
 
