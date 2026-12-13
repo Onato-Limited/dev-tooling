@@ -1010,6 +1010,7 @@ def test_a_review_with_no_verdict_keeps_its_runs_messages_under_the_logs_folder(
     log = review_log(tmp_path)
     output = kept_path(log, "output.json")
     assert output.parent.parent == tmp_path / "logs" / "7"
+    assert output.parent.name.startswith("review-")
     assert json.loads(output.read_text()) == {"summary": "s", "comment": "c"}
     messages = json.loads((output.parent / "execution.json").read_text())
     assert [m["type"] for m in messages] == ["system", "result"]
@@ -1039,6 +1040,19 @@ def test_a_review_with_no_comment_says_to_run_local_ci_again(caller, tmp_path, c
     log = review_log(tmp_path)
     assert "a non-empty `comment`; run local-ci again." in log
     assert "re-run the review job" not in log
+
+
+def test_a_review_that_passes_after_a_failed_check_leaves_that_checks_log(
+    caller, tmp_path, capsys, claude
+):
+    claude()
+    files = reviewed() | checks('lint = "false"\n', "lint\ncall / review\n")
+
+    run_local_ci(caller(files), tmp_path)
+
+    out = capsys.readouterr().out
+    assert "lint: fail\n" in out and "call / review: pass\n" in out
+    assert [p.name for p in (tmp_path / "logs" / "7").iterdir()] == ["lint.log"]
 
 
 def test_a_review_that_passes_keeps_nothing_under_the_logs_folder(caller, tmp_path, claude):
@@ -2134,7 +2148,7 @@ def test_a_merge_with_several_checks_failed_names_each_and_isnt_audited(caller, 
 
 def test_a_diff_git_cant_make_is_an_error_not_an_empty_diff(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    ctx = local_ci_run.Context(None, "no-such-ref", tmp_path, None, tmp_path)
+    ctx = local_ci_run.Context(None, "no-such-ref", tmp_path, None, tmp_path, tmp_path)
 
     with pytest.raises(subprocess.CalledProcessError):
         local_ci_run.diff(ctx, ["diff"])

@@ -215,10 +215,8 @@ def run_review(ctx, step) -> int:
         )
         return 1
     # Under the logs folder, so the files a failure's messages name outlive the scratch folder.
-    kept = work
-    if ctx.logs:
-        (ctx.logs / str(ctx.pr.number)).mkdir(parents=True, exist_ok=True)
-        kept = Path(tempfile.mkdtemp(dir=ctx.logs / str(ctx.pr.number), prefix="review-"))
+    (ctx.logs / str(ctx.pr.number)).mkdir(parents=True, exist_ok=True)
+    kept = Path(tempfile.mkdtemp(dir=ctx.logs / str(ctx.pr.number), prefix="review-"))
     execution, output = kept / "execution.json", kept / "output.json"
     execution.write_text(json.dumps(run))
     output.write_text(json.dumps(result.get("structured_output")))
@@ -241,7 +239,7 @@ def run_review(ctx, step) -> int:
     if failed:
         print(f"Review: failed. The run's messages are in {execution}.")
     else:
-        shutil.rmtree(kept, ignore_errors=True)
+        shutil.rmtree(kept)
         with contextlib.suppress(OSError):  # left when another check kept its log there
             kept.parent.rmdir()
             kept.parent.parent.rmdir()

@@ -83,7 +83,7 @@ def test_local_ci_protected_paths_fails_a_change_deletion_or_move_and_an_additio
     repo = additions_repo(tmp_path)  # adds new.md, changes a.md, deletes b.md, moves c.md to d.md
     inputs = {"protected-paths": "docs/", "protected-paths-allow-additions": allow}
     step = Devtool("pr-policy.yml", "v2", JOBS["pr-policy.yml"].jobs["protected-paths"], inputs)
-    ctx = local_ci_run.Context(None, "origin/main", repo, None, tmp_path)
+    ctx = local_ci_run.Context(None, "origin/main", repo, None, tmp_path, tmp_path)
 
     assert local_ci_run.run_protected_paths(ctx, step) == 1
     out = capsys.readouterr().out

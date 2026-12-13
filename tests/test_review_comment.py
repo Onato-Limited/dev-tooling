@@ -1,6 +1,8 @@
 import io
 import json
 
+import pytest
+
 from devtool.review_comment import main
 
 
@@ -144,3 +146,29 @@ def test_a_first_run_without_an_error_or_none_given_leaves_the_footer_alone(tmp_
     ):
         assert main(base + extra, stdin=io.StringIO()) == 0
         assert capsys.readouterr().out == footer, extra
+
+
+def test_help_names_every_option(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "200")
+
+    with pytest.raises(SystemExit):
+        main(["--help"])
+
+    assert capsys.readouterr().out == (
+        "usage: devtool review-comment [-h] --output OUTPUT --execution EXECUTION --effort EFFORT "
+        "[--fingerprint FINGERPRINT] [--head HEAD] [--first-execution FIRST_EXECUTION]\n"
+        "\n"
+        "Print a Claude review's top-level comment, with a footer naming the model and effort.\n"
+        "\n"
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  --output OUTPUT       the review's structured output\n"
+        "  --execution EXECUTION\n"
+        "                        the run's execution file\n"
+        "  --effort EFFORT       the effort the review ran at\n"
+        "  --fingerprint FINGERPRINT\n"
+        "                        what was reviewed, from review-skip; recorded in a hidden marker\n"
+        "  --head HEAD           the PR's head commit the review judged\n"
+        "  --first-execution FIRST_EXECUTION\n"
+        "                        the review's model's run, when the fallback ran\n"
+    )

@@ -1,6 +1,8 @@
 import io
 import json
 
+import pytest
+
 from devtool.review_verdict import main
 
 
@@ -222,4 +224,33 @@ def test_a_first_run_naming_no_model_or_error_still_says_it_failed(tmp_path, cap
     assert capsys.readouterr().out == (
         "The review's model ended in an error first, so the fallback reviewed: "
         "(the run gave no error text)\n"
+    )
+
+
+def test_request_changes_with_no_summary_prints_an_empty_line_before_the_fix(tmp_path, capsys):
+    output = write_output(tmp_path, "REQUEST_CHANGES", None)
+
+    assert run(output, write_run(tmp_path, {})) == 1
+    assert capsys.readouterr().out.startswith("\nReview: changes were requested.")
+
+
+def test_help_names_every_option(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "200")
+
+    with pytest.raises(SystemExit):
+        main(["--help"])
+
+    assert capsys.readouterr().out == (
+        "usage: devtool review-verdict [-h] --output OUTPUT --execution EXECUTION "
+        "[--first-execution FIRST_EXECUTION]\n"
+        "\n"
+        "Fail unless a Claude review approved and was refused no tool it needs.\n"
+        "\n"
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  --output OUTPUT       the review's structured output\n"
+        "  --execution EXECUTION\n"
+        "                        the run's execution file\n"
+        "  --first-execution FIRST_EXECUTION\n"
+        "                        the review's model's run, when the fallback ran\n"
     )

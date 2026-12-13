@@ -126,7 +126,7 @@ class Context:
     tree: Path
     forge: Forge
     scratch: Path
-    logs: Path | None = None  # where a failed check keeps what its log names
+    logs: Path  # where a failed check keeps what its log names
 
 
 def diff(ctx: Context, args: list[str]) -> str:
