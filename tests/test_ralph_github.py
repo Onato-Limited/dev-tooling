@@ -29,7 +29,7 @@ class FakeGh:
         self.replies = list(replies)
         self.calls = []
 
-    def __call__(self, args, stdin):  # as `gh.runner`'s run: every caller passes it
+    def __call__(self, args, stdin=None):  # as `gh.Run`
         self.calls.append((args, stdin))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
