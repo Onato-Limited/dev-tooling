@@ -249,7 +249,10 @@ def test_outside_a_git_repository_it_says_where_to_run(tmp_path, claude, capsys,
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
 
-    assert "Review: this isn't a git repository." in stopped(capsys, seen)
+    assert stopped(capsys, seen) == (
+        "Review: this isn't a git repository. Run devtool review --local from your checkout of "
+        "the branch.\n"
+    )
 
 
 def test_a_base_that_is_not_there_says_to_fetch_it(branch, claude, capsys):
@@ -257,7 +260,10 @@ def test_a_base_that_is_not_there_says_to_fetch_it(branch, claude, capsys):
 
     err = stopped(capsys, seen, "--base", "origin/nowhere")
 
-    assert "Review: there is no origin/nowhere. Fetch it" in err
+    assert err == (
+        "Review: there is no origin/nowhere. Fetch it with `git fetch origin`, or name the base "
+        "with --base.\n"
+    )
 
 
 def test_a_branch_with_no_commits_of_its_own_says_to_commit(branch, claude, capsys):
@@ -274,7 +280,10 @@ def test_a_base_with_no_review_job_says_so(branch, claude, capsys):
 
     err = stopped(capsys, seen, "--base", base)
 
-    assert f"Review: no workflow on {base} calls claude-review.yml" in err
+    assert err == (
+        f"Review: no workflow on {base} calls claude-review.yml, so there is no review to run "
+        "here.\n"
+    )
 
 
 def test_a_base_with_no_standards_says_what_the_pr_review_says(branch, claude, capsys):
@@ -293,7 +302,9 @@ def test_no_claude_on_the_path_says_to_install_it(branch, claude, capsys, monkey
     (only_git / "git").symlink_to(shutil.which("git"))
     monkeypatch.setenv("PATH", str(only_git))
 
-    assert "Review: no `claude` on the PATH." in stopped(capsys, seen)
+    assert stopped(capsys, seen) == (
+        "Review: no `claude` on the PATH. Install Claude Code, or put it on the PATH.\n"
+    )
 
 
 def test_gh_that_cannot_name_the_repository_says_why(branch, claude, capsys):
@@ -304,7 +315,10 @@ def test_gh_that_cannot_name_the_repository_says_why(branch, claude, capsys):
 
     err = stopped(capsys, seen, gh=failing)
 
-    assert "Review: gh can't name this repository: gh repo view: no git remotes found" in err
+    assert err == (
+        "Review: gh can't name this repository: gh repo view: no git remotes found. Check "
+        "`gh auth status`, and that the checkout has a GitHub remote.\n"
+    )
 
 
 def test_no_gh_on_the_path_says_to_install_it(branch, claude, capsys, monkeypatch, tmp_path):
@@ -316,7 +330,9 @@ def test_no_gh_on_the_path_says_to_install_it(branch, claude, capsys, monkeypatc
 
     assert review_local.main(["--local"]) == 1
     assert not (seen / "args").exists()
-    assert "Review: no `gh` on the PATH." in capsys.readouterr().err
+    assert capsys.readouterr().err == (
+        "Review: no `gh` on the PATH. Install the GitHub CLI, and sign in with `gh auth login`.\n"
+    )
 
 
 def test_a_failed_claude_run_says_so_and_what_to_try(branch, claude, capsys):
@@ -337,10 +353,12 @@ def test_a_run_with_no_review_in_it_says_so_and_fails(branch, claude, capsys):
 
 def test_devtool_review_local_runs_from_the_cli(branch, claude, monkeypatch):
     seen = claude()
-    monkeypatch.setattr(review_local, "runner", lambda run: gh)
+    given = []
+    monkeypatch.setattr(review_local, "runner", lambda run: given.append(run) or gh)
 
     assert cli(["review", "--local"]) == 0
     assert (seen / "args").exists()
+    assert given == [subprocess.run]
 
 
 def test_the_prompt_lists_the_skills_on_the_base(branch, claude):

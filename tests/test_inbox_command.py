@@ -443,7 +443,7 @@ def test_each_start_makes_a_new_token(repo):
         gh = FakeGh("owner/repo\n", "the-owner\n", VIEW, said("the-app[bot]"))
         inbox_command.main(["--port", "0"], gh_at=at(gh), root=repo, serve=read_token)
 
-    assert tokens[0] != tokens[1] and len(tokens[0]) >= 32
+    assert tokens[0] != tokens[1] and len(tokens[0]) == 43  # 32 random bytes
 
 
 def test_without_ralph_config_it_says_what_to_add(tmp_path, capsys):
@@ -535,3 +535,75 @@ def test_open_prs_carry_the_newest_run_of_each_of_their_heads_checks():
     query = next(arg for arg in gh.calls[0][0] if arg.startswith("query="))
     assert "commits(last: 1)" in query
     assert "statusCheckRollup { contexts(first: 100)" in query
+
+
+def serve_one(host="localhost"):
+    """A `serve` that answers one request for PR 40's page, sent with `host`; what it saw is in
+    `answers`, as the port and the answer."""
+    answers = []
+
+    def one_request(serving):
+        sent = f"GET /owner/repo/pull/40 HTTP/1.1\r\nHost: {host}\r\n\r\n"
+        socket = FakeSocket(sent.encode())
+        serving.RequestHandlerClass(socket, ("127.0.0.1", 50000), serving)
+        answers.append((serving.server_address[1], socket.sent.decode()))
+
+    return answers, one_request
+
+
+def test_on_starting_it_says_where_the_page_and_each_prs_page_are(repo, capsys):
+    gh = FakeGh("owner/repo\n", "The-Owner\n", VIEW, said("the-app[bot]"))
+    answers, one_request = serve_one()
+
+    assert inbox_command.main(["--port", "0"], gh_at=at(gh), root=repo, serve=one_request) == 0
+
+    [(port, _)] = answers
+    assert capsys.readouterr().out == (
+        f"devtool inbox: what needs you is http://127.0.0.1:{port}/\n"
+        f"devtool inbox: a PR's page is http://127.0.0.1:{port}/owner/repo/pull/<number>\n"
+    )
+    assert (COMMENTS, None) in gh.calls
+
+
+def test_each_name_given_with_host_is_served(repo):
+    served = []
+    for host in ("a.example", "b.example"):
+        gh = FakeGh("owner/repo\n", "The-Owner\n", VIEW, said("the-app[bot]"))
+        answers, one_request = serve_one(host)
+        argv = ["--port", "0", "--host", "a.example", "--host", "b.example"]
+
+        assert inbox_command.main(argv, gh_at=at(gh), root=repo, serve=one_request) == 0
+        served += [answer.split("\r\n")[0] for _, answer in answers]
+
+    assert served == ["HTTP/1.0 200 OK"] * 2
+
+
+def test_the_port_is_8377_unless_given(repo, capsys, monkeypatch):
+    def taken(inbox, port, hosts):
+        raise OSError("in use")
+
+    monkeypatch.setattr(inbox_command, "server", taken)
+    gh = FakeGh("owner/repo\n", "the-owner\n")
+
+    assert inbox_command.main([], gh_at=at(gh), root=repo, serve=None) == 1
+    assert capsys.readouterr().out == (
+        "devtool inbox can't start: port 8377 can't be used (in use). Pass --port <other>.\n"
+    )
+
+
+def test_its_help_names_the_command_and_says_what_each_argument_is_for(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "500")
+
+    with pytest.raises(SystemExit):
+        inbox_command.main(["--help"])
+
+    out = capsys.readouterr().out
+    helps = {line.rsplit("  ", 1)[-1] for line in out.splitlines()}  # each after its argument
+    assert out.startswith("usage: devtool inbox ")
+    assert inbox_command.__doc__.strip().split("\n")[0] in out
+    assert {
+        "each repo's checkout to serve, with its .ralph/config (this checkout)",
+        "the port on 127.0.0.1 (8377)",
+        "another name the page is reached by, such as this machine's name on your private "
+        "network; repeat for more",
+    } <= helps
