@@ -16,11 +16,10 @@ from typing import TextIO
 from urllib.parse import parse_qs
 
 from devtool import brief
+from devtool.gh import GitHubError, Run, runner
 from devtool.inbox import Check, Inbox, Listed, Pull, Response, message
 from devtool.pr_create import app_settings, repo_root
-from devtool.ralph import GitHubError
 from devtool.ralph_config import ConfigError
-from devtool.ralph_github import Run, gh_runner
 from devtool.ralph_wiring import approver
 
 WHO = "devtool inbox"
@@ -208,7 +207,7 @@ def main(
         "network; repeat for more",
     )
     args = parser.parse_args(argv)
-    gh_at = gh_at or (lambda checkout: gh_runner(functools.partial(subprocess.run, cwd=checkout)))
+    gh_at = gh_at or (lambda checkout: runner(functools.partial(subprocess.run, cwd=checkout)))
     try:
         named = {}  # repo → its gh, and its app's bot
         for checkout in args.checkouts or [root or repo_root(WHO)]:

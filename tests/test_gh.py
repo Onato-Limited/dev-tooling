@@ -1,9 +1,9 @@
+import socket
 import subprocess
 
 import pytest
 
-from devtool.ralph import GitHubError
-from devtool.ralph_github import gh_runner
+from devtool.gh import GitHubError, runner
 
 
 class Replies:
@@ -27,7 +27,7 @@ def test_a_5xx_is_retried_after_the_backoff_and_the_call_carries_on():
     process = Replies(GATEWAY_TIMEOUT, (0, "ok\n"))
     sleeps, said = [], []
 
-    output = gh_runner(process, sleeps.append, said.append)(["api", "graphql"], None)
+    output = runner(process, sleeps.append, said.append)(["api", "graphql"], None)
 
     assert (output, process.calls, sleeps) == ("ok\n", 2, [30])
     assert said == ["gh api graphql failed with HTTP 504; retrying in 30 s (1 of 5)"]
@@ -38,7 +38,7 @@ def test_a_5xx_six_times_gives_up_after_five_retries():
     sleeps = []
 
     with pytest.raises(GitHubError) as error:
-        gh_runner(process, sleeps.append)(["api", "graphql"], None)
+        runner(process, sleeps.append)(["api", "graphql"], None)
 
     assert sleeps == [30, 60, 120, 240, 480]
     assert str(error.value) == (
@@ -52,7 +52,7 @@ def test_a_4xx_fails_at_once_with_no_retry():
     sleeps = []
 
     with pytest.raises(GitHubError) as error:
-        gh_runner(process, sleeps.append)(["api", "repos/o/r"], None)
+        runner(process, sleeps.append)(["api", "repos/o/r"], None)
 
     assert (process.calls, sleeps) == (1, [])
     assert str(error.value) == "gh api repos/o/r: HTTP 404: Not Found"
@@ -62,7 +62,7 @@ def test_without_a_sleep_a_5xx_fails_at_once():
     process = Replies(GATEWAY_TIMEOUT)
 
     with pytest.raises(GitHubError):
-        gh_runner(process)(["api", "graphql"], None)
+        runner(process)(["api", "graphql"], None)
 
     assert process.calls == 1
 
@@ -78,7 +78,7 @@ def test_a_transport_failure_is_retried_after_the_backoff_and_the_call_carries_o
     process = Replies(TIMED_OUT, (0, "ok\n"))
     sleeps, said = [], []
 
-    output = gh_runner(process, sleeps.append, said.append)(["api", "graphql"], None)
+    output = runner(process, sleeps.append, said.append)(["api", "graphql"], None)
 
     assert (output, process.calls, sleeps) == ("ok\n", 2, [30])
     assert said == ["gh api graphql failed with operation timed out; retrying in 30 s (1 of 5)"]
@@ -99,13 +99,59 @@ def test_a_transport_failure_is_retried_after_the_backoff_and_the_call_carries_o
 def test_each_transport_failure_is_retried(error):
     process = Replies((1, f"{error}\n"), (0, "ok\n"))
 
-    assert gh_runner(process, [].append)(["api", "graphql"], None) == "ok\n"
+    assert runner(process, [].append)(["api", "graphql"], None) == "ok\n"
 
 
 def test_six_transport_failures_give_up_after_five_retries():
     process = Replies(*[TIMED_OUT] * 6)
 
     with pytest.raises(GitHubError) as error:
-        gh_runner(process, [].append)(["api", "graphql"], None)
+        runner(process, [].append)(["api", "graphql"], None)
 
     assert str(error.value).endswith("read: operation timed out (gave up after 5 retries)")
+
+
+class FakeSubprocess:
+    def __init__(self, returncode=0, stdout="", stderr=""):
+        self.result = subprocess.CompletedProcess([], returncode, stdout, stderr)
+        self.calls = []
+
+    def __call__(self, args, **kwargs):
+        self.calls.append((args, kwargs))
+        return self.result
+
+
+def test_the_runner_sends_stdin_to_gh_and_returns_its_output():
+    process = FakeSubprocess(stdout="ok\n")
+
+    output = runner(process)(["issue", "comment", "7"], "body")
+
+    assert output == "ok\n"
+    args, kwargs = process.calls[0]
+    assert args == ["gh", "issue", "comment", "7"]
+    assert kwargs == {"input": "body", "capture_output": True, "text": True}
+
+
+def test_the_runner_raises_the_command_and_its_error_when_gh_fails():
+    process = FakeSubprocess(returncode=1, stderr="HTTP 401: Bad credentials\n")
+
+    with pytest.raises(GitHubError) as error:
+        runner(process)(["api", "graphql"], None)
+
+    assert str(error.value) == "gh api graphql: HTTP 401: Bad credentials"
+
+
+def test_the_runner_errors_shorten_a_multi_line_query_to_its_name():
+    process = FakeSubprocess(returncode=1, stderr="HTTP 502\n")
+
+    with pytest.raises(GitHubError) as error:
+        runner(process)(["api", "graphql", "-f", "query=\nquery {\n}\n", "-F", "n=1"], None)
+
+    assert str(error.value) == "gh api graphql -f query=… -F n=1: HTTP 502"
+
+
+def test_tests_cannot_reach_github():
+    with pytest.raises(RuntimeError, match="tests must not touch the network"):
+        runner(subprocess.run)(["--version"], None)
+    with pytest.raises(RuntimeError, match="tests must not touch the network"):
+        socket.create_connection(("api.github.com", 443))

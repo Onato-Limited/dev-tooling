@@ -6,7 +6,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from devtool.ralph_github import Run
+from devtool.gh import Run
 from devtool.ralph_session import Bot
 
 Runner = Callable[..., subprocess.CompletedProcess]

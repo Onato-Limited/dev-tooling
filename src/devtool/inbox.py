@@ -8,7 +8,7 @@ from html import escape
 from typing import Protocol
 
 from devtool import brief
-from devtool.ralph import GitHubError
+from devtool.gh import GitHubError
 
 STYLE = (
     "body{font:16px/1.5 system-ui,sans-serif;max-width:44rem;margin:auto;padding:1rem}"
@@ -57,7 +57,7 @@ class Response:
 
 
 class GitHub(Protocol):
-    """Each method raises `devtool.ralph.GitHubError` when GitHub refuses; the page shows it."""
+    """Each method raises `devtool.gh.GitHubError` when GitHub refuses; the page shows it."""
 
     def pull(self, number: int) -> Pull: ...
     def open_pulls(self) -> list[Listed]: ...
