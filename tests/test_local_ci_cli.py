@@ -283,20 +283,42 @@ def test_ghforge_without_the_apps_config_says_local_ci_cant_start(tmp_path):
     )
 
 
-def test_ghforge_finds_the_callers_checkout_itself(tmp_path, monkeypatch):
+def test_ghforge_outside_a_git_repo_says_to_run_from_the_checkout(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # not a git repo
 
     with pytest.raises(GitHubError, match=r"^devtool local-ci can't start: .* isn't in a git repo"):
         GhForge(run=AppGh({}), urlopen=token_endpoint).ready_to_comment()
 
 
-def test_ghforge_says_which_program_it_couldnt_run_for_the_token(caller_repo):
-    forge = GhForge(run=AppGh({}, missing="security"), urlopen=token_endpoint, root=caller_repo)
+def test_ghforge_inside_the_callers_checkout_posts_with_its_apps_token(caller_repo, monkeypatch):
+    subprocess.run(["git", "init", "-q", str(caller_repo)], check=True)
+    (caller_repo / "sub").mkdir()
+    monkeypatch.chdir(caller_repo / "sub")
+    asked = []
 
-    with pytest.raises(
-        GitHubError, match=r"^devtool local-ci can't get the app's token: .*security"
-    ):
+    def endpoint(request):
+        asked.append(request.full_url)
+        return token_endpoint(request)
+
+    gh = AppGh({"api repos/o/r/issues/7/comments": "{}"})
+    GhForge(run=gh, urlopen=endpoint).comment("o/r", 7, "## Checks run locally\n")
+
+    assert asked == ["https://api.github.com/app/installations/34/access_tokens"]
+    assert gh.envs[-1]["GH_TOKEN"] == "ghs_app"
+
+
+@pytest.mark.parametrize("missing", ["security", "openssl"])
+def test_ghforge_says_which_program_it_couldnt_run_for_the_token_and_the_fix(caller_repo, missing):
+    forge = GhForge(run=AppGh({}, missing=missing), urlopen=token_endpoint, root=caller_repo)
+
+    with pytest.raises(GitHubError) as raised:
         forge.ready_to_comment()
+
+    assert str(raised.value) == (
+        f"devtool local-ci can't get the app's token: [Errno 2] No such file or directory: "
+        f"'{missing}'. The app's key is read from the macOS login keychain with `security` and "
+        "signed with `openssl`: both must be on the PATH."
+    )
 
 
 def gh_calls(gh):
