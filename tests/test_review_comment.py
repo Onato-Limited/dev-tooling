@@ -116,7 +116,10 @@ def test_with_no_head_the_marker_names_an_empty_head(tmp_path, capsys):
     files = ["--output", str(output), "--execution", str(execution)]
 
     assert main([*files, "--effort", "high", "--fingerprint", "a" * 64], stdin=io.StringIO()) == 0
-    assert capsys.readouterr().out.endswith(f"<!-- devtool-review: APPROVE {'a' * 64} on  -->\n")
+    assert capsys.readouterr().out == (
+        "## Spec\n\n---\nReviewed by `claude-fable-5-2` at effort `high`.\n\n"
+        f"<!-- devtool-review: APPROVE {'a' * 64} on  -->\n"
+    )
 
 
 LIMIT = "You've hit your Fable limit · resets 5pm (Pacific/Auckland)."

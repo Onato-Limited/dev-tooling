@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from devtool import local_ci_review, local_ci_run, review_prompt
+from devtool import local_ci_run, review_prompt
 from devtool.local_ci_review import post_inline
 from devtool.local_ci_run import (
     GITLEAKS_FLAGS,
@@ -1212,16 +1212,6 @@ def review_returns(monkeypatch):
     return returned
 
 
-def test_with_no_claude_the_review_returns_1_saying_how_to_install_it(capsys, monkeypatch):
-    monkeypatch.setattr(shutil, "which", lambda name: None)
-
-    assert local_ci_review.run_review(None, None) == 1
-    assert capsys.readouterr().out == (
-        "No claude on your PATH. Install Claude Code (https://claude.com/claude-code) and sign "
-        "in, then run local-ci again.\n"
-    )
-
-
 def test_a_failed_claude_run_returns_1(caller, tmp_path, claude, review_returns):
     claude(output=None, status=1, stderr=LIMIT)
 
@@ -1254,14 +1244,20 @@ def test_with_no_ralph_config_only_cis_reviewer_counts(caller, tmp_path, claude,
     assert reviewers == [review_prompt.REVIEWER]
 
 
-def test_no_claude_fails_the_review_saying_how_to_install_it(caller, tmp_path, capsys, monkeypatch):
+def test_no_claude_fails_the_review_saying_how_to_install_it(
+    caller, tmp_path, capsys, monkeypatch, review_returns
+):
     forge = caller(reviewed())
     monkeypatch.setattr(shutil, "which", lambda name: None)
 
     run_local_ci(forge, tmp_path)
 
     assert "call / review: fail\n" in capsys.readouterr().out
-    assert "No claude on your PATH. Install Claude Code" in review_log(tmp_path)
+    assert review_returns == [1]
+    assert review_log(tmp_path) == (
+        "No claude on your PATH. Install Claude Code (https://claude.com/claude-code) and sign "
+        "in, then run local-ci again.\n"
+    )
 
 
 def test_a_review_whose_standards_are_missing_fails_without_running_claude(
