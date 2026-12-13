@@ -965,6 +965,10 @@ def test_a_denial_of_a_tool_the_review_needs_still_fails_it(caller, tmp_path, ca
 
     assert run_local_ci(caller(reviewed()), tmp_path) == 1
     assert "call / review: fail\n" in capsys.readouterr().out
+    assert review_log(tmp_path).endswith(
+        "if the same calls are refused again, local-ci's allowed tools (`ALLOWED` in "
+        "local_ci_review.py) are missing them.\n"
+    )
 
 
 ERROR_RESULT = json.dumps({"type": "result", "is_error": True, "result": "Prompt is too long"})
@@ -1038,7 +1042,8 @@ def test_a_review_with_no_comment_says_to_run_local_ci_again(caller, tmp_path, c
     run_local_ci(caller(reviewed()), tmp_path)
 
     log = review_log(tmp_path)
-    assert "a non-empty `comment`; run local-ci again." in log
+    assert log.startswith("Review: failed. The run's messages are in ")
+    assert log.endswith("a non-empty `comment`; run local-ci again.\n")
     assert "re-run the review job" not in log
 
 
@@ -1078,7 +1083,13 @@ def test_a_review_comment_github_refuses_fails_the_review(caller, tmp_path, caps
     run_local_ci(forge, tmp_path)
 
     assert "call / review: fail\n" in capsys.readouterr().out
-    assert "Review: can't post the review comment to PR #7: HTTP 403\n" in review_log(tmp_path)
+    log = review_log(tmp_path)
+    assert log.startswith("Review: failed. The run's messages are in ")
+    assert log.endswith(
+        "Review: can't post the review comment to PR #7: HTTP 403\n"
+        "  Give the app read and write access to pull requests, or fix what GitHub names, then "
+        "run local-ci again.\n"
+    )
 
 
 def test_no_claude_fails_the_review_saying_how_to_install_it(caller, tmp_path, capsys, monkeypatch):

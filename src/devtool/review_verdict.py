@@ -76,6 +76,7 @@ class Next:
     again: str = AGAIN
     unfinished: str = f"{AGAIN}, and check its Review step's log if it fails again"
     cause: str = "the model, effort or CLAUDE_CODE_OAUTH_TOKEN the workflow was given"
+    tools: str = "the workflow's allowed tools"
 
 
 def main(argv: list[str], stdin: TextIO = sys.stdin, fix: str = FIX, then: Next = Next()) -> int:
@@ -114,7 +115,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin, fix: str = FIX, then: Next 
         print(
             "Review: a review that was refused a tool it needs to read the PR or post its "
             "findings does not count, whatever its verdict. Re-run it; if the same calls are "
-            "refused again, the workflow's allowed tools are missing them."
+            f"refused again, {then.tools} are missing them."
         )
         return 1
     output = read_json(args.output)

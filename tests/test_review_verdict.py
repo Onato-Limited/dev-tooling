@@ -231,7 +231,9 @@ def test_request_changes_with_no_summary_prints_an_empty_line_before_the_fix(tmp
     output = write_output(tmp_path, "REQUEST_CHANGES", None)
 
     assert run(output, write_run(tmp_path, {})) == 1
-    assert capsys.readouterr().out.startswith("\nReview: changes were requested.")
+    assert capsys.readouterr().out == (
+        "\nReview: changes were requested. Fix the hard findings in the review comment and push.\n"
+    )
 
 
 def test_help_names_every_option(capsys, monkeypatch):
