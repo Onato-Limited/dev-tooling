@@ -5,8 +5,13 @@ import os
 import re
 import subprocess
 from collections.abc import Callable
+from typing import Protocol
 
-Run = Callable[[list[str], str | None], str]
+
+class Run(Protocol):
+    def __call__(self, args: list[str], stdin: str | None = None) -> str: ...
+
+
 BACKOFFS = (30, 60, 120, 240, 480)  # seconds before each retry of a passing failure
 # What `gh` says when GitHub, or the network on the way to it, fails in a way that passes.
 PASSING = re.compile(

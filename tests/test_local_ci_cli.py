@@ -241,9 +241,10 @@ def test_a_pr_github_cant_read_fails_with_its_message(monkeypatch, capsys):
     monkeypatch.setattr(local_ci_run, "GhForge", lambda: GhForge(run=FakeGh({}, fail="not found")))
 
     assert local_ci.main(["7"]) == 1
-    out = capsys.readouterr().out
-    assert out.startswith("Can't run PR #7's checks: gh pr view 7 --json ")
-    assert out.endswith(": not found\n")
+    assert capsys.readouterr().out == (
+        "Can't run PR #7's checks: gh pr view 7 --json "
+        "number,headRefOid,baseRefName,author,title,body: not found\n"
+    )
 
 
 KEY = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"
