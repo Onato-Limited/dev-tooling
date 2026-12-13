@@ -201,7 +201,7 @@ def run_review(ctx, step) -> int:
             run = without_inline_denials(messages(done.stdout))
             return done, run, next((m for m in reversed(run) if m.get("type") == "result"), {})
 
-        model, fallback = step.inputs["model"], step.inputs.get("fallback-model", "")
+        model, fallback = step.inputs["model"], step.inputs["fallback-model"]
         done, run, result = review_on(model)
         # As claude-review.yml: a verdict from `model`, REQUEST_CHANGES included, stands.
         if fallback and not result.get("structured_output"):

@@ -110,6 +110,15 @@ def test_with_a_fingerprint_the_comment_ends_with_a_hidden_marker_of_the_verdict
     )
 
 
+def test_with_no_head_the_marker_names_an_empty_head(tmp_path, capsys):
+    output = write_output(tmp_path, {"verdict": "APPROVE", "comment": "## Spec"})
+    execution = write_run(tmp_path, INIT)
+    files = ["--output", str(output), "--execution", str(execution)]
+
+    assert main([*files, "--effort", "high", "--fingerprint", "a" * 64], stdin=io.StringIO()) == 0
+    assert capsys.readouterr().out.endswith(f"<!-- devtool-review: APPROVE {'a' * 64} on  -->\n")
+
+
 LIMIT = "You've hit your Fable limit · resets 5pm (Pacific/Auckland)."
 OPUS = {"type": "system", "subtype": "init", "model": "claude-opus-5-5"}
 
