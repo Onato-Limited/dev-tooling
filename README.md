@@ -804,6 +804,14 @@ checks every In review issue's open PRs, whichever run stopped them, but waits o
 run's. A PR with no brief was never stopped for you, so your comments there never move its issue:
 an In review issue you're working on by hand stays yours.
 
+A PR that stopped only because of its checks needs nothing more from you once they pass. That
+covers a session that stopped with `needs a re-run of <check>`, because GitHub refused the app the
+re-run, and CI that failed three runs in a row. The loop marks such a brief with
+`<!-- devtool:until-green -->` on its second line, and a later pass, even in a later run, moves
+the issue back to Todo once every check on the PR has passed and GitHub isn't blocking it on an
+older failed run. So re-running the run yourself is enough. Any other stop still waits for your
+comment or approval. In local mode the checks are local runs, so the mark isn't used.
+
 The loop stops, and says why, when nothing is left to take, at the iteration cap, or when its
 PRs still haven't merged, been approved, or had your answer, after it has waited an hour.
 A `gh` call that fails with an HTTP 5xx, or on the network (a timeout, a reset or refused

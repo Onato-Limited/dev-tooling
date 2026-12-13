@@ -18,6 +18,8 @@ IMPROVE_AFTER = 5  # merged PRs between improver passes
 POLL_SECONDS = 60
 # A PR's checks on its newest commit.
 CHECKS_PENDING, CHECKS_PASSED, CHECKS_FAILED = "pending", "passed", "failed"
+# The prompt's form for a re-run GitHub refused the app.
+RERUN = re.compile(r"PR #\d+ needs a re-run of ")
 MERGE_TIMEOUT = 3600
 # How often a green head that hasn't merged gets local-ci's merge step again.
 LOCAL_MERGE_EVERY = 600
@@ -140,7 +142,11 @@ class GitHub(ReadsBoard, Protocol):
     def arrange_merge(self, pr: int) -> None: ...  # per the project's merge mode
     def request_review(self, pr: int) -> None: ...  # the approver's
     # Puts why the owner is needed in the PR's brief, making one if need be; the brief's URL.
-    def explain(self, pr: int, reason: str, *, overwrite: bool) -> str: ...
+    def explain(
+        self, pr: int, reason: str, *, overwrite: bool, until_green: bool = False
+    ) -> str: ...
+
+    def until_green(self, pr: int) -> bool: ...
     # The owner's newest comment on the PR since its brief was last edited, by its ID.
     def owner_comment(self, pr: int) -> int | None: ...
     def failed_audit(self) -> str | None: ...  # main's latest audit run's URL, if it is red
@@ -193,6 +199,14 @@ def stuck_reason(outcome: Outcome, pr: PullRequest | None) -> str | None:
     if pr.ci_failure_streak >= STUCK_AFTER:
         return f"PR #{pr.number}: CI failed on {pr.ci_failure_streak} runs in a row"
     return None
+
+
+def until_green(outcome: Outcome, pr: PullRequest | None) -> bool:
+    """Whether the stop needs the owner only until the PR's checks pass: a re-run the app may
+    not start, or CI that kept failing."""
+    if outcome.needs_human is not None:
+        return RERUN.match(outcome.needs_human) is not None
+    return pr is not None and pr.changes_requested < STUCK_AFTER  # stuck_reason's own order
 
 
 def only_approval_fails(pr: PullRequest) -> bool:
@@ -438,7 +452,8 @@ class _Loop:
                 self.move(draft.number, TODO, "plan approved")
 
     def step(self, issue: Issue | None) -> Stop | None:
-        if self.take_back_answered() | self.take_back_approved() | self.send_back_failed():
+        taken = self.take_back_answered() | self.take_back_green() | self.take_back_approved()
+        if taken | self.send_back_failed():
             return None  # the issue is Todo again; the next pass reads the board afresh
         self.refresh_pending()
         # With no issue left, main is still read while a merged fix's checks may be running.
@@ -721,16 +736,35 @@ class _Loop:
             if comment is None or comment in self.answered:
                 continue
             self.answered.add(comment)
-            self.no_longer_asked(issue)
-            self.stuck.pop(issue, None)
-            self.move(issue, TODO, f"you commented on PR #{pr}")
-            self.github.comment(
-                issue, f"Moved back to Todo by the Ralph loop: you commented on PR #{pr}."
-            )
-            for each in [p for p, i in candidates.items() if i == issue]:
-                self.github.explain(each, brief.NOTHING_YET, overwrite=True)
+            self.resume(issue, f"you commented on PR #{pr}", candidates)
             taken = True
         return taken
+
+    def take_back_green(self) -> bool:
+        """A PR stopped only until its checks pass, once they do and GitHub blocks it on no
+        older run: its issue goes back to Todo, as for the owner's comment. That resets the
+        issue's briefs, so each is read afresh: no issue goes back twice."""
+        taken = False
+        candidates = {**self.watched, **self.asked}
+        for pr, issue in candidates.items():
+            if not self.github.until_green(pr):
+                continue
+            state = self.github.pull_request(pr)
+            if state.checks != CHECKS_PASSED or state.blocked_with_checks_passing:
+                continue
+            self.resume(issue, f"PR #{pr}'s checks pass now", candidates)
+            taken = True
+        return taken
+
+    def resume(self, issue: int, why: str, prs: dict[int, int]) -> None:
+        """The issue goes back to Todo for a resumed session, and its PRs' briefs (of `prs`)
+        stop asking for the owner."""
+        self.no_longer_asked(issue)
+        self.stuck.pop(issue, None)
+        self.move(issue, TODO, why)
+        self.github.comment(issue, f"Moved back to Todo by the Ralph loop: {why}.")
+        for each in [p for p, i in prs.items() if i == issue]:
+            self.github.explain(each, brief.NOTHING_YET, overwrite=True)
 
     def no_longer_asked(self, issue: int) -> None:
         """The issue has left In review, so none of its PRs waits for the owner's answer."""
@@ -834,7 +868,13 @@ class _Loop:
         self.needs_owner(issue, reason, (pr,))
 
     def needs_owner(
-        self, issue: int, reason: str, prs: tuple[int, ...], *, by_session: bool = False
+        self,
+        issue: int,
+        reason: str,
+        prs: tuple[int, ...],
+        *,
+        by_session: bool = False,
+        until_green: bool = False,
     ) -> None:
         """Puts the issue in In review, and its open PRs in the owner's review requests. Each
         PR's brief says why; a session that stopped itself has already written that. When the
@@ -848,7 +888,10 @@ class _Loop:
         self.asked.update(dict.fromkeys(prs, issue))
         if any(self.github.owner_comment(pr) is not None for pr in prs):
             return
-        briefs = [self.github.explain(pr, reason, overwrite=not by_session) for pr in prs]
+        briefs = [
+            self.github.explain(pr, reason, overwrite=not by_session, until_green=until_green)
+            for pr in prs
+        ]
         url = briefs[0] if briefs else url
         self.notify(f"Ralph loop: #{issue} needs you (moved to In review): {reason}.\n{url}")
 
@@ -998,7 +1041,14 @@ class _Loop:
             others = tuple(n for n in outcome.also if not self.github.pull_request(n).merged)
             # its PRs, and any others, are the owner's
             by_session = outcome.needs_human is not None
-            self.needs_owner(issue.number, reason, own + others, by_session=by_session)
+            self.needs_owner(
+                issue.number,
+                reason,
+                own + others,
+                by_session=by_session,
+                # Local mode's checks are local runs, which a session fixes.
+                until_green=self.local_ci is None and until_green(outcome, pr),
+            )
             self.await_approval(issue.number, outcome)
             return
         merged_others = []
