@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
-from devtool import local_ci_run, ralph
+from devtool import local_ci_forge, local_ci_run, ralph
 from devtool.gh import GitHubError, Run, runner
 from devtool.ralph import Devices, GitHub, Session, dry_run
 from devtool.ralph_config import Config, ConfigError, load
@@ -120,7 +120,7 @@ def assemble(
 def local_runner(repo: Path, say: Callable[[str], None]) -> Callable[[int, bool], None]:
     """`local-ci --merge` on a PR, or only its merge step, in this process; what GitHub refuses
     is said, and the loop carries on."""
-    forge = local_ci_run.GhForge(root=repo)
+    forge = local_ci_forge.GhForge(root=repo)
 
     def run_local(pr: int, merge_only: bool) -> None:
         try:
@@ -137,7 +137,7 @@ def local_runner(repo: Path, say: Callable[[str], None]) -> Callable[[int, bool]
 def local_auditor(repo: Path, say: Callable[[str], None]) -> Callable[[str], bool]:
     """`local-ci --audit` on a commit of main, in this process: whether it posted the audit.
     What GitHub refuses is said."""
-    forge = local_ci_run.GhForge(root=repo)
+    forge = local_ci_forge.GhForge(root=repo)
 
     def audit(sha: str) -> bool:
         try:

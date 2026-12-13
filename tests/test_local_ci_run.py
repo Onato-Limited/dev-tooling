@@ -14,13 +14,12 @@ import pytest
 import yaml
 
 from devtool import local_ci_run, review_prompt
-from devtool.local_ci_review import post_inline
+from devtool.local_ci_review import OffTheDiff, post_inline
 from devtool.local_ci_run import (
     GITLEAKS_FLAGS,
     OWNERS_DIFF,
     SHAPE_DIFF,
     SIZE_DIFF,
-    OffTheDiff,
     PullRequest,
     audit_posted,
     merge_posted,

@@ -4,8 +4,10 @@ import subprocess
 
 import pytest
 
-from devtool import local_ci, local_ci_run
-from devtool.local_ci_run import GhForge, OffTheDiff, PullRequest
+from devtool import local_ci, local_ci_forge, local_ci_run
+from devtool.local_ci_forge import GhForge
+from devtool.local_ci_review import OffTheDiff
+from devtool.local_ci_run import PullRequest
 from devtool.merge_when_green import GitHubError
 
 
@@ -238,7 +240,9 @@ def test_a_gh_call_that_fails_names_the_command():
 
 
 def test_a_pr_github_cant_read_fails_with_its_message(monkeypatch, capsys):
-    monkeypatch.setattr(local_ci_run, "GhForge", lambda: GhForge(run=FakeGh({}, fail="not found")))
+    monkeypatch.setattr(
+        local_ci_forge, "GhForge", lambda: GhForge(run=FakeGh({}, fail="not found"))
+    )
 
     assert local_ci.main(["7"]) == 1
     assert capsys.readouterr().out == (
@@ -609,7 +613,9 @@ def test_ghforge_reads_the_apps_newest_results_at_the_head():
 
 
 def test_an_audit_github_cant_read_fails_with_its_message(monkeypatch, capsys):
-    monkeypatch.setattr(local_ci_run, "GhForge", lambda: GhForge(run=FakeGh({}, fail="no access")))
+    monkeypatch.setattr(
+        local_ci_forge, "GhForge", lambda: GhForge(run=FakeGh({}, fail="no access"))
+    )
 
     assert local_ci.main(["--audit", "5ca1ab1e"]) == 1
     assert capsys.readouterr().out == (
