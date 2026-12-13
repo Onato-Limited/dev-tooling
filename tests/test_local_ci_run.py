@@ -354,6 +354,60 @@ def test_the_worktree_is_removed_after_a_failure(caller, tmp_path):
     assert git(".", "worktree", "list").count("\n") == 0
 
 
+THREADS_WORKFLOW = (
+    "on: [pull_request]\njobs:\n  review-threads:\n"
+    "    uses: Onato-Limited/dev-tooling/.github/workflows/review-threads.yml@v2\n"
+)
+
+
+def test_the_worktree_is_removed_when_a_check_raises(caller, tmp_path, monkeypatch):
+    files = checks("", "review-threads / threads\n") | {".github/workflows/t.yml": THREADS_WORKFLOW}
+    forge = caller(files)
+    answer = forge.query
+
+    def query(text, variables):
+        if "reviewThreads" in text:
+            raise RuntimeError("the query broke")
+        return answer(text, variables)
+
+    monkeypatch.setattr(forge, "query", query)
+
+    with pytest.raises(RuntimeError, match="the query broke"):
+        run_local_ci(forge, tmp_path)
+
+    assert git(".", "worktree", "list").count("\n") == 0
+
+
+def test_two_failed_checks_in_one_run_each_keep_their_log(caller, tmp_path):
+    forge = caller(checks('lint = "echo l; false"\ntype = "echo t; false"\n', "lint\ntype\n"))
+
+    assert run_local_ci(forge, tmp_path) == 1
+    logs = tmp_path / "logs" / "7"
+    assert ((logs / "lint.log").read_text(), (logs / "type.log").read_text()) == ("l\n", "t\n")
+
+
+def test_a_command_that_prints_a_byte_that_isnt_utf8_fails_with_its_log_kept(
+    caller, tmp_path, capsys
+):
+    forge = caller(checks("lint = \"printf 'bad \\\\377 byte\\\\n'; false\"\n", "lint\n"))
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert "lint: fail\n" in capsys.readouterr().out
+    assert (tmp_path / "logs" / "7" / "lint.log").read_text() == "bad \ufffd byte\n"
+
+
+def test_a_failed_checks_log_quoting_a_line_that_isnt_utf8_is_kept_byte_for_byte(
+    caller, tmp_path, capsys
+):
+    files = policy("pr-shape", "      concurrency-pattern: threading\n")
+    forge = caller(files, pr_files={"a.py": b"import threading  # \xff\n"}, **WELL_SHAPED)
+
+    assert run_local_ci(forge, tmp_path) == 1
+    assert "call / pr-shape: fail\n" in capsys.readouterr().out
+    kept = (tmp_path / "logs" / "7" / "call-pr-shape.log").read_bytes()
+    assert b"  a.py:1: import threading  # \xff\n" in kept
+
+
 def test_a_name_with_no_command_is_not_run_and_fails(caller, tmp_path, capsys):
     forge = caller({".github/required-checks": "nightly\n"})
 
