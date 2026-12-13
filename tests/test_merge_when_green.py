@@ -354,7 +354,7 @@ def test_gh_rest_raises_with_what_gh_said_when_it_fails():
     with pytest.raises(GitHubError) as error:
         gh_rest("GET", "repos/o/r/compare/a...b", run=fake_run)
 
-    assert str(error.value) == "gh: Not Found (HTTP 404)"
+    assert (str(error.value), error.value.said) == ("gh: Not Found (HTTP 404)",) * 2
 
 
 def test_prs_that_cannot_be_listed_fail_naming_the_error_and_the_fix(capsys, tmp_path):
