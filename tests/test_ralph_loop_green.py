@@ -21,11 +21,6 @@ RERUN = "PR #40 needs a re-run of review-threads: the app has no Actions permiss
 RED = PullRequest(number=40, checks=CHECKS_FAILED, failed_checks=("review-threads / threads",))
 
 
-def stopped(reason=RERUN, pr=RED):
-    """The issue's session stops for `reason`; a resumed one sees the PR merge."""
-    return [(Outcome(pr=40, needs_human=reason), pr, True), (Outcome(pr=40), pr, False)]
-
-
 def turns(github, **state):
     """While the loop waits, the PR's checks become `state`."""
     return lambda: github.prs.update({40: replace(github.prs[40], **state)})
@@ -34,11 +29,22 @@ def turns(github, **state):
 GREEN = {"checks": CHECKS_PASSED, "failed_checks": ()}
 
 
-def test_a_pr_stopped_for_a_rerun_goes_back_to_todo_once_its_checks_pass():
+CI_STREAK = replace(RED, ci_failure_streak=3)
+
+
+@pytest.mark.parametrize(
+    ("first", "green"),
+    [
+        (Outcome(pr=40, needs_human=RERUN), RED),
+        (Outcome(pr=40), CI_STREAK),  # a session doesn't fix CI that keeps failing
+    ],
+    ids=["a re-run", "ci kept failing"],
+)
+def test_a_pr_stopped_only_for_its_checks_goes_back_to_todo_once_they_pass(first, green):
     github = FakeGitHub([Issue(7, TODO)])
-    session = FakeSession(github, {7: stopped()})
+    session = FakeSession(github, {7: [(first, green, True), (Outcome(pr=40), RED, False)]})
     clock = Clock()
-    clock.on_sleep = turns(github, **GREEN)
+    clock.on_sleep = turns(github, **GREEN, ci_failure_streak=0)
 
     loop(github, session, clock=clock)
 
@@ -49,18 +55,25 @@ def test_a_pr_stopped_for_a_rerun_goes_back_to_todo_once_its_checks_pass():
     assert (40, NOTHING_YET, True) in github.explained
 
 
+APPROVAL = "PR #40 needs your approval: it is 600 lines"
+
+
 @pytest.mark.parametrize(
-    "state",
+    ("first", "state"),
     [
-        {"checks": CHECKS_FAILED},
-        {"checks": CHECKS_PENDING},
-        {**GREEN, "blocked_with_checks_passing": True},  # an old failed run still blocks it
+        (Outcome(pr=40, needs_human=RERUN), {"checks": CHECKS_FAILED}),
+        (Outcome(pr=40, needs_human=RERUN), {"checks": CHECKS_PENDING}),
+        # An old failed run still blocks it.
+        (Outcome(pr=40, needs_human=RERUN), {**GREEN, "blocked_with_checks_passing": True}),
+        (Outcome(pr=40, needs_human=APPROVAL), GREEN),
+        (Outcome(pr=40), GREEN),  # with CI failing, the review also kept asking for changes
     ],
-    ids=["red", "pending", "blocked"],
+    ids=["red", "pending", "blocked", "an approval", "changes requested"],
 )
-def test_a_pr_stopped_for_a_rerun_waits_for_the_owner_while_its_checks_dont_pass(state):
+def test_a_pr_waits_for_the_owner_unless_it_stopped_only_for_checks_that_now_pass(first, state):
     github = FakeGitHub([Issue(7, TODO)])
-    session = FakeSession(github, {7: stopped()})
+    stuck = replace(CI_STREAK, changes_requested=3)
+    session = FakeSession(github, {7: [(first, stuck if first.needs_human is None else RED, True)]})
     clock = Clock()
     clock.on_sleep = turns(github, **state)
 
@@ -69,59 +82,6 @@ def test_a_pr_stopped_for_a_rerun_waits_for_the_owner_while_its_checks_dont_pass
     assert session.worked == [7]
     assert sum(clock.sleeps) == MERGE_TIMEOUT
     assert github.issues[7].status == IN_REVIEW
-
-
-def test_a_pr_stopped_for_anything_else_waits_for_the_owner_though_its_checks_pass():
-    github = FakeGitHub([Issue(7, TODO)])
-    session = FakeSession(github, {7: stopped("PR #40 needs your approval: it is 600 lines")})
-    clock = Clock()
-    clock.on_sleep = turns(github, **GREEN)
-
-    loop(github, session, clock=clock)
-
-    assert session.worked == [7]
-    assert github.issues[7].status == IN_REVIEW
-
-
-def test_a_pr_whose_ci_kept_failing_goes_back_to_todo_once_its_checks_pass():
-    github = FakeGitHub([Issue(7, TODO)])
-    failing = replace(RED, ci_failure_streak=3)
-    session = FakeSession(
-        github, {7: [(Outcome(pr=40), failing, True), (Outcome(pr=40), RED, False)]}
-    )
-    clock = Clock()
-    clock.on_sleep = turns(github, **GREEN, ci_failure_streak=0)
-
-    loop(github, session, clock=clock)
-
-    assert session.worked == [7, 7]
-
-
-def test_a_pr_whose_review_kept_asking_for_changes_waits_for_the_owner_though_ci_kept_failing():
-    github = FakeGitHub([Issue(7, TODO)])
-    failing = replace(RED, ci_failure_streak=3, changes_requested=3)
-    session = FakeSession(github, {7: [(Outcome(pr=40), failing, True)]})
-    clock = Clock()
-    clock.on_sleep = turns(github, **GREEN)
-
-    loop(github, session, clock=clock)
-
-    assert session.worked == [7]
-
-
-def test_a_pr_an_earlier_run_left_for_its_checks_goes_back_to_todo_once_they_pass():
-    github = FakeGitHub([Issue(7, IN_REVIEW)])
-    github.prs_of[7] = (40,)
-    github.open_prs.add(7)
-    github.prs[40] = replace(RED, **GREEN)
-    github.whys[40] = RERUN
-    github.green_marks.add(40)
-    session = FakeSession(github, {7: [(Outcome(pr=40), RED, False)]})
-
-    loop(github, session, clock=Clock())
-
-    assert session.worked == [7]
-    assert github.moves[0] == (7, TODO)
 
 
 def left_in_review(github, issue, pr, marked=True, **state):
@@ -135,58 +95,41 @@ def left_in_review(github, issue, pr, marked=True, **state):
         github.green_marks.add(pr)
 
 
-def back_in_todo(github):
-    return [issue for issue, body in github.comments if body.startswith("Moved back to Todo")]
-
-
-def test_a_pr_not_taken_back_leaves_the_next_ones_to_be_taken_back():
+@pytest.mark.parametrize(
+    ("left", "commented", "back"),
+    [
+        ([(7, 40, False, {}), (8, 41, True, {"checks": CHECKS_FAILED}), (9, 42, True, {})], (), 9),
+        ([(7, 40, True, {}), (7, 41, True, {})], (), 7),  # two green PRs: back once
+        ([(7, 40, True, {}), (8, 41, False, {})], (40,), 7),  # the comment took it back first
+    ],
+    ids=["after ones not taken back", "two green prs", "commented on"],
+)
+def test_an_issue_an_earlier_run_left_for_its_checks_goes_back_to_todo_once(left, commented, back):
     github = FakeGitHub([])
-    left_in_review(github, 7, 40, marked=False)
-    left_in_review(github, 8, 41, checks=CHECKS_FAILED)
-    left_in_review(github, 9, 42)
-    session = FakeSession(github, {9: [(Outcome(pr=42), RED, False)]})
+    for issue, pr, marked, state in left:
+        left_in_review(github, issue, pr, marked, **state)
+    github.owner_comments.update(dict.fromkeys(commented, 501))
+    session = FakeSession(github, {back: [(Outcome(pr=40), RED, False)]})
 
     loop(github, session, clock=Clock(), max_iterations=1)
 
-    assert back_in_todo(github) == [9]
-
-
-def test_an_issue_with_two_green_prs_goes_back_to_todo_once():
-    github = FakeGitHub([])
-    left_in_review(github, 7, 40)
-    left_in_review(github, 7, 41)
-    session = FakeSession(github, {7: [(Outcome(pr=40), RED, False)]})
-
-    loop(github, session, clock=Clock(), max_iterations=1)
-
-    assert back_in_todo(github) == [7]
-
-
-def test_an_issue_the_owners_comment_took_back_is_not_taken_back_again_for_its_checks():
-    github = FakeGitHub([])
-    left_in_review(github, 7, 40)
-    left_in_review(github, 8, 41, marked=False)
-    github.owner_comments[40] = 501
-    session = FakeSession(github, {7: [(Outcome(pr=40), RED, False)]})
-
-    loop(github, session, clock=Clock(), max_iterations=1)
-
-    assert back_in_todo(github) == [7]
+    assert session.worked == [back]
+    moved = [issue for issue, body in github.comments if body.startswith("Moved back to Todo")]
+    assert moved == [back]
 
 
 @pytest.mark.parametrize(
     "first",
     [(Outcome(pr=40, needs_human=RERUN, also=(41,)), RED, True)]
-    + [(Outcome(pr=40, also=(41,)), replace(RED, ci_failure_streak=3), True)],
+    + [(Outcome(pr=40, also=(41,)), CI_STREAK, True)],
     ids=["a re-run", "ci kept failing"],
 )
 def test_only_the_pr_the_stop_is_about_is_marked_so_another_green_pr_takes_nothing_back(first):
     github = FakeGitHub([Issue(7, TODO)])
     github.prs[41] = PullRequest(number=41)
     session = FakeSession(github, {7: [first]})
-    clock = Clock()
 
-    loop(github, session, clock=clock)
+    loop(github, session, clock=Clock())
 
     assert github.green_marks == {40}
     assert session.worked == [7]
