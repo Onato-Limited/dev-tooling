@@ -19,7 +19,7 @@ POLL_SECONDS = 60
 # A PR's checks on its newest commit.
 CHECKS_PENDING, CHECKS_PASSED, CHECKS_FAILED = "pending", "passed", "failed"
 # The prompt's form for a re-run GitHub refused the app.
-RERUN = re.compile(r"PR #\d+ needs a re-run of ")
+RERUN = re.compile(r"PR #(\d+) needs a re-run of ")
 MERGE_TIMEOUT = 3600
 # How often a green head that hasn't merged gets local-ci's merge step again.
 LOCAL_MERGE_EVERY = 600
@@ -201,12 +201,15 @@ def stuck_reason(outcome: Outcome, pr: PullRequest | None) -> str | None:
     return None
 
 
-def until_green(outcome: Outcome, pr: PullRequest | None) -> bool:
-    """Whether the stop needs the owner only until the PR's checks pass: a re-run the app may
-    not start, or CI that kept failing."""
+def until_green(outcome: Outcome, pr: PullRequest | None) -> int | None:
+    """The PR whose checks passing is all the stop needs: one with a re-run the app may not
+    start, or whose CI kept failing. None when the stop needs the owner otherwise."""
     if outcome.needs_human is not None:
-        return RERUN.match(outcome.needs_human) is not None
-    return pr is not None and pr.changes_requested < STUCK_AFTER  # stuck_reason's own order
+        rerun = RERUN.match(outcome.needs_human)
+        return int(rerun[1]) if rerun else None
+    if pr is not None and pr.changes_requested < STUCK_AFTER:  # stuck_reason's own order
+        return pr.number
+    return None
 
 
 def only_approval_fails(pr: PullRequest) -> bool:
@@ -874,7 +877,7 @@ class _Loop:
         prs: tuple[int, ...],
         *,
         by_session: bool = False,
-        until_green: bool = False,
+        until_green: int | None = None,
     ) -> None:
         """Puts the issue in In review, and its open PRs in the owner's review requests. Each
         PR's brief says why; a session that stopped itself has already written that. When the
@@ -889,7 +892,7 @@ class _Loop:
         if any(self.github.owner_comment(pr) is not None for pr in prs):
             return
         briefs = [
-            self.github.explain(pr, reason, overwrite=not by_session, until_green=until_green)
+            self.github.explain(pr, reason, overwrite=not by_session, until_green=pr == until_green)
             for pr in prs
         ]
         url = briefs[0] if briefs else url
@@ -1047,7 +1050,7 @@ class _Loop:
                 own + others,
                 by_session=by_session,
                 # Local mode's checks are local runs, which a session fixes.
-                until_green=self.local_ci is None and until_green(outcome, pr),
+                until_green=None if self.local_ci else until_green(outcome, pr),
             )
             self.await_approval(issue.number, outcome)
             return

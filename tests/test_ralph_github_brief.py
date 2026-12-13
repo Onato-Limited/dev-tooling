@@ -332,3 +332,22 @@ def test_until_green_is_whether_the_prs_brief_needs_the_owner_only_until_its_che
 
     assert adapter(gh).until_green(40) is expected
     assert gh.calls == [(PR_COMMENTS, None)]
+
+
+def test_explain_without_until_green_unmarks_a_brief_whose_session_wrote_the_reason():
+    marked = {**kept, "body": GREEN.replace("Nothing yet.", "Pick a DB.")}
+    gh = FakeGh(comment_lines(marked), BRIEF_URL)
+
+    adapter(gh).explain(40, "needs a human: x", overwrite=False)
+
+    assert gh.calls[1] == (PATCH_BRIEF, kept["body"])
+
+
+def test_a_mark_line_with_trailing_whitespace_still_counts_and_isnt_added_again():
+    body = GREEN.replace("Nothing yet.", "x").replace("-->\n", "--> \n")
+    comments = comment_lines({**by_bot, "body": body})
+    gh = FakeGh(comments)
+
+    assert adapter(FakeGh(comments)).until_green(40) is True
+    assert adapter(gh).explain(40, "x", overwrite=False, until_green=True) == BRIEF_URL
+    assert gh.calls == [(PR_COMMENTS, None)]

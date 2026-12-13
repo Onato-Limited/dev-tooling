@@ -19,15 +19,22 @@ def needs_owner(body: str) -> bool:
     return why is None or why.rstrip(".").casefold() != NOTHING_YET.rstrip(".").casefold()
 
 
+def has_mark(body: str) -> bool:
+    """Whether a brief carries UNTIL_GREEN; its lines are read as `parse` reads the marker."""
+    return [line.rstrip() for line in body.splitlines()[:2]] == [MARKER, UNTIL_GREEN]
+
+
 def until_green(body: str) -> bool:
     """Whether a brief needs the owner only until its PR's checks pass."""
-    return body.splitlines()[:2] == [MARKER, UNTIL_GREEN] and needs_owner(body)
+    return has_mark(body) and needs_owner(body)
 
 
-def marked(body: str) -> str:
-    """An unmarked brief's text, marked as needing the owner only until its PR's checks pass."""
+def marked(body: str, mark: bool) -> str:
+    """A brief's text with UNTIL_GREEN on its second line, or without it."""
     first, _, rest = body.partition("\n")
-    return f"{first}\n{UNTIL_GREEN}\n{rest}"
+    if has_mark(body):
+        rest = rest.partition("\n")[2]
+    return f"{first}\n{UNTIL_GREEN}\n{rest}" if mark else f"{first}\n{rest}"
 
 
 @dataclass(frozen=True)

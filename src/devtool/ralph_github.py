@@ -444,7 +444,8 @@ class GitHubAdapter:
         """Writes `reason` into the PR's brief, and gives what the owner opens to decide: the
         PR's page in `devtool inbox` if `inbox_url` is set, else the brief. Without `overwrite`,
         a why the session wrote is kept, but not `Nothing yet.`: the owner is needed now.
-        `until_green` marks the brief as needing the owner only until the PR's checks pass."""
+        `until_green` marks the brief as needing the owner only until the PR's checks pass;
+        without it, a kept brief's mark is taken off."""
         comments = self._each(f"issues/{pr}/comments")
         found = brief.find(comments, self.bot, self.approver)
         if found is None:
@@ -454,11 +455,11 @@ class GitHubAdapter:
             args = ["api", "-X", "PATCH", f"repos/{self._repo()}/issues/comments/{found['id']}"]
             if overwrite or not brief.needs_owner(found["body"]):
                 body = brief.with_why(found["body"], reason)
-            elif until_green and not brief.until_green(found["body"]):
+            elif until_green != brief.has_mark(found["body"]):
                 body = found["body"]
             else:
                 return self._page(pr) or found["html_url"]
-        body = brief.marked(body) if until_green else body
+        body = brief.marked(body, until_green)
         url = self.run([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
         return self._page(pr) or url
 

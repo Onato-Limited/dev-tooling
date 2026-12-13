@@ -172,3 +172,21 @@ def test_an_issue_the_owners_comment_took_back_is_not_taken_back_again_for_its_c
     loop(github, session, clock=Clock(), max_iterations=1)
 
     assert back_in_todo(github) == [7]
+
+
+@pytest.mark.parametrize(
+    "first",
+    [(Outcome(pr=40, needs_human=RERUN, also=(41,)), RED, True)]
+    + [(Outcome(pr=40, also=(41,)), replace(RED, ci_failure_streak=3), True)],
+    ids=["a re-run", "ci kept failing"],
+)
+def test_only_the_pr_the_stop_is_about_is_marked_so_another_green_pr_takes_nothing_back(first):
+    github = FakeGitHub([Issue(7, TODO)])
+    github.prs[41] = PullRequest(number=41)
+    session = FakeSession(github, {7: [first]})
+    clock = Clock()
+
+    loop(github, session, clock=clock)
+
+    assert github.green_marks == {40}
+    assert session.worked == [7]
