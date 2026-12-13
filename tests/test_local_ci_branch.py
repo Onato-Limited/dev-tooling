@@ -153,7 +153,7 @@ def test_a_failing_command_fails_the_run_and_keeps_its_log(branch, tmp_path, cap
 
 
 def test_uncommitted_changes_refuse_the_run_naming_them(branch, tmp_path, capsys):
-    forge = branch(checks('lint = "touch ../ran"\n', "lint\n"))
+    forge = branch(checks(f'lint = "touch {tmp_path}/ran"\n', "lint\n"))
     (tmp_path / "checkout" / "pr.txt").write_text("changed\n")
     (tmp_path / "checkout" / "new.txt").write_text("new\n")
 
@@ -192,7 +192,7 @@ NO_DEFAULT = (
     ids=["unreachable", "no default branch"],
 )
 def test_an_origin_it_cant_use_runs_nothing(branch, tmp_path, capsys, change, said):
-    forge = branch(checks('lint = "touch ../ran"\n', "lint\n"))
+    forge = branch(checks(f'lint = "touch {tmp_path}/ran"\n', "lint\n"))
     for args in change:
         git(tmp_path / "checkout", *args.split())
 
