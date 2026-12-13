@@ -271,5 +271,6 @@ def test_before_the_first_push_the_session_runs_local_ci_on_its_branch():
     assert (
         "Before the first push, run `{devtool} local-ci` with no PR number: it runs the "
         "project's checks on the branch as committed, and posts nothing. Fix each check that "
-        "fails; one that needs approval is decided on the PR." in prompt_text()
+        "fails; one that needs approval is decided on the PR. A check that is `not run`, or a "
+        "run that says why it ran nothing, is the base branch's to fix: carry on." in prompt_text()
     )
