@@ -291,6 +291,7 @@ def run_step(ctx: Context, step: object, log: io.StringIO) -> str:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            errors="replace",
         )
         log.write(done.stdout)
         return PASS if done.returncode == 0 else FAIL
@@ -318,7 +319,7 @@ def run_all(ctx: Context, steps: list, logs: Path) -> list[tuple[str, str]]:
         if result == FAIL:
             kept = logs / str(ctx.pr.number) / f"{re.sub(r'[^\w.-]+', '-', name)}.log"
             kept.parent.mkdir(parents=True, exist_ok=True)
-            kept.write_text(log.getvalue())
+            kept.write_text(log.getvalue(), errors="surrogateescape")  # as diff() decodes
             print(f"  the whole log: {kept}")
     return results
 
