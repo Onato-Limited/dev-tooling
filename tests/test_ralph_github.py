@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from devtool.local_ci_run import PullRequest as LocalPullRequest
+from devtool.local_ci_forge import PullRequest as LocalPullRequest
 from devtool.local_ci_run import results_comment
 from devtool.ralph import (
     CHECKS_FAILED,

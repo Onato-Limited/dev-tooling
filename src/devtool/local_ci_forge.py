@@ -9,15 +9,65 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from devtool import gh, main_audit, merge_when_green, pr_create, required_checks, review_threads
 from devtool.local_ci import posted_rows
 from devtool.local_ci_review import OffTheDiff
-from devtool.local_ci_run import LOCAL_CI, MERGE_VIEW_QUERY, PullRequest
 from devtool.merge_decision import PullRequest as MergeView
 from devtool.merge_when_green import GitHubError
 from devtool.ralph_config import ConfigError
 from devtool.ralph_token import TokenError
+
+LOCAL_CI = "devtool local-ci"
+
+
+MERGE_VIEW_QUERY = f"""
+query($owner: String!, $name: String!, $number: Int!) {{
+  repository(owner: $owner, name: $name) {{
+    pullRequest(number: $number) {{ {merge_when_green.PR_FIELDS} }}
+  }}
+}}
+"""
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    number: int
+    repo: str
+    head: str
+    base: str
+    author: str
+    title: str
+    body: str
+
+
+class Forge(Protocol):
+    def pull(self, number: int) -> PullRequest: ...
+    def viewer(self) -> str | None: ...
+    def fetch(self, repository: str, path: str, ref: str) -> str: ...
+    def query(self, text: str, variables: dict) -> dict: ...
+    def reviews(self, repository: str, number: int) -> list[dict]: ...
+    def labels(self, repository: str, number: int) -> list[str]: ...
+    def merged_pr(self, sha: str) -> tuple[int, str] | None: ...
+    def pr_numbers(self, sha: str) -> set[int]: ...
+    def posted_results(
+        self, repository: str, number: int, head: str, login: str
+    ) -> list[tuple[str, str]] | None: ...
+    def merge_view(self, repository: str, number: int) -> MergeView: ...
+    def merge(self, repository: str, number: int, title: str, body: str, sha: str) -> str: ...
+    def update_branch(self, repository: str, number: int, sha: str) -> None: ...
+    def parents(self, repository: str, sha: str) -> int: ...
+    def commit_comment(self, repository: str, sha: str, body: str) -> None: ...
+    def raise_alarm(self, repository: str, alarm: str) -> None: ...
+    def ready_to_comment(self) -> None: ...
+    def comment(self, repository: str, number: int, body: str) -> None: ...
+    def inline_comment(
+        self, repository: str, number: int, commit: str, path: str, line: int, body: str
+    ) -> None: ...
+    def file_comment(
+        self, repository: str, number: int, commit: str, path: str, body: str
+    ) -> None: ...
 
 
 @dataclass
