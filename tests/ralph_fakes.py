@@ -137,9 +137,10 @@ class FakeGitHub:
         if overwrite or self.whys.get(pr) == NOTHING_YET:
             self.whys[pr] = reason
             self.owner_comments.pop(pr, None)  # the brief is now newer than the comment
-            self.green_marks.discard(pr)  # a why the loop writes drops the mark
         if until_green:
             self.green_marks.add(pr)
+        else:  # as the adapter does, even to a brief whose why it keeps
+            self.green_marks.discard(pr)
         return f"https://github.com/owner/repo/pull/{pr}#issuecomment-9"
 
     def until_green(self, pr):
