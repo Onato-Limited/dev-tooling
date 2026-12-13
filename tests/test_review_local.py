@@ -337,7 +337,7 @@ def test_a_run_with_no_review_in_it_says_so_and_fails(branch, claude, capsys):
 
 def test_devtool_review_local_runs_from_the_cli(branch, claude, monkeypatch):
     seen = claude()
-    monkeypatch.setattr(review_local, "gh_runner", lambda run: gh)
+    monkeypatch.setattr(review_local, "runner", lambda run: gh)
 
     assert cli(["review", "--local"]) == 0
     assert (seen / "args").exists()

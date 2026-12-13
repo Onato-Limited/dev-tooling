@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import TextIO
 
 from devtool import local_ci_run, ralph
-from devtool.merge_when_green import GitHubError as LocalCiGitHubError
-from devtool.ralph import Devices, GitHub, GitHubError, Session, dry_run
+from devtool.gh import GitHubError, Run, runner
+from devtool.ralph import Devices, GitHub, Session, dry_run
 from devtool.ralph_config import Config, ConfigError, load
-from devtool.ralph_github import GitHubAdapter, Run, gh_runner
+from devtool.ralph_github import GitHubAdapter
 from devtool.ralph_session import ClaudeSession, SessionTokens
 from devtool.ralph_token import TokenError, Tokens, github_post, keychain_key, openssl_signer
 from devtool.ralph_wiring import CommandDevices, DevicesError, Runner, approver, bot, notifier
@@ -128,7 +128,7 @@ def local_runner(repo: Path, say: Callable[[str], None]) -> Callable[[int, bool]
                 local_ci_run.merge_posted(pr, forge)
             else:
                 local_ci_run.run(pr, forge, merge=True)
-        except (GitHubError, LocalCiGitHubError, QueryError, TokenError, ConfigError) as error:
+        except (GitHubError, QueryError, TokenError, ConfigError) as error:
             say(f"PR #{pr}: local-ci couldn't run: {error}")
 
     return runner
@@ -142,7 +142,7 @@ def local_auditor(repo: Path, say: Callable[[str], None]) -> Callable[[str], boo
     def audit(sha: str) -> bool:
         try:
             return local_ci_run.audit_posted(sha, forge) == 0
-        except (GitHubError, LocalCiGitHubError, QueryError, TokenError, ConfigError) as error:
+        except (GitHubError, QueryError, TokenError, ConfigError) as error:
             say(f"{sha[:7]}: local-ci --audit couldn't run: {error}")
             return False
 
@@ -180,7 +180,7 @@ def live(config: Config, repo: Path, local_ci: bool) -> Parts:
 
     post = github_post(urllib.request.urlopen)
     tokens = Tokens(config.app_id, config.installation_id, sign, post, time.time)
-    gh = gh_runner(subprocess.run, time.sleep, progress(datetime.now, sys.stdout))
+    gh = runner(subprocess.run, time.sleep, progress(datetime.now, sys.stdout))
     return assemble(
         config,
         repo,
