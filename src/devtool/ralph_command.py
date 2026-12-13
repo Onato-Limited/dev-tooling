@@ -110,10 +110,10 @@ def assemble(
         devices = CommandDevices(config.cleanup_list, config.cleanup_prune, repo, run)
     improves = (repo / ".ralph" / "IMPROVE.md").exists()
     notify = notifier(config.notify, repo, run)
-    runner = local_runner(repo, say) if local_ci else None
+    run_local = local_runner(repo, say) if local_ci else None
     audit = local_auditor(repo, say) if local_ci else None
     return Parts(
-        github, session, devices, notify, improves, lambda: tokens.current(), say, runner, audit
+        github, session, devices, notify, improves, lambda: tokens.current(), say, run_local, audit
     )
 
 
@@ -122,7 +122,7 @@ def local_runner(repo: Path, say: Callable[[str], None]) -> Callable[[int, bool]
     is said, and the loop carries on."""
     forge = local_ci_run.GhForge(root=repo)
 
-    def runner(pr: int, merge_only: bool) -> None:
+    def run_local(pr: int, merge_only: bool) -> None:
         try:
             if merge_only:
                 local_ci_run.merge_posted(pr, forge)
@@ -131,7 +131,7 @@ def local_runner(repo: Path, say: Callable[[str], None]) -> Callable[[int, bool]
         except (GitHubError, QueryError, TokenError, ConfigError) as error:
             say(f"PR #{pr}: local-ci couldn't run: {error}")
 
-    return runner
+    return run_local
 
 
 def local_auditor(repo: Path, say: Callable[[str], None]) -> Callable[[str], bool]:
