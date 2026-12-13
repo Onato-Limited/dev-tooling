@@ -372,7 +372,9 @@ def too_old(version: str) -> str | None:
 
 def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     parser = argparse.ArgumentParser(prog="devtool local-ci", description=__doc__)
-    parser.add_argument("pr", type=int, nargs="?", help="the PR whose checks to run")
+    parser.add_argument(
+        "pr", type=int, nargs="?", help="the PR whose checks to run; with none, the branch's"
+    )
     parser.add_argument("--plan", action="store_true", help="print each check's command, and stop")
     parser.add_argument("--base", help="--plan's ref to read the checks from (origin/HEAD)")
     parser.add_argument(
@@ -413,13 +415,15 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
     if args.plan and args.pr is not None:
         parser.error(f"--plan prints the plan for --base, not a PR's: drop the {args.pr}")
     if not args.plan:
-        if args.pr is None:
-            parser.error("give a PR number to run its checks, or --plan")
+        if args.merge and args.pr is None:
+            parser.error("--merge merges a PR: give its number")
         if args.base is not None:
             parser.error("--base is for --plan: a PR's checks come from its own base")
         # Imported here, since local_ci_run builds on this module.
         from devtool import local_ci_run
 
+        if args.pr is None:
+            return local_ci_run.run_branch(local_ci_run.GhForge())
         try:
             return local_ci_run.run(
                 args.pr, local_ci_run.GhForge(), merge=args.merge, blockers_first=args.merge
