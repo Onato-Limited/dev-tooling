@@ -290,8 +290,7 @@ def run_step(ctx: Context, step: object, log: io.StringIO) -> str:
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
+            errors="replace",  # which also reads the output as text
         )
         log.write(done.stdout)
         return PASS if done.returncode == 0 else FAIL
