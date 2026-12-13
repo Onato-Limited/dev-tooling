@@ -16,7 +16,7 @@ from typing import TextIO
 from urllib.parse import parse_qs
 
 from devtool import brief
-from devtool.gh import GitHubError, Run, runner
+from devtool.gh import GitHubError, Run, paginate, runner
 from devtool.inbox import Check, Inbox, Listed, Pull, Response, message
 from devtool.pr_create import app_settings, repo_root
 from devtool.ralph_config import ConfigError
@@ -96,9 +96,8 @@ class GhGitHub:
 
     def pull(self, number: int) -> Pull:
         view = json.loads(self._pr("view", number, "--json", "title,url,statusCheckRollup"))
-        listing = ["api", "--paginate", f"repos/{self.repo}/issues/{number}/comments"]
-        lines = self.run([*listing, "--jq", ".[]"], None).splitlines()
-        found = brief.find([json.loads(line) for line in lines], *self.authors)
+        comments = paginate(self.run, f"repos/{self.repo}/issues/{number}/comments")
+        found = brief.find(comments, *self.authors)
         checks = newest(view["statusCheckRollup"])
         return Pull(view["title"], view["url"], found and found["body"], checks)
 
