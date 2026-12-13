@@ -657,9 +657,8 @@ def run_branch(forge: Forge, logs: Path = LOGS) -> int:
     except subprocess.CalledProcessError as error:
         print(f"Can't fetch from origin: {error.stderr.strip()}")
         return 1
-    base = "origin/HEAD"
     try:
-        git("rev-parse", base)
+        base = git("rev-parse", "--abbrev-ref", "origin/HEAD").strip()  # origin/main, say
     except subprocess.CalledProcessError:
         print(
             "origin has no default branch here. Run `git remote set-head origin --auto`, then "

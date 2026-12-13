@@ -172,7 +172,7 @@ def test_a_base_with_no_required_checks_runs_nothing(branch, tmp_path, capsys):
 
     assert run_it(forge, tmp_path) == 1
     assert capsys.readouterr().out == (
-        "No .github/required-checks at origin/HEAD, the branch's base. Add it there.\n"
+        "No .github/required-checks at origin/main, the branch's base. Add it there.\n"
     )
 
 
