@@ -34,15 +34,19 @@ def parse_required(text: str) -> list[str]:
 PR_EVENTS = {"pull_request", "pull_request_target"}
 
 
-def runs_on_pull_requests(workflow: dict) -> bool:
+def triggers(workflow: dict) -> object:
     # YAML 1.1 reads the bare key `on` as the boolean True.
-    triggers = workflow.get("on", workflow.get(True))
-    events = {triggers} if isinstance(triggers, str) else set(triggers or ())
+    return workflow.get("on", workflow.get(True))
+
+
+def runs_on_pull_requests(workflow: dict) -> bool:
+    on = triggers(workflow)
+    events = {on} if isinstance(on, str) else set(on or ())
     return bool(events & PR_EVENTS)
 
 
 UNKNOWN = "…"
-EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
+EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)  # a `|` block keeps its newlines
 
 
 def job_label(job_id: str, job: dict) -> str:
@@ -127,22 +131,25 @@ SWITCH = re.compile(r"^\s*(?:\$\{\{)?\s*inputs\.([\w-]+)\s*(?:\}\})?\s*$")
 
 def switched_off(job: dict, defaults: dict, given: dict) -> tuple[str, str] | None:
     """The input that turns this job off, and what did: the caller, the input's default, or the
-    input being undeclared, which leaves it always empty. None when the job runs."""
+    input being undeclared, which leaves it always empty. A caller's expression may turn it off
+    when the workflow runs. None when the job runs."""
     # str(): `if: false` reads as a boolean, and isn't a switch.
-    match = SWITCH.match(str(job.get("if", "")))
+    match = SWITCH.match(str(job.get("if")))
     if not match:
         return None
     switch = match.group(1)
     if switch not in defaults:
         return switch, "undeclared"
     if switch in given:
+        if isinstance(given[switch], str) and EXPRESSION.search(given[switch]):
+            return switch, "expression"
         return (switch, "caller") if not given[switch] else None
     return (switch, "default") if not defaults[switch] else None
 
 
 def input_defaults(workflow: dict) -> dict:
-    triggers = workflow.get("on", workflow.get(True))
-    declared = (triggers or {}).get("workflow_call") if isinstance(triggers, dict) else None
+    on = triggers(workflow)
+    declared = on.get("workflow_call") if isinstance(on, dict) else None
     return {k: v.get("default") for k, v in ((declared or {}).get("inputs") or {}).items()}
 
 
@@ -190,6 +197,8 @@ def turned_off(name: str, off: Off, existing: set[str], required: list[str]) -> 
             f"{called}'s `{switch}` defaults to false and {caller} doesn't set it, so its job is "
             "skipped"
         )
+    elif by == "expression":
+        why = f"{caller} sets `{switch}` from an expression, so the job can be skipped"
     else:
         why = f"{caller} turns its job off with `{switch}: false`, so it's skipped"
     job = name.rsplit(" / ", 1)[-1]
@@ -202,6 +211,8 @@ def turned_off(name: str, off: Off, existing: set[str], required: list[str]) -> 
         advice = f"In .github/required-checks, rename it to {names}."
     else:
         advice = "Remove the name from .github/required-checks, or list the check that replaces it."
+    if by == "expression":
+        advice += f" Or keep the job: set `{switch}` to a literal `true` in {caller}."
     return f"{name}: {why}, and a skipped check passes. {advice}"
 
 

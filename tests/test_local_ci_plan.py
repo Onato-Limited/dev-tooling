@@ -382,6 +382,22 @@ def test_a_job_its_caller_switches_off_isnt_planned_from_that_workflow(repo, cap
     )
 
 
+def test_a_switch_set_from_an_expression_asks_for_a_literal(repo, capsys):
+    switch = "${{ github.event_name == 'pull_request' }}"
+    repo(
+        {
+            ".github/workflows/pr.yml": caller({"approval-checks": switch}),
+            ".github/required-checks": "policy / size\n",
+        }
+    )
+
+    assert plan(capsys) == (
+        1,
+        "policy / size: pr.yml sets `approval-checks` from an expression, which local-ci can't "
+        "work out. Give it a literal value.\n",
+    )
+
+
 def test_a_quoted_false_is_read_as_required_checks_reads_it(repo, capsys):
     repo(
         {
