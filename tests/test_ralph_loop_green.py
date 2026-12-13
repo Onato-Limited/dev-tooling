@@ -133,3 +133,16 @@ def test_only_the_pr_the_stop_is_about_is_marked_so_another_green_pr_takes_nothi
 
     assert github.green_marks == {40}
     assert session.worked == [7]
+
+
+def test_a_marked_pr_whose_resumed_session_stops_on_a_question_waits_though_checks_pass():
+    github = FakeGitHub([Issue(7, TODO)])  # the owner moved the card back by hand
+    github.green_marks.add(40)  # from an earlier stop; the session keeps its brief's mark line
+    session = FakeSession(github, {7: [(Outcome(pr=40, needs_human=APPROVAL), RED, True)]})
+    clock = Clock()
+    clock.on_sleep = turns(github, **GREEN)
+
+    loop(github, session, clock=clock)
+
+    assert session.worked == [7]
+    assert github.issues[7].status == IN_REVIEW
