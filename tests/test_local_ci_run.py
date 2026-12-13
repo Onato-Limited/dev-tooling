@@ -175,10 +175,19 @@ class FakeForge:
 @pytest.fixture
 def caller(tmp_path, monkeypatch):
     """A caller checkout, cloned before its origin's `main` took `files` and before PR #7, which
-    adds pr.txt and `pr_files`, was pushed. Only `run()`'s fetch can bring either in."""
+    adds pr.txt and `pr_files`, was pushed. Only `run()`'s fetch can bring either in. `main_after`
+    is committed to `main` after the PR branched from it."""
 
     def make(
-        files, author="owner", pr_files=None, threads=(), reviews=(), labels=(), title="t", body="b"
+        files,
+        author="owner",
+        pr_files=None,
+        threads=(),
+        reviews=(),
+        labels=(),
+        title="t",
+        body="b",
+        main_after=None,
     ):
         origin, checkout = tmp_path / "origin", tmp_path / "checkout"
         git(tmp_path, "init", "-q", "-b", "main", str(origin))
@@ -199,6 +208,11 @@ def caller(tmp_path, monkeypatch):
         git(origin, "update-ref", "refs/pull/7/head", head)
         git(origin, "checkout", "-q", "main")
         git(origin, "branch", "-q", "-D", "pr")
+        if main_after:
+            for path, text in main_after.items():
+                (origin / path).write_text(text)
+            git(origin, "add", "-A")
+            git(origin, "commit", "-q", "-m", "main, after the PR branched")
         monkeypatch.chdir(checkout)
         pr = PullRequest(7, "o/r", head, "main", author, title, body)
         return FakeForge(pr, threads, reviews, labels)
@@ -476,6 +490,14 @@ def test_size_counts_the_prs_lines_against_its_limit_and_the_approvers_review(
     assert f"call / size: {result}\n" in capsys.readouterr().out
 
 
+def test_size_ignores_what_main_gained_after_the_pr_branched(caller, tmp_path, capsys):
+    forge = caller(policy("size", "      limit: 5\n"), main_after=TEN_LINES)
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / size: pass\n" in capsys.readouterr().out
+
+
 def test_size_knows_the_prs_author_so_it_tells_an_approver_who_opened_it_to_ask_an_admin(
     caller, tmp_path
 ):
@@ -530,6 +552,20 @@ def test_codeowners_needs_an_owners_approval_for_an_owned_file(
 
 def test_codeowners_reads_codeowners_from_the_base_not_the_pr(caller, tmp_path, capsys):
     forge = caller(policy("codeowners"), pr_files={".github/CODEOWNERS": "* @boss\n"})
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / codeowners: pass\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("first", "later"),
+    [(".github/CODEOWNERS", "CODEOWNERS"), ("CODEOWNERS", "docs/CODEOWNERS")],
+    ids=[".github before the root", "the root before docs"],
+)
+def test_codeowners_reads_the_first_file_github_looks_at(caller, tmp_path, capsys, first, later):
+    files = {first: "nothing.txt @boss\n", later: "pr.txt @boss\n"}
+    forge = caller(policy("codeowners") | files)
 
     run_local_ci(forge, tmp_path)
 
