@@ -399,22 +399,33 @@ class GitHubAdapter:
         redone = merged and later(merged, max(noted)) and not closer["title"].startswith('Revert "')
         return not redone
 
-    def explain(self, pr: int, reason: str, *, overwrite: bool) -> str:
+    def explain(self, pr: int, reason: str, *, overwrite: bool, until_green: bool = False) -> str:
         """Writes `reason` into the PR's brief, and gives what the owner opens to decide: the
         PR's page in `devtool inbox` if `inbox_url` is set, else the brief. Without `overwrite`,
-        a why the session wrote is kept, but not `Nothing yet.`: the owner is needed now."""
+        a why the session wrote is kept, but not `Nothing yet.`: the owner is needed now.
+        `until_green` marks the brief as needing the owner only until the PR's checks pass;
+        without it, a kept brief's mark is taken off."""
         comments = self._each(f"issues/{pr}/comments")
         found = brief.find(comments, self.bot, self.approver)
         if found is None:
             args = ["api", f"repos/{self._repo()}/issues/{pr}/comments"]
             body = brief.with_why(None, reason)
-        elif overwrite or not brief.needs_owner(found["body"]):
-            args = ["api", "-X", "PATCH", f"repos/{self._repo()}/issues/comments/{found['id']}"]
-            body = brief.with_why(found["body"], reason)
         else:
-            return self._page(pr) or found["html_url"]
+            args = ["api", "-X", "PATCH", f"repos/{self._repo()}/issues/comments/{found['id']}"]
+            if overwrite or not brief.needs_owner(found["body"]):
+                body = brief.with_why(found["body"], reason)
+            elif until_green != brief.has_mark(found["body"]):
+                body = found["body"]
+            else:
+                return self._page(pr) or found["html_url"]
+        body = brief.marked(body, until_green)
         url = self.run([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
         return self._page(pr) or url
+
+    def until_green(self, pr: int) -> bool:
+        """Whether the PR's brief needs the owner only until its checks pass."""
+        found = brief.find(self._each(f"issues/{pr}/comments"), self.bot, self.approver)
+        return found is not None and brief.until_green(found["body"])
 
     def _page(self, pr: int) -> str | None:
         return self.inbox_url and f"{self.inbox_url.removesuffix('/')}/{self._repo()}/pull/{pr}"

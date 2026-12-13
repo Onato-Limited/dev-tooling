@@ -7,6 +7,9 @@ MARKER = "<!-- devtool:brief -->"
 HEADINGS = ("Why this needs you", "Summary", "Changes", "Risk", "Use cases")
 ORDER = ", ".join(f"`## {heading}`" for heading in HEADINGS)
 NOTHING_YET = "Nothing yet."  # the why of a brief that doesn't need the owner
+# On the line after MARKER, outside every section, so the inbox never shows it and any why the
+# loop writes drops it: the owner is needed only until the PR's checks pass.
+UNTIL_GREEN = "<!-- devtool:until-green -->"
 
 
 def needs_owner(body: str) -> bool:
@@ -14,6 +17,24 @@ def needs_owner(body: str) -> bool:
     written wrongly is still seen."""
     why = parse(body).sections.get(HEADINGS[0])
     return why is None or why.rstrip(".").casefold() != NOTHING_YET.rstrip(".").casefold()
+
+
+def has_mark(body: str) -> bool:
+    """Whether a brief carries UNTIL_GREEN; its lines are read as `parse` reads the marker."""
+    return [line.rstrip() for line in body.splitlines()[:2]] == [MARKER, UNTIL_GREEN]
+
+
+def until_green(body: str) -> bool:
+    """Whether a brief needs the owner only until its PR's checks pass."""
+    return has_mark(body) and needs_owner(body)
+
+
+def marked(body: str, mark: bool) -> str:
+    """A brief's text with UNTIL_GREEN on its second line, or without it."""
+    first, _, rest = body.partition("\n")
+    if has_mark(body):
+        rest = rest.partition("\n")[2]
+    return f"{first}\n{UNTIL_GREEN}\n{rest}" if mark else f"{first}\n{rest}"
 
 
 @dataclass(frozen=True)
