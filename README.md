@@ -669,8 +669,8 @@ run's messages and output there, in a `review-…` folder its log names.
   `review-threads` and `pr-shape` are listed as skipped. A `size` or `codeowners` check that only
   an approval would pass says `needs approval` and doesn't fail the run. It runs the branch as
   committed, so it refuses to run while the checkout has uncommitted changes, and names them.
-  It posts nothing, so it needs no app key. A failed check's log is kept under
-  `~/.cache/devtool/local-ci/<branch>/`.
+  It posts nothing, so it needs no app key. The log of a failed check, or one that needs
+  approval, is kept under `~/.cache/devtool/local-ci/<branch>/`.
 - `devtool local-ci <pr>` runs the checks and posts the results.
 - `devtool local-ci <pr> --merge` also merges the PR if every check passed, as
   [merge when green](#merge-when-green) would, with the local results in place of the check runs.

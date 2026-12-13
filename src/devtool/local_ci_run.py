@@ -171,12 +171,17 @@ def run_size(ctx: Context, step: Devtool) -> int:
     return pr_size.main(argv, stdin=io.StringIO(diff(ctx, SIZE_DIFF)))
 
 
+def owners_text(ctx: Context) -> str | None:
+    """The base's CODEOWNERS, from the first place GitHub looks that has one."""
+    found = (read_at(ctx.base, place) for place in OWNERS_PLACES)
+    return next((t for t in found if t is not None), None)
+
+
 def run_codeowners(ctx: Context, step: Devtool) -> int:
     # Left missing when the base has none. Only local-ci reads it back, so any name in the
     # scratch directory would do.
     owners = ctx.scratch / "CODEOWNERS"  # pragma: no mutate
-    found = (read_at(ctx.base, place) for place in OWNERS_PLACES)
-    if (text := next((t for t in found if t is not None), None)) is not None:
+    if (text := owners_text(ctx)) is not None:
         owners.write_text(text)
     argv = ["--codeowners", str(owners), "--reviews", reviews_file(ctx), *author(ctx)]
     changed = diff(ctx, OWNERS_DIFF)
@@ -247,8 +252,14 @@ def run_mutation_test(ctx: Context, step: Devtool) -> int:
 Runner = Callable[[Context, Devtool], int]
 # A branch checked before its push has no PR for these to read.
 NEEDS_PR = {"review-threads", "pr-shape", "review-prompt + claude -p"}
-# Each exits 1 only when an approving review is missing; a branch has no reviews yet.
-APPROVABLE = {"pr-size", "codeowners"}
+# Each exits 1 only when an approving review is missing, and these say whether one could pass
+# it. A branch has no reviews yet.
+APPROVABLE: dict[str, Callable[[Context, Devtool], bool]] = {
+    "pr-size": lambda ctx, step: bool(step.inputs.get("approver")),
+    "codeowners": lambda ctx, step: (
+        not codeowners.unapprovable(owners_text(ctx) or "", diff(ctx, OWNERS_DIFF))
+    ),
+}
 SKIPPED, NEEDS_APPROVAL = "skipped, it needs a PR", "needs approval"
 
 RUNNERS: dict[str, Runner] = {
@@ -317,7 +328,8 @@ def run_step(ctx: Context, step: object, log: io.StringIO) -> str:
             code = runner(ctx, step)
         except SystemExit:  # argparse refusing an input the caller's `with:` passed
             return FAIL
-    if code == 1 and ctx.pr is None and step.job.command in APPROVABLE:
+    approvable = APPROVABLE.get(step.job.command)
+    if code == 1 and ctx.pr is None and approvable and approvable(ctx, step):
         return NEEDS_APPROVAL
     return PASS if code == 0 else FAIL
 
@@ -335,7 +347,7 @@ def run_all(ctx: Context, steps: list, kept_in: Path) -> list[tuple[str, str]]:
         result = run_step(ctx, step, log)
         results.append((name, result))
         print(f"{name}: {result}")
-        if result == FAIL:
+        if result in (FAIL, NEEDS_APPROVAL):
             kept = kept_in / f"{slug(name)}.log"
             kept.parent.mkdir(parents=True, exist_ok=True)
             kept.write_text(log.getvalue(), errors="surrogateescape")  # as diff() decodes

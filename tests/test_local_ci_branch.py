@@ -81,24 +81,51 @@ def test_a_check_that_needs_a_pr_is_listed_as_skipped(branch, tmp_path, capsys, 
 
 
 @pytest.mark.parametrize(
-    ("files", "branch_files", "name"),
+    ("files", "branch_files", "name", "said"),
     [
-        (policy("size", "      limit: 5\n"), TEN_LINES, "call / size"),
         (
-            policy("codeowners") | {".github/CODEOWNERS": "pr.txt @boss\n"},
+            policy("size", "      limit: 5\n      approver: boss\n"),
+            TEN_LINES,
+            "call / size",
+            "11 changed lines, limit 5",
+        ),
+        (
+            policy("codeowners") | {".github/CODEOWNERS": "pr.txt @org/team @boss\n"},
             None,
             "call / codeowners",
+            "  pr.txt  (@org/team, @boss)",
         ),
     ],
     ids=["oversized", "owned"],
 )
-def test_a_check_only_an_approval_passes_says_so_and_doesnt_fail(
-    branch, tmp_path, capsys, files, branch_files, name
+def test_a_check_only_an_approval_passes_says_so_keeps_its_log_and_doesnt_fail(
+    branch, tmp_path, capsys, files, branch_files, name, said
 ):
     forge = branch(files, branch_files)
 
     assert run_it(forge, tmp_path) == 0
-    assert f"{name}: needs approval\n" in capsys.readouterr().out
+    kept = tmp_path / "logs" / "work" / f"{name.replace(' / ', '-')}.log"
+    assert f"{name}: needs approval\n  the whole log: {kept}\n" in capsys.readouterr().out
+    assert said in kept.read_text()
+
+
+@pytest.mark.parametrize(
+    ("files", "branch_files", "name"),
+    [
+        (policy("size", "      limit: 5\n"), TEN_LINES, "call / size"),
+        (
+            policy("codeowners") | {".github/CODEOWNERS": "pr.txt @org/team you@example.com\n"},
+            None,
+            "call / codeowners",
+        ),
+    ],
+    ids=["no approver", "owned only by a team and an email"],
+)
+def test_a_check_no_approval_can_pass_fails(branch, tmp_path, capsys, files, branch_files, name):
+    forge = branch(files, branch_files)
+
+    assert run_it(forge, tmp_path) == 1
+    assert f"{name}: fail\n" in capsys.readouterr().out
 
 
 def test_required_checks_reads_the_called_workflows_through_the_forge(branch, tmp_path, capsys):

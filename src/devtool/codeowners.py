@@ -98,6 +98,13 @@ def person(owner: str) -> str | None:
     return owner[1:].lower() if owner.startswith("@") and "/" not in owner else None
 
 
+def unapprovable(text: str, changed: str) -> list[str]:
+    """The owned paths in `changed` whose owners are all teams or emails, so no review this
+    check can read approves them."""
+    table = rules(text)
+    return [p for p in paths(changed) if (o := owners_of(p, table)) and not any(map(person, o))]
+
+
 def check(argv: list[str], stdin: TextIO) -> int:
     parser = argparse.ArgumentParser(prog="devtool codeowners", description=__doc__)
     parser.add_argument("--codeowners", type=Path, required=True, help="the base branch's file")
