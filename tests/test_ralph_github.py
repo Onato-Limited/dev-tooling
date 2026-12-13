@@ -1,6 +1,4 @@
 import json
-import socket
-import subprocess
 
 import pytest
 
@@ -21,7 +19,6 @@ from devtool.ralph_github import (
     PULL_REQUEST_QUERY,
     STATUS_LOOKUP_QUERY,
     GitHubAdapter,
-    gh_runner,
 )
 
 
@@ -32,7 +29,7 @@ class FakeGh:
         self.replies = list(replies)
         self.calls = []
 
-    def __call__(self, args, stdin):  # as `gh_runner`'s run: every caller passes it
+    def __call__(self, args, stdin=None):  # as `gh.Run`
         self.calls.append((args, stdin))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
@@ -196,16 +193,6 @@ def test_a_status_counts_only_from_the_board_owner_s_project_of_that_number():
     assert issues == [Issue(7, "No status"), Issue(8, "In review")]
 
 
-class FakeSubprocess:
-    def __init__(self, returncode=0, stdout="", stderr=""):
-        self.result = subprocess.CompletedProcess([], returncode, stdout, stderr)
-        self.calls = []
-
-    def __call__(self, args, **kwargs):
-        self.calls.append((args, kwargs))
-        return self.result
-
-
 def test_the_board_owner_matches_whatever_its_case():
     gh = FakeGh(
         {
@@ -240,42 +227,6 @@ def test_text_is_sent_as_a_string_and_only_numbers_as_numbers():
     args, _ = gh.calls[0]
     assert args[args.index("owner=2048") - 1] == "-f"
     assert args[args.index("project=2") - 1] == "-F"
-
-
-def test_gh_runner_sends_stdin_to_gh_and_returns_its_output():
-    process = FakeSubprocess(stdout="ok\n")
-
-    output = gh_runner(process)(["issue", "comment", "7"], "body")
-
-    assert output == "ok\n"
-    args, kwargs = process.calls[0]
-    assert args == ["gh", "issue", "comment", "7"]
-    assert kwargs == {"input": "body", "capture_output": True, "text": True}
-
-
-def test_gh_runner_raises_the_command_and_its_error_when_gh_fails():
-    process = FakeSubprocess(returncode=1, stderr="HTTP 401: Bad credentials\n")
-
-    with pytest.raises(GitHubError) as error:
-        gh_runner(process)(["api", "graphql"], None)
-
-    assert str(error.value) == "gh api graphql: HTTP 401: Bad credentials"
-
-
-def test_gh_runner_errors_shorten_a_multi_line_query_to_its_name():
-    process = FakeSubprocess(returncode=1, stderr="HTTP 502\n")
-
-    with pytest.raises(GitHubError) as error:
-        gh_runner(process)(["api", "graphql", "-f", "query=\nquery {\n}\n", "-F", "n=1"], None)
-
-    assert str(error.value) == "gh api graphql -f query=… -F n=1: HTTP 502"
-
-
-def test_tests_cannot_reach_github():
-    with pytest.raises(RuntimeError, match="tests must not touch the network"):
-        gh_runner(subprocess.run)(["--version"], None)
-    with pytest.raises(RuntimeError, match="tests must not touch the network"):
-        socket.create_connection(("api.github.com", 443))
 
 
 def commit(**checks):

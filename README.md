@@ -123,8 +123,11 @@ In the same PR:
   workflows.
 
 A skipped check counts as passing, so `required-checks` fails while the list still names a check
-whose job `approval-checks: false` turns off, and says which check to list instead. It does the
-same for any job a caller's input turns off, so a list that names one fails from this release.
+whose job `approval-checks: false` turns off, and says which check to list instead. From v2.4.0 it
+does the same for any job an input turns off: one its caller sets false; one it doesn't set,
+whose default is false; or one the called workflow doesn't declare, which is always empty. From
+v2.79.0, an input its caller sets from an expression counts as off too, since it may be false
+when the workflow runs.
 
 `approval.yml` leaves out `edited`, which would re-run both jobs on every title or body edit.
 GitHub also sends `edited` when a PR's base branch changes, so after a retarget push a commit:

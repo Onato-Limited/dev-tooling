@@ -2,10 +2,11 @@
 
 Covers `'strings'`, `null`, numbers in `a[0]`, property paths (`a.b`, `a[0]`, `a.*.b`), `!`,
 `==`, `!=`, `&&`, `||`, parentheses, `contains` on an array, and `cancelled()`, read from the
-context's `cancelled`. As in Actions, a missing property
-is null, string comparison ignores case, and `&&` and `||` return one of their operands. Anything
-else raises SyntaxError, and so does a comparison Actions would coerce, so no test can lean on
-behaviour this doesn't share with GitHub.
+context's `cancelled`. A name must be a key of the context, so `true`, `false` and a context the
+test didn't give are refused. As in Actions, a missing property is null, string comparison
+ignores case, and `&&` and `||` return one of their operands. Anything else raises SyntaxError,
+and so does a comparison Actions would coerce, so no test can lean on behaviour this doesn't
+share with GitHub.
 """
 
 import re
@@ -107,7 +108,9 @@ class Parser:
             raise SyntaxError(f"unexpected {text!r}")
         if self.peek() == "(":
             return self.cancelled() if text == "cancelled" else self.contains(text)
-        return self.path(self.context.get(text))
+        if text not in self.context:  # `true` and `false` too: Actions' literals aren't modelled
+            raise SyntaxError(f"{text!r} isn't in the context")
+        return self.path(self.context[text])
 
     def cancelled(self) -> bool:
         self.take("(")

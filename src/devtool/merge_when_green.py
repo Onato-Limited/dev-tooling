@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
+from devtool.gh import GitHubError
 from devtool.merge_decision import LABEL, PullRequest, UpdateBranch, Wait, merge_decision
 from devtool.required_checks import parse_required
 from devtool.review_threads import Query, QueryError, blocking, gh_graphql, last_change, threads
@@ -37,10 +38,6 @@ query($owner: String!, $name: String!, $label: String!) {{
   }}
 }}
 """
-
-
-class GitHubError(Exception):
-    """A GitHub REST call failed; the message is what `gh` said."""
 
 
 Rest = Callable[..., dict]

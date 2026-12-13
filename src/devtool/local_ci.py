@@ -298,7 +298,12 @@ def planned_job(
     # The table keeps defaults as text; required-checks reads the YAML's values.
     defaults = {spec.switch: called.defaults.get(spec.switch) == "True"}
     gate = {"if": f"inputs.{spec.switch}"} if spec.switch else {}
-    if switched_off(gate, defaults, raw):
+    if off := switched_off(gate, defaults, raw):
+        if off[1] == "expression":
+            return Unplannable(
+                f"{caller} sets `{spec.switch}` from an expression, which local-ci can't work "
+                "out. Give it a literal value."
+            )
         return Unplannable(
             f"{caller} sets `{spec.switch}` off, so {file} doesn't run it. Take it out of "
             ".github/required-checks, or turn it on."
