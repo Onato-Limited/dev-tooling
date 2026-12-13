@@ -40,9 +40,10 @@ What to do:
    as below.
 5. Before the first push, run `{devtool} local-ci` with no PR number: it runs the project's
    checks on the branch as committed, and posts nothing. Fix each check that fails; one that
-   needs approval is decided on the PR. A check that is `not run`, or a run that says why it ran
-   nothing, is the base branch's to fix: carry on. Before the push that opens the PR, write its
-   body to a file and run `{devtool} review
+   needs approval is decided on the PR. A check that is `not run` is the base branch's to fix:
+   carry on. So is a run that says why it ran nothing, unless the reason is uncommitted changes:
+   commit them and run it again. Before the push that opens the PR, write its body to a file and
+   run `{devtool} review
    --local --base origin/main --body-file <file>`. Fix each hard finding and run it once more,
    at most twice in all. Fix or answer in the PR body each finding still open after that, hard
    or judgement, and leave it to the PR's own review. The local review posts nothing and decides
