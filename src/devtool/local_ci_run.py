@@ -122,12 +122,13 @@ class Forge(Protocol):
 
 @dataclass(frozen=True)
 class Context:
-    pr: PullRequest
+    pr: PullRequest | None  # none for a branch checked before its push
     base: str
     tree: Path
     forge: Forge
     scratch: Path
     logs: Path  # where a failed check keeps what its log names
+    head: str = ""  # the commit checked out in `tree`
 
 
 def diff(ctx: Context, args: list[str]) -> str:
@@ -156,25 +157,34 @@ def flags(step: Devtool) -> list[str]:
 def reviews_file(ctx: Context) -> str:
     # Only local-ci reads this file back, so any name in the scratch directory would do.
     path = ctx.scratch / "reviews.json"  # pragma: no mutate
-    path.write_text(json.dumps(ctx.forge.reviews(ctx.pr.repo, ctx.pr.number)))
+    path.write_text(json.dumps(ctx.forge.reviews(ctx.pr.repo, ctx.pr.number) if ctx.pr else []))
     return str(path)
+
+
+def author(ctx: Context) -> list[str]:
+    return ["--author", ctx.pr.author] if ctx.pr else []
 
 
 def run_size(ctx: Context, step: Devtool) -> int:
     # The job runs in the PR's checkout, where pr-size finds the PR's own exclude file.
-    argv = [*flags(step), "--reviews", reviews_file(ctx), "--author", ctx.pr.author]
+    argv = [*flags(step), "--reviews", reviews_file(ctx), *author(ctx)]
     argv += ["--exclude-file", str(ctx.tree / ".github" / "pr-size-exclude")]
     return pr_size.main(argv, stdin=io.StringIO(diff(ctx, SIZE_DIFF)))
+
+
+def owners_text(ctx: Context) -> str | None:
+    """The base's CODEOWNERS, from the first place GitHub looks that has one."""
+    found = (read_at(ctx.base, place) for place in OWNERS_PLACES)
+    return next((t for t in found if t is not None), None)
 
 
 def run_codeowners(ctx: Context, step: Devtool) -> int:
     # Left missing when the base has none. Only local-ci reads it back, so any name in the
     # scratch directory would do.
     owners = ctx.scratch / "CODEOWNERS"  # pragma: no mutate
-    found = (read_at(ctx.base, place) for place in OWNERS_PLACES)
-    if (text := next((t for t in found if t is not None), None)) is not None:
+    if (text := owners_text(ctx)) is not None:
         owners.write_text(text)
-    argv = ["--codeowners", str(owners), "--reviews", reviews_file(ctx), "--author", ctx.pr.author]
+    argv = ["--codeowners", str(owners), "--reviews", reviews_file(ctx), *author(ctx)]
     changed = diff(ctx, OWNERS_DIFF)
     with contextlib.chdir(ctx.tree):  # where the owner gate reads the PR's workflows
         return codeowners.main([*argv, "--base", ctx.base], stdin=io.StringIO(changed))
@@ -241,6 +251,18 @@ def run_mutation_test(ctx: Context, step: Devtool) -> int:
 
 
 Runner = Callable[[Context, Devtool], int]
+# A branch checked before its push has no PR for these to read.
+NEEDS_PR = {"review-threads", "pr-shape", "review-prompt + claude -p"}
+# Each exits 1 only when an approving review is missing, and these say whether one could pass
+# it. A branch has no reviews yet.
+APPROVABLE: dict[str, Callable[[Context, Devtool], bool]] = {
+    "pr-size": lambda ctx, step: bool(step.inputs.get("approver")),
+    "codeowners": lambda ctx, step: (
+        not codeowners.unapprovable(owners_text(ctx) or "", diff(ctx, OWNERS_DIFF))
+    ),
+}
+SKIPPED, NEEDS_APPROVAL = "skipped, it needs a PR", "needs approval"
+
 RUNNERS: dict[str, Runner] = {
     "required-checks": lambda ctx, step: required_checks.main(
         ["--root", str(ctx.tree)], fetch=ctx.forge.fetch
@@ -277,12 +299,9 @@ def run_step(ctx: Context, step: object, log: io.StringIO) -> str:
     if isinstance(step, Shell):
         env = {key: value for key, value in os.environ.items() if key not in TOKENS}
         # The tree is a worktree of this checkout, so the base's remote ref resolves in it.
-        env |= {
-            "LOCAL_CI_PR": str(ctx.pr.number),
-            "LOCAL_CI_TITLE": ctx.pr.title,
-            "LOCAL_CI_BASE": ctx.base,
-            "LOCAL_CI_HEAD": ctx.pr.head,
-        }
+        env |= {"LOCAL_CI_BASE": ctx.base, "LOCAL_CI_HEAD": ctx.head}
+        if ctx.pr:
+            env |= {"LOCAL_CI_PR": str(ctx.pr.number), "LOCAL_CI_TITLE": ctx.pr.title}
         # One stream, so an error stays next to the output it came after.
         done = subprocess.run(
             step.command,
@@ -296,28 +315,34 @@ def run_step(ctx: Context, step: object, log: io.StringIO) -> str:
         log.write(done.stdout)
         return PASS if done.returncode == 0 else FAIL
     assert isinstance(step, Devtool)
+    if ctx.pr is None and step.job.command in NEEDS_PR:
+        return SKIPPED
     runner = RUNNERS[step.job.command]
     with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         try:
-            return PASS if runner(ctx, step) == 0 else FAIL
+            code = runner(ctx, step)
         except SystemExit:  # argparse refusing an input the caller's `with:` passed
             return FAIL
+    approvable = APPROVABLE.get(step.job.command)
+    if code == 1 and ctx.pr is None and approvable and approvable(ctx, step):
+        return NEEDS_APPROVAL
+    return PASS if code == 0 else FAIL
 
 
 def git(*args: str) -> str:
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
 
 
-def run_all(ctx: Context, steps: list, logs: Path) -> list[tuple[str, str]]:
-    """Each check's name and its result, in the order they ran."""
+def run_all(ctx: Context, steps: list, kept_in: Path) -> list[tuple[str, str]]:
+    """Each check's name and its result, in run order. A failed check's log goes in `kept_in`."""
     results = []
     for name, step in steps:
         log = io.StringIO()
         result = run_step(ctx, step, log)
         results.append((name, result))
         print(f"{name}: {result}")
-        if result == FAIL:
-            kept = logs / str(ctx.pr.number) / f"{re.sub(r'[^\w.-]+', '-', name)}.log"
+        if result in (FAIL, NEEDS_APPROVAL):
+            kept = kept_in / f"{slug(name)}.log"
             kept.parent.mkdir(parents=True, exist_ok=True)
             kept.write_text(log.getvalue(), errors="surrogateescape")  # as diff() decodes
             print(f"  the whole log: {kept}")
@@ -481,7 +506,7 @@ def merge_posted(number: int, forge: Forge, sleep: Callable[[float], None] = tim
     if not (found := fetched(number, forge)):
         return 1
     pr, base = found
-    if (steps := checks_at(number, base)) is None:
+    if (steps := checks_at(base, f"PR #{number}'s base")) is None:
         return 1
     results = forge.posted_results(pr.repo, number, pr.head, f"{app_slug(base)}[bot]")
     if results is None:
@@ -511,7 +536,7 @@ def audit_posted(sha: str, forge: Forge) -> int:
     if not (pr := fetch(number, forge)):
         return 1
     before = f"{sha}^"
-    if (steps := checks_at(number, before)) is None:
+    if (steps := checks_at(before, f"PR #{number}'s base")) is None:
         return 1
     results = forge.posted_results(pr.repo, number, pr.head, f"{app_slug(before)}[bot]")
     if results is None:
@@ -540,7 +565,11 @@ def audit_posted(sha: str, forge: Forge) -> int:
     return audit_merge(pr, local, forge, sha, f"{LOCAL_CI} --audit {sha}", earlier)
 
 
-def checks_at(number: int, base: str) -> list[tuple[str, Devtool | Shell | Unplannable]] | None:
+def slug(name: str) -> str:
+    return re.sub(r"[^\w.-]+", "-", name)
+
+
+def checks_at(base: str, whose: str) -> list[tuple[str, Devtool | Shell | Unplannable]] | None:
     """The checks the base requires, if this devtool may run them."""
     if reason := wrong_version(base, version(__package__)):
         print(reason)
@@ -550,7 +579,7 @@ def checks_at(number: int, base: str) -> list[tuple[str, Devtool | Shell | Unpla
     except BadToml as error:
         print(f"Can't read {TOML} at {base}: {error}")
     except NoRequiredChecks:
-        print(f"No .github/required-checks at {base}, PR #{number}'s base. Add it there.")
+        print(f"No .github/required-checks at {base}, {whose}. Add it there.")
     return None
 
 
@@ -574,7 +603,7 @@ def run(
     if not (found := fetched(number, forge)):
         return 1
     pr, base = found
-    if (steps := checks_at(number, base)) is None:
+    if (steps := checks_at(base, f"PR #{number}'s base")) is None:
         return 1
     try:
         forge.ready_to_comment()
@@ -587,13 +616,7 @@ def run(
     if blockers_first and not mergeable(pr, forge, base):
         return 1
     print(f"PR #{number} at {pr.head[:7]}, with devtool {version(__package__)}")
-    with tempfile.TemporaryDirectory() as scratch:
-        tree = Path(scratch) / "tree"
-        git("worktree", "add", str(tree), pr.head)  # a sha, so its HEAD is detached
-        try:
-            results = run_all(Context(pr, base, tree, forge, Path(scratch), logs), steps, logs)
-        finally:
-            git("worktree", "remove", "--force", str(tree))
+    results = checked_out(pr.head, pr, base, forge, steps, logs, logs / str(number))
     try:
         forge.comment(pr.repo, number, results_comment(pr, results))
     except GitHubError as error:
@@ -603,6 +626,53 @@ def run(
         return 0 if all(result == PASS for _, result in results) else 1
     done = merge_step(pr, results, forge, base)
     return merged_or_run_again(done, pr, forge, logs, sleep, updates, blockers_first)
+
+
+def checked_out(
+    head: str, pr: PullRequest | None, base: str, forge: Forge, steps: list, logs: Path, kept: Path
+) -> list[tuple[str, str]]:
+    """The steps' results, run in a worktree of `head` that is removed after."""
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = Path(scratch) / "tree"
+        git("worktree", "add", str(tree), head)  # a sha, so its HEAD is detached
+        try:
+            ctx = Context(pr, base, tree, forge, Path(scratch), logs, head)
+            return run_all(ctx, steps, kept)
+        finally:
+            git("worktree", "remove", "--force", str(tree))
+
+
+def run_branch(forge: Forge, logs: Path = LOGS) -> int:
+    """The checks that don't need a PR, on the branch as committed, from where it left origin's
+    default branch. Nothing is posted."""
+    if changed := git("status", "--porcelain").splitlines():
+        print(
+            "The checkout has uncommitted changes, and local-ci checks the branch as committed: "
+            "commit or stash them, then run it again."
+        )
+        print("\n".join(f"  {line}" for line in changed))
+        return 1
+    try:
+        git("fetch", "origin")
+    except subprocess.CalledProcessError as error:
+        print(f"Can't fetch from origin: {error.stderr.strip()}")
+        return 1
+    try:
+        base = git("rev-parse", "--abbrev-ref", "origin/HEAD").strip()  # origin/main, say
+    except subprocess.CalledProcessError:
+        print(
+            "origin has no default branch here. Run `git remote set-head origin --auto`, then "
+            "local-ci again."
+        )
+        return 1
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    head = git("rev-parse", "HEAD").strip()
+    if (steps := checks_at(base, "the branch's base")) is None:
+        return 1
+    print(f"Branch {branch} at {head[:7]}, with devtool {version(__package__)}. Nothing is posted.")
+    results = checked_out(head, None, base, forge, steps, logs, logs / slug(branch))
+    # A check that can't run here can't on the PR either, so the branch isn't clear to push.
+    return 0 if all(result in (PASS, SKIPPED, NEEDS_APPROVAL) for _, result in results) else 1
 
 
 def merged_or_run_again(
