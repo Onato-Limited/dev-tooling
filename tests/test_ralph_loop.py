@@ -88,7 +88,7 @@ def test_takes_the_lowest_ready_todo_issue_and_marks_it_in_progress_first():
         ),
         (
             Outcome(pr=40),
-            PullRequest(number=40, ci_failure_streak=3),
+            PullRequest(number=40, ci_failure_streak=3, checks=CHECKS_FAILED),
             "PR #40: CI failed on 3 runs in a row",
         ),
         (
@@ -357,7 +357,7 @@ def test_the_stop_message_lists_stuck_issues_and_prs_without_retro_notes():
     session = FakeSession(
         github,
         {
-            7: (Outcome(pr=40), PullRequest(number=40, ci_failure_streak=3), True),
+            7: (Outcome(pr=40), PullRequest(40, ci_failure_streak=3, checks=CHECKS_FAILED), True),
             8: (Outcome(pr=None, needs_human="a secret: the API key"), None, False),
             9: (Outcome(pr=42), PullRequest(number=42, has_retro_notes=False), False),
         },
@@ -2083,6 +2083,7 @@ def test_a_sent_back_pr_whose_local_runs_failed_three_times_stops_as_stuck():
     assert session.worked == [18, 18]
     assert github.moves[-1] == (18, IN_REVIEW)
     assert "CI failed on 3 runs in a row" in github.comments[0][1]
+    assert github.green_marks == set()  # GitHub's checks don't run here
 
 
 AUDIT_RUN = "https://github.com/owner/repo/actions/runs/9"

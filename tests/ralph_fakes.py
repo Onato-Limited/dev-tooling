@@ -42,6 +42,7 @@ class FakeGitHub:
         self.owner_comments = {}  # PR → the owner's newest comment since its brief
         self.explained = []  # (PR, reason, whether the loop wrote it) for each brief given a why
         self.whys = {}  # PR → its brief's why; one not listed has a why its session wrote
+        self.green_marks = set()  # PRs whose brief needs the owner only until checks pass
         self.prs_of = {}  # issue → the open PRs that close it or are on its branch
         self.review_requested = []  # PRs the owner's review was requested on, in order
         self.review_request_fails = {}  # PR → why requesting the owner's review failed
@@ -129,14 +130,21 @@ class FakeGitHub:
         self.comments.append((issue, body))
         return f"https://github.com/owner/repo/issues/{issue}#issuecomment-1"
 
-    def explain(self, pr, reason, *, overwrite):
+    def explain(self, pr, reason, *, overwrite, until_green=False):
         if failed := self.explain_fails.get(pr):
             raise GitHubError(failed)
         self.explained.append((pr, reason, overwrite))
         if overwrite or self.whys.get(pr) == NOTHING_YET:
             self.whys[pr] = reason
             self.owner_comments.pop(pr, None)  # the brief is now newer than the comment
+        if until_green:
+            self.green_marks.add(pr)
+        else:  # as the adapter does, even to a brief whose why it keeps
+            self.green_marks.discard(pr)
         return f"https://github.com/owner/repo/pull/{pr}#issuecomment-9"
+
+    def until_green(self, pr):
+        return pr in self.green_marks and self.whys.get(pr) != NOTHING_YET
 
     def issue_prs(self, issue):
         return self.prs_of.get(issue, ())

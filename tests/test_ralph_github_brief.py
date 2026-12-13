@@ -249,3 +249,105 @@ def test_an_issue_never_reverted_is_not_left_closed_and_is_not_read_further():
 
     assert adapter(gh).left_closed_after_revert(12) is False
     assert len(gh.calls) == 1
+
+
+GREEN = BRIEF.replace("-->\n", "-->\n<!-- devtool:until-green -->\n", 1)
+PATCH_BRIEF = [
+    *["api", "-X", "PATCH", "repos/owner/repo/issues/comments/12"],
+    *["-F", "body=@-", "--jq", ".html_url"],
+]
+
+
+def test_explain_until_green_marks_a_brief_whose_session_wrote_the_reason():
+    gh = FakeGh(comment_lines(kept), BRIEF_URL)
+
+    url = adapter(gh).explain(40, "needs a human: x", overwrite=False, until_green=True)
+
+    assert url == BRIEF_URL
+    assert gh.calls[1] == (PATCH_BRIEF, GREEN.replace("Nothing yet.", "Pick a DB."))
+
+
+def test_explain_until_green_marks_the_why_the_loop_writes():
+    gh = FakeGh(comment_lines(by_bot), BRIEF_URL)
+
+    adapter(gh).explain(40, "CI failed on 3 runs in a row", overwrite=True, until_green=True)
+
+    assert gh.calls[1] == (
+        PATCH_BRIEF,
+        GREEN.replace("Nothing yet.", "CI failed on 3 runs in a row"),
+    )
+
+
+def test_explain_until_green_gives_a_pr_without_a_brief_a_marked_one():
+    gh = FakeGh("", BRIEF_URL)
+
+    adapter(gh).explain(40, "CI failed", overwrite=False, until_green=True)
+
+    assert gh.calls[1][1] == (
+        "<!-- devtool:brief -->\n<!-- devtool:until-green -->\n## Why this needs you\nCI failed\n"
+    )
+
+
+def test_explain_leaves_a_marked_brief_its_session_wrote_alone():
+    marked = {**kept, "body": GREEN.replace("Nothing yet.", "Pick a DB.")}
+    gh = FakeGh(comment_lines(marked))
+
+    assert adapter(gh).explain(40, "x", overwrite=False, until_green=True) == BRIEF_URL
+    assert gh.calls == [(PR_COMMENTS, None)]
+
+
+def test_a_why_the_loop_writes_without_until_green_drops_the_mark():
+    gh = FakeGh(comment_lines({**by_bot, "body": GREEN}), BRIEF_URL)
+
+    adapter(gh).explain(40, "Nothing yet.", overwrite=True)
+
+    assert gh.calls[1] == (PATCH_BRIEF, BRIEF)
+
+
+@pytest.mark.parametrize(
+    ("comments", "expected"),
+    [
+        ([{**by_bot, "body": GREEN.replace("Nothing yet.", "Re-run threads.")}], True),
+        ([{**by_bot, "body": GREEN}], False),
+        ([kept], False),
+        ([], False),
+        ([{**by_bot, "body": GREEN.replace("Nothing yet.", "x"), "user": {"login": "y"}}], False),
+        (
+            [
+                {
+                    **by_bot,
+                    "body": GREEN.replace("Nothing yet.", "x"),
+                    "user": {"login": "the-owner"},
+                }
+            ],
+            True,
+        ),
+    ],
+    ids=["marked", "reset", "unmarked", "no brief", "not the bot's or owner's", "the owner's"],
+)
+def test_until_green_is_whether_the_prs_brief_needs_the_owner_only_until_its_checks_pass(
+    comments, expected
+):
+    gh = FakeGh(comment_lines(*comments))
+
+    assert adapter(gh).until_green(40) is expected
+    assert gh.calls == [(PR_COMMENTS, None)]
+
+
+def test_explain_without_until_green_unmarks_a_brief_whose_session_wrote_the_reason():
+    marked = {**kept, "body": GREEN.replace("Nothing yet.", "Pick a DB.")}
+    gh = FakeGh(comment_lines(marked), BRIEF_URL)
+
+    adapter(gh).explain(40, "needs a human: x", overwrite=False)
+
+    assert gh.calls[1] == (PATCH_BRIEF, kept["body"])
+
+
+def test_a_mark_line_with_trailing_whitespace_still_counts_and_isnt_added_again():
+    body = GREEN.replace("Nothing yet.", "x").replace("-->\n", "--> \n")
+    comments = comment_lines({**by_bot, "body": body})
+    gh = FakeGh(comments)
+
+    assert adapter(FakeGh(comments)).until_green(40) is True
+    assert adapter(gh).explain(40, "x", overwrite=False, until_green=True) == BRIEF_URL
+    assert gh.calls == [(PR_COMMENTS, None)]
