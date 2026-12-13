@@ -645,7 +645,12 @@ def checked_out(
 def run_branch(forge: Forge, logs: Path = LOGS) -> int:
     """The checks that don't need a PR, on the branch as committed, from where it left origin's
     default branch. Nothing is posted."""
-    if changed := git("status", "--porcelain").splitlines():
+    try:
+        changed = git("status", "--porcelain").splitlines()
+    except subprocess.CalledProcessError:  # not a git repository
+        print("Run local-ci from your checkout of the project.")
+        return 1
+    if changed:
         print(
             "The checkout has uncommitted changes, and local-ci checks the branch as committed: "
             "commit or stash them, then run it again."

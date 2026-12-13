@@ -206,3 +206,11 @@ def test_a_required_check_that_cant_be_run_fails_the_branch(branch, tmp_path, ca
 
     assert run_it(forge, tmp_path) == 1
     assert "nightly: not run: " in capsys.readouterr().out
+
+
+def test_outside_a_git_repository_it_says_where_to_run_it(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+
+    assert run_it(FakeForge(None), tmp_path) == 1
+    assert capsys.readouterr().out == "Run local-ci from your checkout of the project.\n"
