@@ -5,9 +5,8 @@ import subprocess
 import pytest
 
 from devtool import local_ci, local_ci_forge, local_ci_run
-from devtool.local_ci_forge import GhForge
+from devtool.local_ci_forge import GhForge, PullRequest
 from devtool.local_ci_review import OffTheDiff
-from devtool.local_ci_run import PullRequest
 from devtool.merge_when_green import GitHubError
 
 
@@ -520,7 +519,7 @@ def test_ghforge_reads_the_pr_as_merge_when_green_would():
         ["## Retro notes"],
     )
     assert gh.calls[0][-6:] == ["-f", "owner=o", "-f", "name=r", "-F", "number=7"]
-    assert f"query={local_ci_run.MERGE_VIEW_QUERY}" in gh.calls[0]
+    assert f"query={local_ci_forge.MERGE_VIEW_QUERY}" in gh.calls[0]
 
 
 def test_ghforge_counts_a_commits_parents(caller_repo):
