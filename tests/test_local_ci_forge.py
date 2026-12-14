@@ -3,31 +3,12 @@ import json
 import subprocess
 
 import pytest
+from gh_fakes import FakeGh
 
 from devtool import local_ci_forge
 from devtool.gh import GitHubError
 from devtool.local_ci_forge import GhForge, PullRequest
 from devtool.local_ci_review import OffTheDiff
-
-
-class FakeGh:
-    """`gh` as GhForge runs it: each command's output, by the start of its arguments."""
-
-    def __init__(self, outputs, fail=None):
-        self.outputs, self.fail = outputs, fail
-        self.calls = []
-        self.envs = []
-        self.options = []  # every keyword but env, for each call
-
-    def __call__(self, args, **kwargs):
-        self.calls.append(args)
-        self.envs.append(kwargs.get("env"))
-        self.options.append({k: v for k, v in kwargs.items() if k != "env"})
-        if self.fail:
-            return subprocess.CompletedProcess(args, 1, "", self.fail)
-        key = next(k for k in self.outputs if " ".join(args[1:]).startswith(k))
-        return subprocess.CompletedProcess(args, 0, self.outputs[key], "")
-
 
 PR_JSON = json.dumps(
     {

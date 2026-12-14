@@ -1,8 +1,8 @@
 import io
-import subprocess
 import textwrap
 
 import pytest
+from gh_fakes import OPTIONS, FakeGh
 
 from devtool.required_checks import (
     FetchError,
@@ -234,35 +234,28 @@ def test_a_local_call_inside_a_fetched_workflow_is_fetched_from_that_repo_and_re
 
 
 def test_gh_fetch_asks_the_contents_api_for_the_raw_file_at_the_ref():
-    calls = []
+    gh = FakeGh("on: workflow_call\n")
 
-    def fake_run(args, **kwargs):
-        calls.append((args, kwargs))
-        return subprocess.CompletedProcess(args, 0, stdout="on: workflow_call\n")
-
-    text = gh_fetch("some-org/tools", ".github/workflows/pr-policy.yml", "v1", run=fake_run)
+    text = gh_fetch("some-org/tools", ".github/workflows/pr-policy.yml", "v1", run=gh)
 
     assert text == "on: workflow_call\n"
-    assert calls == [
-        (
-            [
-                "gh",
-                "api",
-                "-H",
-                "Accept: application/vnd.github.raw",
-                "repos/some-org/tools/contents/.github/workflows/pr-policy.yml?ref=v1",
-            ],
-            {"input": None, "capture_output": True, "text": True},
-        )
+    assert gh.calls == [
+        [
+            "gh",
+            "api",
+            "-H",
+            "Accept: application/vnd.github.raw",
+            "repos/some-org/tools/contents/.github/workflows/pr-policy.yml?ref=v1",
+        ]
     ]
+    assert gh.options == [OPTIONS]
 
 
 def test_gh_fetch_raises_fetch_error_with_what_gh_said_when_it_fails():
-    def fake_run(args, **kwargs):
-        return subprocess.CompletedProcess(args, 1, stdout="", stderr="gh: Not Found (HTTP 404)\n")
+    gh = FakeGh(fail="gh: Not Found (HTTP 404)\n")
 
     with pytest.raises(FetchError) as error:
-        gh_fetch("some-org/tools", ".github/workflows/nope.yml", "v1", run=fake_run)
+        gh_fetch("some-org/tools", ".github/workflows/nope.yml", "v1", run=gh)
 
     assert str(error.value) == "gh: Not Found (HTTP 404)"
 
