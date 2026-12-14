@@ -851,9 +851,17 @@ class _Loop:
         if error.pr in self.unreadable:
             return Stop(reason)
         self.unreadable.add(error.pr)
-        if error.pr in dict(self.approvals.waiting()):
+        approving = dict(self.approvals.waiting())
+        if error.pr in approving:
             self.approvals.drop(error.pr)
-        issue = self.pending.pop(error.pr, issue)
+        # Its brief is rewritten with no until-green mark, so it isn't read again for that.
+        holders = (
+            self.pending.pop(error.pr, None),
+            approving.get(error.pr),
+            self.answers.candidates().get(error.pr),
+            issue,
+        )
+        issue = next((n for n in holders if n is not None), None)
         if issue is not None:
             self.needs_owner(issue, reason, (error.pr,))
             return None

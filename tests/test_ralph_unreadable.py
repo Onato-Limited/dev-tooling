@@ -20,7 +20,10 @@ def test_a_pending_pr_github_cant_read_puts_its_issue_in_review_and_the_loop_goe
     assert session.worked == [7, 8]
     assert github.moves.count((7, IN_REVIEW)) == 1
     assert github.comments == [(7, f"Moved to In review by the Ralph loop: {REASON}.")]
-    assert notes[0].startswith(f"Ralph loop: #7 needs you (moved to In review): {REASON}.")
+    assert notes[0] == (
+        f"Ralph loop: #7 needs you (moved to In review): {REASON}.\n"
+        "https://github.com/owner/repo/pull/40#issuecomment-9"
+    )
     assert f"Moved to In review:\n- #7: {REASON}\n" in stop
 
 
@@ -60,13 +63,52 @@ def test_a_pr_no_issue_holds_is_said_notified_and_listed_when_the_loop_stops():
     )
 
 
-def test_a_pr_waiting_for_approval_is_no_longer_waited_on():
-    waiting, error, _, _ = unreadable_pending()
+def test_a_pr_waiting_for_approval_is_its_issues_and_no_longer_waited_on():
+    github = FakeGitHub([Issue(7, IN_REVIEW)])
+    github.unreadable = {40}
+    waiting = a_loop(github)
     waiting.approvals.wait(40, 7)
+    github.reviewed = {40}  # approved, so the loop reads it to merge it
 
-    waiting.set_aside(error)
+    with pytest.raises(Unreadable) as raised:
+        waiting.take_back_approved()
+    waiting.set_aside(raised.value)
 
     assert not waiting.approvals.any_waiting()
+    assert github.comments == [(7, f"Moved to In review by the Ralph loop: {REASON}.")]
+
+
+def until_green_in_review(github):
+    """#7 is In review with PR 40, stopped until its checks pass; GitHub can't read PR 40."""
+    github.prs_of = {7: (40,)}
+    github.open_prs = {7}
+    github.green_marks = {40}
+    github.unreadable = {40}
+
+
+def test_a_pr_stopped_until_green_is_its_issues_and_the_loop_goes_on_to_the_next():
+    github = FakeGitHub([Issue(7, IN_REVIEW), Issue(8, TODO)])
+    until_green_in_review(github)
+    session = FakeSession(github, {8: merged_run(41)})
+
+    stop = loop(github, session)
+
+    assert session.worked == [8]
+    assert github.comments == [(7, f"Moved to In review by the Ralph loop: {REASON}.")]
+    assert f"Moved to In review:\n- #7: {REASON}\n" in stop
+
+
+def test_a_pr_read_again_after_it_was_set_aside_stops_the_loop_with_its_reason():
+    github = FakeGitHub([Issue(7, IN_REVIEW), Issue(8, TODO)])
+    until_green_in_review(github)
+    # The owner answers on PR 40, so #7 is resumed, and its session reports PR 40 again.
+    session = FakeSession(github, {7: pending_run(40), 8: merged_run(41)})
+    session.while_running = {8: lambda: github.owner_comments.update({40: 123})}
+
+    stop = loop(github, session)
+
+    assert session.worked == [8, 7]
+    assert stop.startswith(f"Ralph loop stopped: {REASON}.\n")
 
 
 def test_a_pr_read_again_after_it_was_set_aside_stops_the_loop():
