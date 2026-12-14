@@ -9,6 +9,7 @@ from devtool.ralph import (
     REVERT_NOTE,
     Improvement,
     PullRequest,
+    Unreadable,
 )
 
 
@@ -28,6 +29,7 @@ class FakeGitHub:
         self.open_prs = set()  # issues an open PR closes or works on
         self.updates = []  # PRs brought up to date with main, in order
         self.pr_fails = []  # errors the next PR reads raise, one each
+        self.unreadable = set()  # PRs whose query GitHub keeps failing to answer
         self.arranged = []  # PRs whose merge the loop arranged, in order
         self.plan_is_approved = False  # the owner's plan-approved label on the milestone's parent
         self.undrafted = []
@@ -73,6 +75,9 @@ class FakeGitHub:
     def pull_request(self, number):
         if self.pr_fails:
             raise GitHubError(self.pr_fails.pop(0))
+        if number in self.unreadable:
+            said = "HTTP 502: Bad Gateway"
+            raise Unreadable(number, GitHubError(f"gh api graphql: {said}", said))
         return self.prs[number]
 
     def arrange_merge(self, pr):

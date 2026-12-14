@@ -96,6 +96,14 @@ RED_MAIN = "NEEDS_HUMAN: main is red"
 REVERT_NOTE = "Back in Todo: main's"  # how the loop's comment on a reverted issue starts
 
 
+class Unreadable(GitHubError):
+    """GitHub kept failing to answer a PR's query, through every retry."""
+
+    def __init__(self, pr: int, error: GitHubError):
+        super().__init__(str(error), error.said)
+        self.pr = pr
+
+
 @dataclass(frozen=True)
 class RedCheck:
     """A required check that is red on main, its newest run, and the PR whose merge turned it
@@ -333,6 +341,8 @@ class _Loop:
     not_brought_up_to_date: list[str] = field(default_factory=list)  # PRs no issue holds
     held_by_threads: list[str] = field(default_factory=list)  # PRs no issue holds, too
     review_requests_failed: list[str] = field(default_factory=list)
+    unreadable: set[int] = field(default_factory=set)  # PRs set aside: GitHub can't read them
+    set_aside_unowned: list[str] = field(default_factory=list)  # why, for those no issue holds
     improver_prs: set[int] = field(default_factory=set)
     rerun: set[int] = field(default_factory=set)  # workflow runs re-run for a job never started
     waiting_since: float | None = None
@@ -357,7 +367,10 @@ class _Loop:
         issues, issue = self.read_board()
         self.say_start(issues, issue)
         while True:
-            stop = self.step(issue)
+            try:
+                stop = self.step(issue)
+            except Unreadable as error:
+                stop = self.set_aside(error)
             self.prune_devices()
             self.prune_worktrees()
             if stop is not None:
@@ -830,6 +843,25 @@ class _Loop:
             else:
                 self.say(f"PR #{pr.number} brought up to date with main")
 
+    def set_aside(self, error: Unreadable, issue: int | None = None) -> Stop | None:
+        """A PR GitHub keeps failing to read is the owner's, and the loop goes on without it.
+        Read again after that, as a red-main fix the loop still watches is, the loop stops
+        rather than set it aside on every pass."""
+        reason = f"PR #{error.pr} can't be read: {error}"
+        if error.pr in self.unreadable:
+            return Stop(reason)
+        self.unreadable.add(error.pr)
+        if error.pr in dict(self.approvals.waiting()):
+            self.approvals.drop(error.pr)
+        issue = self.pending.pop(error.pr, issue)
+        if issue is not None:
+            self.needs_owner(issue, reason, (error.pr,))
+            return None
+        self.set_aside_unowned.append(reason)
+        self.say(reason)
+        self.notify(f"Ralph loop: {reason}.")
+        return None
+
     def stop_waiting(self, pr: int, reason: str, unowned: list[str]) -> None:
         """Drops a pending PR; its issue goes to In review, or `unowned` lists a PR without one."""
         issue = self.pending.pop(pr)
@@ -1000,6 +1032,14 @@ class _Loop:
                 self.done(issue)
                 return
             outcome = self.session.work(issue, self.update_behind_pending)
+        try:
+            self.take_outcome(issue, outcome)
+        except Unreadable as error:
+            if error.pr in self.unreadable:  # the pass ends, and the loop stops for it
+                raise
+            self.set_aside(error, issue.number)  # In review, not left In progress
+
+    def take_outcome(self, issue: Issue, outcome: Outcome) -> None:
         pr = self.github.pull_request(outcome.pr) if outcome.pr is not None else None
         if pr is not None:
             self.say(f"#{issue.number} opened PR #{pr.number}")
@@ -1055,7 +1095,8 @@ class _Loop:
             lines += ["Open:", *map(describe, still_open)]
         if self.stuck:
             lines += ["Moved to In review:", *(f"- #{n}: {r}" for n, r in self.stuck.items())]
-        no_notes = [n for n in self.opened if not self.github.pull_request(n).has_retro_notes]
+        readable = [n for n in self.opened if n not in self.unreadable]
+        no_notes = [n for n in readable if not self.github.pull_request(n).has_retro_notes]
         if no_notes:
             lines.append("Missing retro notes: " + ", ".join(f"PR #{n}" for n in no_notes))
         lines += self.red.reverted_lines()
@@ -1081,6 +1122,11 @@ class _Loop:
             lines += ["Not brought up to date:", *(f"- {r}" for r in self.not_brought_up_to_date)]
         if self.held_by_threads:
             lines += ["Held by review threads:", *(f"- {r}" for r in self.held_by_threads)]
+        if self.set_aside_unowned:
+            lines += [
+                "Couldn't be read, so set aside:",
+                *(f"- {r}" for r in self.set_aside_unowned),
+            ]
         if self.review_requests_failed:
             lines += [
                 "Your review couldn't be requested:",
