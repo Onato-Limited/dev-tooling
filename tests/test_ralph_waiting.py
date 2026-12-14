@@ -55,7 +55,7 @@ def test_a_pr_that_passed_locally_does_not_stop_a_later_failed_one_being_sent_ba
     loop = a_loop(github)
     loop.local_ci = lambda *_: None
     loop.pending = {50: 5, 60: 6, 70: 7}
-    loop.sent_back = {60: "bbbbbbb2"}
+    loop.local_runs.sent_back = {60: "bbbbbbb2"}
 
     assert loop.send_back_failed() is True
 

@@ -80,7 +80,7 @@ def test_a_head_with_no_local_results_is_run_even_when_it_is_empty():
 def test_a_green_head_retries_only_the_merge_quietly_once_the_interval_has_passed():
     said, runs = [], []
     loop = a_loop(FakeGitHub([]), said)
-    loop.last_local_run = {50: ("abcdef1234", 0.0)}
+    loop.local_runs.last_run = {50: ("abcdef1234", 0.0)}
     loop.clock.now = LOCAL_MERGE_EVERY - 1
     green = local_pr(local_passed=True)
 
