@@ -165,8 +165,10 @@ matches a file decides its owners, and a line with no owners leaves its files un
 /tests/
 ```
 
-Where `main` can be protected, turn on "Require review from Code Owners" and you needn't require
-`policy / codeowners`. Where it can't, list `policy / codeowners` in `.github/required-checks`.
+Where `main` can be protected, turn on "Require review from Code Owners", and keep it on. Where it
+can't, list `policy / codeowners` in `.github/required-checks`. The check alone doesn't stop a PR
+that changes a workflow: GitHub runs a PR's checks from the PR's own workflow files, and required
+checks match by name, so such a PR can report a passing `policy / codeowners` of its own.
 The check counts an approving review from any one of a file's owners, as GitHub does. It reads
 `CODEOWNERS` from the base branch, so a PR can't drop its own owners. It can't tell who is in a
 team or behind an email, so it fails on files only those own.
@@ -204,10 +206,12 @@ bypasses a check or gate:
   `secrets: { CLAUDE_CODE_OAUTH_TOKEN: ... }`, to `pr-policy.yml` or `pr-approval.yml`. Claude
   Code is installed only when the base has a `.github/owner-gate`.
 
-To let this check decide, turn off "Require review from Code Owners" and list
-`policy / codeowners` (or `approval / codeowners`) in `.github/required-checks` and in `main`'s
-required checks. With no `.github/owner-gate`, nothing changes. The Ralph loop asks for your
-review only when the check fails, so a PR the assessor passes doesn't wait for you.
+Keep "Require review from Code Owners" on. The gate runs in the PR's own workflow, so a PR that
+changes that workflow can report the gate's pass itself. Until the gate's verdict comes from a run
+a PR can't change (#502), its pass doesn't replace an owner's approval. It only tells you which PRs
+the assessor found nothing in. Such a PR still waits for an owner's approval, and the Ralph loop
+doesn't request it, since `codeowners` passed: GitHub's own code-owner review request is what asks
+you. With no `.github/owner-gate`, nothing changes.
 
 ### Re-running them after an approval
 
