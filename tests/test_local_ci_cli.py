@@ -1,7 +1,7 @@
 """local-ci's command line: what it parses, what it refuses, and the git it needs."""
 
 import pytest
-from test_local_ci_forge import FakeGh
+from gh_fakes import FakeGh
 
 from devtool import local_ci, local_ci_forge, local_ci_run
 from devtool.local_ci_forge import GhForge

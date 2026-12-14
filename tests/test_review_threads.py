@@ -1,8 +1,8 @@
 import io
 import json
-import subprocess
 
 import pytest
+from gh_fakes import OPTIONS, FakeGh
 
 from devtool.review_threads import QueryError, gh_graphql, main
 
@@ -208,53 +208,29 @@ def test_threads_that_cannot_be_read_fail_naming_the_error_and_the_fix(capsys):
 
 
 def test_gh_graphql_sends_the_query_and_typed_variables_and_returns_the_data():
-    calls = []
+    gh = FakeGh(json.dumps({"data": {"ok": 1}}))
 
-    def fake_run(args, **kwargs):
-        calls.append((args, kwargs))
-        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"data": {"ok": 1}}))
-
-    data = gh_graphql("query Q", {"owner": "o", "number": 12, "after": "c1"}, run=fake_run)
+    data = gh_graphql("query Q", {"owner": "o", "number": 12, "after": "c1"}, run=gh)
 
     assert data == {"ok": 1}
-    assert calls == [
-        (
-            [
-                "gh",
-                "api",
-                "graphql",
-                "-f",
-                "query=query Q",
-                "-f",
-                "owner=o",
-                "-F",
-                "number=12",
-                "-f",
-                "after=c1",
-            ],
-            {"input": None, "capture_output": True, "text": True},
-        )
+    assert gh.calls == [
+        ["gh", "api", "graphql", "-f", "query=query Q", "-f", "owner=o", "-F", "number=12"]
+        + ["-f", "after=c1"]
     ]
+    assert (gh.options, gh.envs) == ([OPTIONS], [None])
 
 
 def test_gh_graphql_leaves_out_a_variable_that_is_none():
-    calls = []
+    gh = FakeGh(json.dumps({"data": {}}))
 
-    def fake_run(args, **kwargs):
-        calls.append(args)
-        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"data": {}}))
+    gh_graphql("query Q", {"after": None}, run=gh)
 
-    gh_graphql("query Q", {"after": None}, run=fake_run)
-
-    assert calls == [["gh", "api", "graphql", "-f", "query=query Q"]]
+    assert gh.calls == [["gh", "api", "graphql", "-f", "query=query Q"]]
 
 
 def test_gh_graphql_raises_with_what_gh_said_when_it_fails():
-    def fake_run(args, **kwargs):
-        return subprocess.CompletedProcess(args, 1, stdout="", stderr="gh: Not Found (HTTP 404)\n")
-
     with pytest.raises(QueryError) as error:
-        gh_graphql("query Q", {}, run=fake_run)
+        gh_graphql("query Q", {}, run=FakeGh(fail="gh: Not Found (HTTP 404)\n"))
 
     assert str(error.value) == "gh: Not Found (HTTP 404)"
 

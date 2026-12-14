@@ -1,7 +1,7 @@
 import io
-import subprocess
 
 import pytest
+from gh_fakes import OPTIONS, FakeGh
 
 from devtool.gh import GitHubError
 from devtool.merge_when_green import gh_rest, main
@@ -331,29 +331,20 @@ def test_a_refused_call_names_the_pr_and_the_fix_and_the_others_still_run(capsys
 
 
 def test_gh_rest_sends_the_method_path_and_fields_and_returns_the_json():
-    calls = []
+    gh = FakeGh('{"merged": true}')
 
-    def fake_run(args, **kwargs):
-        calls.append((args, kwargs))
-        return subprocess.CompletedProcess(args, 0, stdout='{"merged": true}')
-
-    result = gh_rest("PUT", "repos/o/r/pulls/1/merge", {"sha": "abc", "n": "2"}, run=fake_run)
+    result = gh_rest("PUT", "repos/o/r/pulls/1/merge", {"sha": "abc", "n": "2"}, run=gh)
 
     assert result == {"merged": True}
-    assert calls == [
-        (
-            ["gh", "api", "-X", "PUT", "repos/o/r/pulls/1/merge", "-f", "sha=abc", "-f", "n=2"],
-            {"input": None, "capture_output": True, "text": True},
-        )
+    assert gh.calls == [
+        ["gh", "api", "-X", "PUT", "repos/o/r/pulls/1/merge", "-f", "sha=abc", "-f", "n=2"]
     ]
+    assert (gh.options, gh.envs) == ([OPTIONS], [None])
 
 
 def test_gh_rest_raises_with_what_gh_said_when_it_fails():
-    def fake_run(args, **kwargs):
-        return subprocess.CompletedProcess(args, 1, stdout="", stderr="gh: Not Found (HTTP 404)\n")
-
     with pytest.raises(GitHubError) as error:
-        gh_rest("GET", "repos/o/r/compare/a...b", run=fake_run)
+        gh_rest("GET", "repos/o/r/compare/a...b", run=FakeGh(fail="gh: Not Found (HTTP 404)\n"))
 
     assert (str(error.value), error.value.said) == ("gh: Not Found (HTTP 404)",) * 2
 

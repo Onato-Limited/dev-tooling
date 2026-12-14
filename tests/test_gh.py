@@ -3,6 +3,7 @@ import socket
 import subprocess
 
 import pytest
+from gh_fakes import OPTIONS, FakeGh
 
 from devtool.gh import GitHubError, fetch, graphql, paginate, rest, runner
 
@@ -112,29 +113,19 @@ def test_six_transport_failures_give_up_after_five_retries():
     assert str(error.value).endswith("read: operation timed out (gave up after 5 retries)")
 
 
-class FakeSubprocess:
-    def __init__(self, returncode=0, stdout="", stderr=""):
-        self.result = subprocess.CompletedProcess([], returncode, stdout, stderr)
-        self.calls = []
-
-    def __call__(self, args, **kwargs):
-        self.calls.append((args, kwargs))
-        return self.result
-
-
 def test_the_runner_sends_stdin_to_gh_and_returns_its_output():
-    process = FakeSubprocess(stdout="ok\n")
+    process = FakeGh("ok\n")
 
     output = runner(process)(["issue", "comment", "7"], "body")
 
     assert output == "ok\n"
-    args, kwargs = process.calls[0]
-    assert args == ["gh", "issue", "comment", "7"]
-    assert kwargs == {"input": "body", "capture_output": True, "text": True}
+    assert process.calls == [["gh", "issue", "comment", "7"]]
+    assert process.options == [OPTIONS | {"input": "body"}]
+    assert process.envs == [None]
 
 
 def test_the_runner_raises_the_command_and_its_error_when_gh_fails():
-    process = FakeSubprocess(returncode=1, stderr="HTTP 401: Bad credentials\n")
+    process = FakeGh(fail="HTTP 401: Bad credentials\n")
 
     with pytest.raises(GitHubError) as error:
         runner(process)(["api", "graphql"], None)
@@ -148,7 +139,7 @@ def test_an_error_gh_didnt_write_holds_nothing_gh_said():
 
 
 def test_the_runner_errors_shorten_a_multi_line_query_to_its_name():
-    process = FakeSubprocess(returncode=1, stderr="HTTP 502\n")
+    process = FakeGh(fail="HTTP 502\n")
 
     with pytest.raises(GitHubError) as error:
         runner(process)(["api", "graphql", "-f", "query=\nquery {\n}\n", "-F", "n=1"], None)
@@ -165,11 +156,11 @@ def test_tests_cannot_reach_github():
 
 def test_a_call_with_a_token_runs_gh_as_its_holder_and_leaves_the_environment_alone(monkeypatch):
     monkeypatch.setenv("GH_TOKEN", "ghp_whoever_runs_it")
-    process = FakeSubprocess(stdout="ok\n")
+    process = FakeGh("ok\n")
 
     runner(process, token="ghs_app")(["api", "user"], None)
 
-    env = process.calls[0][1]["env"]
+    [env] = process.envs
     assert (env["GH_TOKEN"], env["PATH"]) == ("ghs_app", os.environ["PATH"])
     assert os.environ["GH_TOKEN"] == "ghp_whoever_runs_it"
 
