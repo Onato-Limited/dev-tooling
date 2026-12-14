@@ -9,6 +9,7 @@ from typing import Protocol
 from devtool import brief
 from devtool.gh import GitHubError
 from devtool.main_audit import LOCAL_AUDIT
+from devtool.ralph_answers import Answers
 from devtool.ralph_approvals import Approvals
 
 TODO, IN_PROGRESS, IN_REVIEW, DONE = "Todo", "In progress", "In review", "Done"
@@ -317,12 +318,7 @@ class _Loop:
     # This run's open PRs → each one's issue, or None for a session's other PRs.
     pending: dict[int, int | None] = field(default_factory=dict)
     approvals: Approvals = field(default_factory=Approvals)
-    asked: dict[int, int] = field(default_factory=dict)  # PR → its issue, until answered
-    # PR → its issue, for each open PR of an issue In review, whatever run stopped it; checked
-    # for the owner's comment each pass, but not waited on.
-    watched: dict[int, int] = field(default_factory=dict)
-    answered: set[int] = field(default_factory=set)  # the owner's comments, once each
-    unanswered: list[int] = field(default_factory=list)  # PRs whose answer wait ran out
+    answers: Answers = field(default_factory=Answers)
     stuck: dict[int, str] = field(default_factory=dict)
     fixed: list[int] = field(default_factory=list)
     left_in_place: dict[int, str] = field(default_factory=dict)  # issue → why its worktree stayed
@@ -372,12 +368,10 @@ class _Loop:
         issues = self.reopen_reverted(self.github.milestone_issues(self.milestone))
         self.move_closed_to_done(issues)
         issues = self.take_up_unplaced(self.release_in_review(issues))
-        # Whatever moved a card out of In review, the owner by hand included, its PRs
-        # no longer wait for an answer.
         in_review = {i.number for i in issues if i.is_open and i.status == IN_REVIEW}
-        self.asked = {pr: n for pr, n in self.asked.items() if n in in_review}
+        self.answers.keep_in_review(in_review)
         # Those an earlier run left there too: the owner may have answered while it was stopped.
-        self.watched = {pr: n for n in sorted(in_review) for pr in self.github.issue_prs(n)}
+        self.answers.watch({pr: n for n in sorted(in_review) for pr in self.github.issue_prs(n)})
         return issues, self.next_open(issues)
 
     def done_in(self, issue: int) -> str:
@@ -694,7 +688,7 @@ class _Loop:
             if (why_not := self.merge_approved(state, issue)) is None:
                 continue
             self.approvals.taken_back(pr)
-            self.no_longer_asked(issue)
+            self.answers.forget_issue(issue)
             self.stuck.pop(issue, None)
             self.move(issue, TODO, f"PR #{pr} was approved, but {why_not}")
             self.github.comment(
@@ -722,12 +716,11 @@ class _Loop:
         is in Todo before any brief changes: a brief reset that then fails would otherwise leave
         the comment older than the brief in an In review issue, and never resumed for."""
         taken = False
-        candidates = {**self.watched, **self.asked}
+        candidates = self.answers.candidates()
         for pr, issue in candidates.items():
             comment = self.github.owner_comment(pr)
-            if comment is None or comment in self.answered:
+            if comment is None or not self.answers.first_time(comment):
                 continue
-            self.answered.add(comment)
             self.resume(issue, f"you commented on PR #{pr}", candidates)
             taken = True
         return taken
@@ -737,7 +730,7 @@ class _Loop:
         older run: its issue goes back to Todo, as for the owner's comment. That resets the
         issue's briefs, so each is read afresh: no issue goes back twice."""
         taken = False
-        candidates = {**self.watched, **self.asked}
+        candidates = self.answers.candidates()
         for pr, issue in candidates.items():
             if not self.github.until_green(pr):
                 continue
@@ -751,16 +744,12 @@ class _Loop:
     def resume(self, issue: int, why: str, prs: dict[int, int]) -> None:
         """The issue goes back to Todo for a resumed session, and its PRs' briefs (of `prs`)
         stop asking for the owner."""
-        self.no_longer_asked(issue)
+        self.answers.forget_issue(issue)
         self.stuck.pop(issue, None)
         self.move(issue, TODO, why)
         self.github.comment(issue, f"Moved back to Todo by the Ralph loop: {why}.")
         for each in [p for p, i in prs.items() if i == issue]:
             self.github.explain(each, brief.NOTHING_YET, overwrite=True)
-
-    def no_longer_asked(self, issue: int) -> None:
-        """The issue has left In review, so none of its PRs waits for the owner's answer."""
-        self.asked = {pr: i for pr, i in self.asked.items() if i != issue}
 
     def rerun_never_started(self, pr: PullRequest) -> bool:
         """Re-runs, once each, a run whose job was cancelled before any step: no runner took it.
@@ -820,7 +809,7 @@ class _Loop:
                 return f"it can't be brought up to date with main: {failed}"
             self.say(f"PR #{pr.number} brought up to date with main")
         self.stuck.pop(issue, None)
-        self.no_longer_asked(issue)
+        self.answers.forget_issue(issue)
         self.github.comment(
             issue,
             f"PR #{pr.number} was approved and its checks pass: the Ralph loop is merging it.",
@@ -877,7 +866,7 @@ class _Loop:
         self.ask_for_review(prs)
         self.move(issue, IN_REVIEW, reason)
         url = self.github.comment(issue, f"Moved to In review by the Ralph loop: {reason}.")
-        self.asked.update(dict.fromkeys(prs, issue))
+        self.answers.ask(prs, issue)
         if any(self.github.owner_comment(pr) is not None for pr in prs):
             return
         briefs = [
@@ -986,15 +975,14 @@ class _Loop:
 
     def wait_for_merges(self, stop: Stop) -> Stop | None:
         """`stop` once this run's PRs have merged; until then wait, as one may unblock an issue."""
-        if not self.pending and not self.approvals.any_waiting() and not self.asked:
+        if not self.pending and not self.approvals.any_waiting() and not self.answers.any_asked():
             return stop
         if self.waiting_since is None:
             self.waiting_since = self.clock()
         if self.clock() - self.waiting_since >= MERGE_TIMEOUT:
             approved = {pr for pr, _ in self.approvals.waiting() if self.github.approved(pr)}
             told = self.approvals.run_out(approved)
-            self.unanswered += [pr for pr in self.asked if pr not in told]
-            self.asked.clear()
+            self.answers.run_out(told)
             if not self.pending:
                 return stop
             prs = ", ".join(f"PR #{n}" for n in self.pending)
@@ -1005,7 +993,7 @@ class _Loop:
     def work(self, issue: Issue) -> None:
         self.waiting_since = None
         self.approvals.forget_issue(issue.number)
-        self.no_longer_asked(issue.number)
+        self.answers.forget_issue(issue.number)
         self.iterations += 1
         self.started_at[issue.number] = self.clock()
         self.move(issue.number, IN_PROGRESS)
@@ -1107,12 +1095,7 @@ class _Loop:
                 *(f"- {r}" for r in self.review_requests_failed),
             ]
         lines += self.approvals.unapproved_lines()
-        if self.unanswered:
-            prs = ", ".join(f"PR #{n}" for n in self.unanswered)
-            lines.append(
-                f"Still without your answer: {prs}. Comment on it, and the loop's next start "
-                "resumes its session."
-            )
+        lines += self.answers.unanswered_lines()
         lines += self.approvals.unsettled_lines()
         return "\n".join(lines + self.improver_lines())
 
