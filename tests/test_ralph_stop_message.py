@@ -36,10 +36,10 @@ def test_the_stop_message_lists_every_section_with_each_entry():
     loop.not_brought_up_to_date = ["u1", "u2"]
     loop.held_by_threads = ["t1", "t2"]
     loop.review_requests_failed = ["r1", "r2"]
-    loop.handed_over = [62, 63, 66, 67]
-    loop.unapproved = [60, 61, 62, 63]
+    loop.approvals.handed_over = [62, 63, 66, 67]
+    loop.approvals.unapproved = [60, 61, 62, 63]
     loop.unanswered = [64, 65]
-    loop.unsettled = [68, 69, 66, 67]
+    loop.approvals.unsettled = [68, 69, 66, 67]
 
     assert loop.stop_message("it stopped").split("\n") == [
         "Ralph loop stopped: it stopped.",

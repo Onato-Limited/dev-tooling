@@ -9,6 +9,7 @@ from typing import Protocol
 from devtool import brief
 from devtool.gh import GitHubError
 from devtool.main_audit import LOCAL_AUDIT
+from devtool.ralph_approvals import Approvals
 
 TODO, IN_PROGRESS, IN_REVIEW, DONE = "Todo", "In progress", "In review", "Done"
 NO_STATUS = "No status"  # on the milestone, but given no status on the board
@@ -315,18 +316,13 @@ class _Loop:
     opened: list[int] = field(default_factory=list)
     # This run's open PRs → each one's issue, or None for a session's other PRs.
     pending: dict[int, int | None] = field(default_factory=dict)
-    # PR → its issue, or None for an improver PR, until approved
-    awaiting: dict[int, int | None] = field(default_factory=dict)
-    unapproved: list[int] = field(default_factory=list)  # PRs whose approval wait ran out
+    approvals: Approvals = field(default_factory=Approvals)
     asked: dict[int, int] = field(default_factory=dict)  # PR → its issue, until answered
     # PR → its issue, for each open PR of an issue In review, whatever run stopped it; checked
     # for the owner's comment each pass, but not waited on.
     watched: dict[int, int] = field(default_factory=dict)
     answered: set[int] = field(default_factory=set)  # the owner's comments, once each
     unanswered: list[int] = field(default_factory=list)  # PRs whose answer wait ran out
-    unsettled: list[int] = field(default_factory=list)  # approved, but checks still settling
-    taken_back: set[int] = field(default_factory=set)  # PRs, once each
-    red_since_approval: dict[int, float] = field(default_factory=dict)  # PR → first seen
     stuck: dict[int, str] = field(default_factory=dict)
     fixed: list[int] = field(default_factory=list)
     left_in_place: dict[int, str] = field(default_factory=dict)  # issue → why its worktree stayed
@@ -336,7 +332,6 @@ class _Loop:
     review_requests_failed: list[str] = field(default_factory=list)
     improver_prs: set[int] = field(default_factory=set)
     rerun: set[int] = field(default_factory=set)  # workflow runs re-run for a job never started
-    handed_over: list[int] = field(default_factory=list)  # improver PRs, once each
     waiting_since: float | None = None
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
@@ -664,7 +659,7 @@ class _Loop:
     def needs_approval(self, pr: PullRequest) -> bool:
         """An improver PR only the owner's approval can pass, not yet handed over: once approved
         and back on the pending merges, a run still red from before is waited out there."""
-        handed = pr.number in self.handed_over
+        handed = self.approvals.is_handed_over(pr.number)
         return pr.number in self.improver_prs and not handed and only_approval_fails(pr)
 
     def hand_over(self, pr: PullRequest) -> None:
@@ -674,8 +669,7 @@ class _Loop:
         reason = f"the improver's PR fails {checks}, which only your approval passes"
         self.ask_for_review((pr.number,))
         url = self.github.explain(pr.number, reason, overwrite=True)
-        self.handed_over.append(pr.number)
-        self.awaiting[pr.number] = None
+        self.approvals.hand_over(pr.number)
         self.say(f"improver PR #{pr.number} needs your approval: {reason}")
         self.notify(f"Ralph loop: improver PR #{pr.number} needs your approval: {reason}.\n{url}")
 
@@ -684,23 +678,22 @@ class _Loop:
         and no thread is open. Otherwise its issue goes back to Todo, so a resumed session
         finishes the PR."""
         taken = False
-        for pr, issue in list(self.awaiting.items()):
+        for pr, issue in self.approvals.waiting():
             if issue is None:
                 self.take_back_improver(pr)
                 continue
             if not self.github.is_open(issue):  # merged or closed by the owner meanwhile
-                del self.awaiting[pr]
+                self.approvals.drop(pr)
                 continue
             if not self.github.approved(pr):
                 continue
             state = self.github.pull_request(pr)
             if self.reruns_running(state):
                 continue
-            del self.awaiting[pr]
-            self.red_since_approval.pop(pr, None)
+            self.approvals.approved(pr)
             if (why_not := self.merge_approved(state, issue)) is None:
                 continue
-            self.taken_back.add(pr)
+            self.approvals.taken_back(pr)
             self.no_longer_asked(issue)
             self.stuck.pop(issue, None)
             self.move(issue, TODO, f"PR #{pr} was approved, but {why_not}")
@@ -714,12 +707,11 @@ class _Loop:
         """Once approved and its re-runs done, the improver PR is a pending merge again."""
         state = self.github.pull_request(pr)
         if state.merged:
-            del self.awaiting[pr]
+            self.approvals.drop(pr)
             return
         if not self.github.approved(pr) or self.reruns_running(state):
             return
-        del self.awaiting[pr]
-        self.red_since_approval.pop(pr, None)
+        self.approvals.approved(pr)
         self.wait_on(pr, None)
 
     def take_back_answered(self) -> bool:
@@ -790,7 +782,7 @@ class _Loop:
         if self.rerun_never_started(pr) or pr.checks == CHECKS_PENDING:
             return True
         if not_green(pr):
-            first = self.red_since_approval.setdefault(pr.number, self.clock())
+            first = self.approvals.red_since(pr.number, self.clock())
             return self.clock() - first < RERUN_GRACE or self.rerun_approval_runs(pr)
         return False
 
@@ -811,7 +803,7 @@ class _Loop:
             self.rerun.add(run)
             started = True
         if started:
-            self.red_since_approval[pr.number] = self.clock()
+            self.approvals.red_again(pr.number, self.clock())
         return started
 
     def merge_approved(self, pr: PullRequest, issue: int) -> str | None:
@@ -994,16 +986,12 @@ class _Loop:
 
     def wait_for_merges(self, stop: Stop) -> Stop | None:
         """`stop` once this run's PRs have merged; until then wait, as one may unblock an issue."""
-        if not self.pending and not self.awaiting and not self.asked:
+        if not self.pending and not self.approvals.any_waiting() and not self.asked:
             return stop
         if self.waiting_since is None:
             self.waiting_since = self.clock()
         if self.clock() - self.waiting_since >= MERGE_TIMEOUT:
-            # An approval wait that runs out leaves the PR with the owner, as before it was watched.
-            for pr in self.awaiting:
-                (self.unsettled if self.github.approved(pr) else self.unapproved).append(pr)
-            self.awaiting.clear()
-            told = self.unapproved + self.unsettled  # each has its own line
+            told = self.approvals.run_out(self.github.approved)
             self.unanswered += [pr for pr in self.asked if pr not in told]
             self.asked.clear()
             if not self.pending:
@@ -1015,8 +1003,7 @@ class _Loop:
 
     def work(self, issue: Issue) -> None:
         self.waiting_since = None
-        # The owner may have answered an approval wait another way and moved the issue back to Todo.
-        self.awaiting = {pr: i for pr, i in self.awaiting.items() if i != issue.number}
+        self.approvals.forget_issue(issue.number)
         self.no_longer_asked(issue.number)
         self.iterations += 1
         self.started_at[issue.number] = self.clock()
@@ -1072,8 +1059,8 @@ class _Loop:
             return
         # A stop while the approval that took it back still stands means the loop and the check
         # disagree. Once a push has dismissed that approval, the PR needs a fresh one.
-        if outcome.pr not in self.taken_back or not self.github.approved(outcome.pr):
-            self.awaiting[outcome.pr] = issue
+        if not self.approvals.was_taken_back(outcome.pr) or not self.github.approved(outcome.pr):
+            self.approvals.wait(outcome.pr, issue)
 
     def stop_message(self, headline: str | None) -> str:
         still_open = [i for i in self.github.milestone_issues(self.milestone) if i.is_open]
@@ -1118,37 +1105,14 @@ class _Loop:
                 "Your review couldn't be requested:",
                 *(f"- {r}" for r in self.review_requests_failed),
             ]
-        sessions = [n for n in self.unapproved if n not in self.handed_over]
-        if sessions:
-            prs = ", ".join(f"PR #{n}" for n in sessions)
-            lines.append(
-                f"Still without your approval: {prs}. Once you approve it, move the issue back to "
-                "Todo."
-            )
-        if improver := [n for n in self.unapproved if n in self.handed_over]:
-            prs = ", ".join(f"PR #{n}" for n in improver)
-            lines.append(
-                f"Still without your approval: {prs}, the improver's. Once you approve it, it "
-                "merges."
-            )
+        lines += self.approvals.unapproved_lines()
         if self.unanswered:
             prs = ", ".join(f"PR #{n}" for n in self.unanswered)
             lines.append(
                 f"Still without your answer: {prs}. Comment on it, and the loop's next start "
                 "resumes its session."
             )
-        if sessions := [n for n in self.unsettled if n not in self.handed_over]:
-            prs = ", ".join(f"PR #{n}" for n in sessions)
-            lines.append(
-                f"Approved, but its checks hadn't settled when the wait ran out: {prs}. Move the "
-                "issue back to Todo, and its session fixes or re-runs them."
-            )
-        if improver := [n for n in self.unsettled if n in self.handed_over]:
-            prs = ", ".join(f"PR #{n}" for n in improver)
-            lines.append(
-                f"Approved, but its checks hadn't settled when the wait ran out: {prs}, the "
-                "improver's. Once they pass, it merges."
-            )
+        lines += self.approvals.unsettled_lines()
         return "\n".join(lines + self.improver_lines())
 
     def improver_lines(self) -> list[str]:
