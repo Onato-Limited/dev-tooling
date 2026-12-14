@@ -991,7 +991,8 @@ class _Loop:
         if self.waiting_since is None:
             self.waiting_since = self.clock()
         if self.clock() - self.waiting_since >= MERGE_TIMEOUT:
-            told = self.approvals.run_out(self.github.approved)
+            approved = {pr for pr, _ in self.approvals.waiting() if self.github.approved(pr)}
+            told = self.approvals.run_out(approved)
             self.unanswered += [pr for pr in self.asked if pr not in told]
             self.asked.clear()
             if not self.pending:

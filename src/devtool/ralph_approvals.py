@@ -1,6 +1,5 @@
 """The Ralph loop's bookkeeping of PRs that wait for the owner's approval."""
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 
@@ -59,11 +58,12 @@ class Approvals:
         """A re-run started, so the PR's grace starts again."""
         self.red_at[pr] = now
 
-    def run_out(self, approved: Callable[[int], bool]) -> list[int]:
-        """The wait ran out: each PR is left with the owner, as before it was watched. The PRs
-        each have a line of their own in the stop report."""
+    def run_out(self, approved: set[int]) -> list[int]:
+        """The wait ran out: each PR is left with the owner, as before it was watched, and
+        `approved` holds those the owner approved. The PRs each have a line of their own in the
+        stop report."""
         for pr in self.awaiting:
-            (self.unsettled if approved(pr) else self.unapproved).append(pr)
+            (self.unsettled if pr in approved else self.unapproved).append(pr)
         self.awaiting.clear()
         return self.unapproved + self.unsettled
 
