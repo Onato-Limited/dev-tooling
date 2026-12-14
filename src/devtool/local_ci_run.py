@@ -26,6 +26,8 @@ from devtool import (
     secrets_report,
 )
 from devtool.local_ci import (
+    FAIL,
+    PASS,
     RESULTS_HEADING,
     TOML,
     BadToml,
@@ -43,15 +45,12 @@ from devtool.local_ci_forge import LOCAL_CI, Forge, PullRequest
 from devtool.local_ci_merge import merge_step, mergeable, moved_head
 from devtool.local_ci_review import run_review
 from devtool.merge_decision import (
-    FAILURE,
-    SUCCESS,
     UpdateBranch,
 )
 from devtool.merge_when_green import GitHubError
 
 LOGS = Path.home() / ".cache" / "devtool" / "local-ci"
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")
-PASS, FAIL = "pass", "fail"
 SIZE_DIFF = ["-c", "core.quotePath=false", "diff", "-z", "--numstat"]
 OWNERS_DIFF = ["-c", "core.quotePath=false", "diff", "-z", "--name-only", "--no-renames"]
 SHAPE_DIFF = ["-c", "core.quotePath=false", "diff", "-U0"]
@@ -289,11 +288,6 @@ def run_all(ctx: Context, steps: list, kept_in: Path) -> list[tuple[str, str]]:
     return results
 
 
-def states(results: list[tuple[str, str]]) -> dict[str, str]:
-    """Each check's result as GitHub names a check run's conclusion."""
-    return {name: SUCCESS if result == PASS else FAILURE for name, result in results}
-
-
 def results_comment(pr: PullRequest, results: list[tuple[str, str]]) -> str:
     rows = "".join(f"| {name} | {result} |\n" for name, result in results)
     # The OS, not the hostname, which often names its owner: the comment may be public.
@@ -354,7 +348,7 @@ def merge_posted(number: int, forge: Forge, sleep: Callable[[float], None] = tim
     if {name for name, _ in results} != {name for name, _ in steps}:
         print(f"{base} requires other checks than PR #{number}'s results at {pr.head[:7]} hold.")
         return run(number, forge, merge=True, sleep=sleep)
-    done = merge_step(pr, states(results), forge, base)
+    done = merge_step(pr, results, forge, base)
     return merged_or_run_again(done, pr, forge, LOGS, sleep, 0)
 
 
@@ -462,7 +456,7 @@ def run(
         return 1
     if not merge:
         return 0 if all(result == PASS for _, result in results) else 1
-    done = merge_step(pr, states(results), forge, base)
+    done = merge_step(pr, results, forge, base)
     return merged_or_run_again(done, pr, forge, logs, sleep, updates, blockers_first)
 
 

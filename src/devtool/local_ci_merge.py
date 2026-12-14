@@ -5,10 +5,17 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from devtool import main_audit, merge_when_green
-from devtool.local_ci import retro_required
+from devtool.local_ci import PASS, retro_required
 from devtool.local_ci_audit import audit_merge
 from devtool.local_ci_forge import Forge, PullRequest
-from devtool.merge_decision import UpdateBranch, Wait, merge_blockers, merge_decision
+from devtool.merge_decision import (
+    FAILURE,
+    SUCCESS,
+    UpdateBranch,
+    Wait,
+    merge_blockers,
+    merge_decision,
+)
 from devtool.merge_when_green import GitHubError
 from devtool.review_threads import QueryError
 
@@ -16,10 +23,10 @@ WAIT_STEP, WAIT_STEPS = 5, 12  # GitHub makes an update's merge commit in a few 
 
 
 def merge_green(
-    pr: PullRequest, local: dict[str, str], forge: Forge, base: str
+    pr: PullRequest, results: list[tuple[str, str]], forge: Forge, base: str
 ) -> int | UpdateBranch:
-    """Merges the PR as merge-when-green would, with `local`, each required check's state run
-    locally, in place of the check runs, which hold failures for the jobs that couldn't start."""
+    """Merges the PR as merge-when-green would, with the local results in place of the check
+    runs, which hold failures for the jobs that couldn't start."""
     seen = forge.merge_view(pr.repo, pr.number)
     if seen.head_sha != pr.head:
         print(
@@ -27,8 +34,10 @@ def merge_green(
             "ran. Run local-ci again on the new head."
         )
         return 1
+    local = {name: SUCCESS if result == PASS else FAILURE for name, result in results}
+    required = [name for name, _ in results]
     decision = merge_decision(
-        replace(seen, checks=seen.checks | local), list(local), retro_required(base)
+        replace(seen, checks=seen.checks | local), required, retro_required(base)
     )
     if isinstance(decision, Wait):
         print(f"PR #{pr.number} waits: {decision.reason}")
@@ -73,10 +82,10 @@ def mergeable(pr: PullRequest, forge: Forge, base: str) -> bool:
 
 
 def merge_step(
-    pr: PullRequest, local: dict[str, str], forge: Forge, base: str
+    pr: PullRequest, results: list[tuple[str, str]], forge: Forge, base: str
 ) -> int | UpdateBranch:
     try:
-        return merge_green(pr, local, forge, base)
+        return merge_green(pr, results, forge, base)
     except (GitHubError, QueryError) as error:
         print(
             f"PR #{pr.number}'s checks ran and their results are posted, but GitHub refused the "

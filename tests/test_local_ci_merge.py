@@ -60,7 +60,7 @@ def base(tmp_path, monkeypatch):
 def test_a_green_pr_at_the_head_its_checks_ran_on_is_merged_there_and_audited(base, capsys):
     forge = MergeForge()
 
-    assert merge_green(PR, {"build": "SUCCESS"}, forge, base) == 0
+    assert merge_green(PR, [("build", "pass")], forge, base) == 0
 
     [(repository, number, title, _, sha)] = forge.merged
     assert (repository, number, title, sha) == ("o/r", 7, "feat: a change (#7)", HEAD)
@@ -71,7 +71,7 @@ def test_a_green_pr_at_the_head_its_checks_ran_on_is_merged_there_and_audited(ba
 def test_a_pr_whose_head_moved_is_refused_naming_the_new_head(base, capsys):
     forge = MergeForge(head="f00dfeed" * 5)
 
-    assert merge_green(PR, {"build": "SUCCESS"}, forge, base) == 1
+    assert merge_green(PR, [("build", "pass")], forge, base) == 1
 
     assert (forge.merged, forge.commit_comments) == ([], [])
     assert capsys.readouterr().out == (
