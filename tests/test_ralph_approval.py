@@ -42,7 +42,7 @@ def first_waits(first_state, said=None):
     first_state(github)
     loop = a_loop(github, said)
     loop.approvals.awaiting = {50: 5, 60: 6}
-    loop.asked = {50: 5, 60: 6, 70: 7}
+    loop.answers.asked = {50: 5, 60: 6, 70: 7}
     loop.stuck = {6: "stopped for approval", 7: "other"}
     loop.approvals.red_at = {60: -RERUN_GRACE, 70: 0.0}
     return github, loop
@@ -80,7 +80,7 @@ def test_a_first_pr_still_waiting_or_done_does_not_stop_the_next_from_being_take
     assert 60 not in loop.approvals.awaiting
     assert loop.approvals.red_at == {70: 0.0}
     assert loop.stuck == {7: "other"}
-    assert loop.asked == ({70: 7} if first_state is merging else {50: 5, 70: 7})
+    assert loop.answers.asked == ({70: 7} if first_state is merging else {50: 5, 70: 7})
     assert (6, TODO) in github.moves
 
 
@@ -106,12 +106,12 @@ def test_an_improver_pr_waiting_first_does_not_stop_the_next_from_being_taken_ba
 def test_an_approved_pr_merged_by_the_loop_is_no_longer_stuck_or_asked_about():
     github = FakeGitHub([Issue(5, "In review"), Issue(7, "In review")])
     loop = a_loop(github)
-    loop.asked = {50: 5, 70: 7}
+    loop.answers.asked = {50: 5, 70: 7}
     loop.stuck = {5: "stopped for approval", 7: "other"}
 
     assert loop.merge_approved(PullRequest(number=50, checks=CHECKS_PASSED), 5) is None
 
-    assert loop.asked == {70: 7}
+    assert loop.answers.asked == {70: 7}
     assert loop.stuck == {7: "other"}
 
 

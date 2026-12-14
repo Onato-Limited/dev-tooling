@@ -67,12 +67,12 @@ def test_a_pr_with_no_owner_comment_does_not_stop_a_later_one_being_taken_back()
     github = FakeGitHub([Issue(5, "In review"), Issue(6, "In review")])
     github.owner_comments = {60: 1}
     loop = a_loop(github)
-    loop.asked = {50: 5, 60: 6}
+    loop.answers.asked = {50: 5, 60: 6}
     loop.stuck = {5: "asked", 6: "asked"}
 
     assert loop.take_back_answered() is True
 
-    assert loop.asked == {50: 5}
+    assert loop.answers.asked == {50: 5}
     assert loop.stuck == {5: "asked"}
 
 
@@ -133,13 +133,13 @@ def test_an_approved_improver_pr_is_no_longer_timed_as_red_since_its_approval():
 def test_a_merge_wait_that_runs_out_keeps_earlier_unanswered_prs_and_names_each_pending():
     loop = a_loop(FakeGitHub([]))
     loop.pending = {50: 5, 60: 6}
-    loop.asked = {70: 7}
-    loop.unanswered = [30]
+    loop.answers.asked = {70: 7}
+    loop.answers.unanswered = [30]
     loop.waiting_since = -3600.0
 
     stop = loop.wait_for_merges(Stop("milestone complete"))
 
-    assert loop.unanswered == [30, 70]
+    assert loop.answers.unanswered == [30, 70]
     assert stop == Stop("auto-merge still pending after 60 minutes: PR #50, PR #60")
 
 
