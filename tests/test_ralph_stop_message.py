@@ -28,7 +28,7 @@ def test_the_stop_message_lists_every_section_with_each_entry():
         Improvement(prs=(80,), proposals=(90,), needs_human="h1", left_in_place="w1"),
         Improvement(prs=(81,), proposals=(91,), needs_human="h2", left_in_place="w2"),
     ]
-    loop.reverted = ["PR #40 by PR #70", "PR #41 by PR #71"]
+    loop.red.reverted = ["PR #40 by PR #70", "PR #41 by PR #71"]
     loop.fixed = [8, 9]
     loop.left_in_place = {3: "dirty", 4: "busy"}
     loop.left_running = {3: "booted", 4: "in use"}

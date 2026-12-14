@@ -11,6 +11,7 @@ from devtool.gh import GitHubError
 from devtool.main_audit import LOCAL_AUDIT
 from devtool.ralph_answers import Answers
 from devtool.ralph_approvals import Approvals
+from devtool.ralph_red_main import RedMain
 
 TODO, IN_PROGRESS, IN_REVIEW, DONE = "Todo", "In progress", "In review", "Done"
 NO_STATUS = "No status"  # on the milestone, but given no status on the board
@@ -336,12 +337,7 @@ class _Loop:
     last_local_run: dict[int, tuple[str, float]] = field(default_factory=dict)  # PR → head, when
     sent_back: dict[int, str] = field(default_factory=dict)  # PR → the failed head sent back
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
-    reverts: dict[int, tuple[int, ...]] = field(default_factory=dict)  # blamed PR → fix PRs
-    fix_merged_at: dict[int, float] = field(default_factory=dict)  # fix PR → seen merged
-    still_red: set[int] = field(default_factory=set)  # fix PRs main stayed red after
-    fix_needs: list[str] = field(default_factory=list)  # why a fix-main session stopped
-    reverted: list[str] = field(default_factory=list)  # each blamed PR, its fix, its issues
-    twice: list[str] = field(default_factory=list)  # issues a second revert sent to the owner
+    red: RedMain = field(default_factory=RedMain)
     closes_checked: dict[int, str] = field(default_factory=dict)  # issue → close it was checked at
 
     def run(self) -> str:
@@ -446,7 +442,7 @@ class _Loop:
             return None  # the issue is Todo again; the next pass reads the board afresh
         self.refresh_pending()
         # With no issue left, main is still read while a merged fix's checks may be running.
-        halt = self.halt() if issue is not None or self.reverts or self.twice else None
+        halt = self.halt() if issue is not None or self.red.owes_attention() else None
         if issue is None or halt:
             if (halt is None or halt.startswith(RED_MAIN)) and self.fix_red_main():
                 return None  # its PRs need merging, and main's checks re-reading
@@ -456,7 +452,7 @@ class _Loop:
             if red and stop is not None and self.settling():
                 self.sleep(POLL_SECONDS)  # main's checks on a merged fix may still be running
                 return None
-            if self.still_red:  # name the fix main stayed red after
+            if self.red.any_still_red():  # name the fix main stayed red after
                 waited = stop != Stop(halt)
                 halt = self.halt()
                 stop = stop if waited else Stop(halt)
@@ -516,20 +512,17 @@ class _Loop:
         return replace(issue, reverted=notes[-1]) if notes else issue
 
     def halt(self) -> str | None:
-        if self.twice:
-            return "NEEDS_HUMAN: " + "; ".join(self.twice)
+        if twice := self.red.twice_halt():
+            return twice
         if self.max_iterations and self.iterations == self.max_iterations:
             return f"iteration cap ({self.max_iterations}) reached"
         return self.red_main()
 
     def red_main(self) -> str | None:
         if not (checks := self.github.red_checks()):
-            # main went green after its fixes: a later red owes them nothing.
-            self.reverts, self.fix_merged_at, self.still_red, self.fix_needs = {}, {}, set(), []
+            self.red.green()
             return None
-        stopped = self.fix_needs + [
-            f"main is still red an hour after PR #{n} merged" for n in sorted(self.still_red)
-        ]
+        stopped = self.red.why_stopped()
         return (
             f"{RED_MAIN}: {', '.join(map(str, checks))}. The loop takes no issue until main's "
             "newest push run of each required check is green: revert or fix the PR that broke "
@@ -540,12 +533,12 @@ class _Loop:
         """Whether a fix-main session ran for a PR main's red checks blame, one PR a pass. Its
         issues are reopened and back in Todo before it starts, so its revert can't leave them
         closed."""
-        unfixed = (c for c in self.github.red_checks() if c.pr and c.pr not in self.reverts)
+        unfixed = (c for c in self.github.red_checks() if c.pr and not self.red.is_fixing(c.pr))
         if (check := next(unfixed, None)) is None:
             return False
         pr = check.pr
         twice = [n for n in check.issues if self.github.revert_notes(n)]  # the owner decides
-        self.twice.extend(f"#{n} was reverted twice: `{check.name}`" for n in twice)
+        self.red.reverted_twice(tuple(twice), check.name)
         check = replace(check, issues=tuple(n for n in check.issues if n not in twice))
         for issue in check.issues:
             self.github.reopen(issue)
@@ -553,11 +546,10 @@ class _Loop:
             why = f"main's `{check.name}` failed ({check.url}) after PR #{pr} merged"
             self.github.comment(issue, f"Back in Todo: {why}, and the loop is reverting PR #{pr}.")
         fix = self.session.fix_main(check, self.update_behind_pending)
-        self.reverts[pr] = fix.prs
+        self.red.fixing(pr, fix.prs)
         if fix.needs_human or not fix.prs:
             why = fix.needs_human or "it opened no PR"
-            self.fix_needs.append(f"the fix-main session for PR #{pr} needs you: {why}")
-            self.tell(self.fix_needs[-1])
+            self.tell(self.red.needs(f"the fix-main session for PR #{pr} needs you: {why}"))
             return True
         self.waiting_since = None  # its PRs get their own hour, as a session's do
         for number in fix.prs:
@@ -571,21 +563,17 @@ class _Loop:
             said += f", and {back} {'is' if len(check.issues) == 1 else 'are'} back in Todo"
             reverted += f" ({back} back in Todo)"
         self.tell(said)
-        self.reverted.append(reverted)
+        self.red.reverted_by(reverted)
         # False would only reach the same wait for its PRs through this pass, not the next.
         return True  # pragma: no mutate
 
     def settling(self) -> bool:
         """Whether a fix PR merged within the hour, so main's checks on it may not have run;
         one main is still red an hour after goes to `still_red`."""
-        for number in (n for prs in self.reverts.values() for n in prs):
-            if number not in self.fix_merged_at and self.github.pull_request(number).merged:
-                self.fix_merged_at[number] = self.clock()
-        now = self.clock()
-        # An hour is the deadline; a poll either side of it changes nothing.
-        merged = self.fix_merged_at.items()
-        self.still_red = {n for n, at in merged if now - at >= MERGE_TIMEOUT}  # pragma: no mutate
-        return len(self.still_red) < len(self.fix_merged_at)
+        for number in self.red.unseen_fixes():
+            if self.github.pull_request(number).merged:
+                self.red.fix_merged(number, self.clock())
+        return self.red.settle(self.clock(), MERGE_TIMEOUT)
 
     def refresh_pending(self) -> None:
         if self.local_ci is not None:  # a run can merge a PR or move its head, so read after
@@ -1065,8 +1053,7 @@ class _Loop:
         no_notes = [n for n in self.opened if not self.github.pull_request(n).has_retro_notes]
         if no_notes:
             lines.append("Missing retro notes: " + ", ".join(f"PR #{n}" for n in no_notes))
-        if self.reverted:
-            lines += ["Reverted or fixed forward:", *(f"- {r}" for r in self.reverted)]
+        lines += self.red.reverted_lines()
         if self.fixed:
             moved = ", ".join(f"#{n}" for n in self.fixed)
             lines.append(f"Moved to Done (closed, but the board had not moved them): {moved}")
