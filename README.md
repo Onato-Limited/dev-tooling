@@ -209,7 +209,9 @@ bypasses a check or gate:
 Keep "Require review from Code Owners" on. The gate runs in the PR's own workflow, so a PR that
 changes that workflow can report the gate's pass itself. Until the gate's verdict comes from a run
 a PR can't change (#502), its pass doesn't replace an owner's approval. It only tells you which PRs
-the assessor found nothing in. With no `.github/owner-gate`, nothing changes.
+the assessor found nothing in. Such a PR still waits for an owner's approval, and the Ralph loop
+doesn't request it, since `codeowners` passed: GitHub's own code-owner review request is what asks
+you. With no `.github/owner-gate`, nothing changes.
 
 ### Re-running them after an approval
 
