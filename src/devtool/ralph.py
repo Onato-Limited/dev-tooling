@@ -300,6 +300,11 @@ class Stop:
     headline: str | None = None
 
 
+def joined(*reasons: str | None) -> Stop:
+    """A stop for every reason that holds, in order."""
+    return Stop("; ".join(r for r in reasons if r))
+
+
 @dataclass
 class _Loop:
     milestone: int
@@ -444,35 +449,39 @@ class _Loop:
         # With no issue left, main is still read while a merged fix's checks may be running.
         halt = self.halt() if issue is not None or self.red.owes_attention() else None
         if issue is None or halt:
-            if (halt is None or halt.startswith(RED_MAIN)) and self.fix_red_main():
-                return None  # its PRs need merging, and main's checks re-reading
-            # No more sessions, but the open PRs still need merging before the loop stops.
-            stop = self.wait_for_merges(Stop(halt))
-            red = halt is not None and halt.startswith(RED_MAIN)  # main green comes first
-            if red and stop is not None and self.settling():
-                self.sleep(POLL_SECONDS)  # main's checks on a merged fix may still be running
-                return None
-            if self.red.any_still_red():  # name the fix main stayed red after
-                waited = stop != Stop(halt)
-                halt = self.halt()
-                stop = stop if waited else Stop(halt)
-            if red and stop is not None and stop != Stop(halt):
-                return Stop(f"{halt}; {stop.headline}")
-            # main may have turned red since `halt` was read, or it wasn't read.
-            if stop is not None and not red and (found := self.red_main()):
-                if stop != Stop(halt):  # the wait ran out
-                    return Stop(f"{found}; {stop.headline}")
-                return Stop(found if halt is None else f"{halt}; {found}")
-            merged = stop == Stop(halt) and self.merged  # merged, not timed out
-            if merged and self.improves and not red:
-                self.improve()
-                return None  # its PRs need merging before the loop stops
-            return stop
+            return self.wind_down(halt)
         if self.improves and len(self.merged) >= IMPROVE_AFTER:
             self.improve()
             return None
         self.work(self.retried(issue))
         return None
+
+    def wind_down(self, halt: str | None) -> Stop | None:
+        """No issue is left, or the loop halts: main red is fixed first, then the open PRs need
+        merging before the loop stops, with every reason that holds; or, all merged, improves."""
+        red = halt is not None and halt.startswith(RED_MAIN)  # main green comes first
+        if (halt is None or red) and self.fix_red_main():
+            return None  # its PRs need merging, and main's checks re-reading
+        stop = self.wait_for_merges(Stop(halt))
+        # The wait ran out with PRs still open, rather than ending with each merged.
+        pending = stop is not None and stop != Stop(halt)
+        if red and stop is not None and self.settling():
+            self.sleep(POLL_SECONDS)  # main's checks on a merged fix may still be running
+            return None
+        if self.red.any_still_red():  # name the fix main stayed red after
+            halt = self.halt()
+            stop = stop if stop is None or pending else Stop(halt)
+        if stop is None:
+            return None
+        if red and pending:
+            return joined(halt, stop.headline)
+        # main may have turned red since `halt` was read, or it wasn't read.
+        if not red and (found := self.red_main()):
+            return joined(found, stop.headline) if pending else joined(halt, found)
+        if not pending and self.merged and self.improves and not red:
+            self.improve()
+            return None  # its PRs need merging before the loop stops
+        return stop
 
     def improve(self) -> None:
         self.waiting_since = None  # its PRs get their own hour, as a session's do
