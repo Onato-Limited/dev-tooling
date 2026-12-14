@@ -6,7 +6,8 @@ from test_ralph_loop import loop, pending_run
 from test_ralph_loop_answer import stuck_on
 
 from devtool.brief import NOTHING_YET
-from devtool.ralph import ATTENDED, IN_REVIEW, TODO, GitHubError, Issue
+from devtool.gh import GitHubError
+from devtool.ralph import ATTENDED, IN_REVIEW, TODO, Issue
 
 
 def waiting_from_before(comment=None):

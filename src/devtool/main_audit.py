@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
+from devtool.gh import GitHubError
 from devtool.local_ci import posted_rows, slug_in
 from devtool.merge_decision import GREEN
-from devtool.merge_when_green import GitHubError, Rest, check_runs, gh_rest, newest_states
+from devtool.merge_when_green import Rest, check_runs, gh_rest, newest_states
 from devtool.required_checks import parse_required
 
 

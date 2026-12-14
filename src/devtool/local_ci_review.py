@@ -10,8 +10,8 @@ import tempfile
 from pathlib import Path
 
 from devtool import review_comment, review_prompt, review_verdict
+from devtool.gh import GitHubError
 from devtool.local_ci import app_slug
-from devtool.merge_when_green import GitHubError
 
 
 class OffTheDiff(GitHubError):

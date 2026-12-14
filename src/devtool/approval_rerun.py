@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 from typing import TextIO
 
-from devtool.merge_when_green import GitHubError, Rest, gh_rest
+from devtool.gh import GitHubError
+from devtool.merge_when_green import Rest, gh_rest
 
 # The two checks an approving review passes, as a called workflow's jobs. Where main is
 # protected, their failed run from before the approval keeps blocking the merge until re-run.

@@ -11,8 +11,9 @@ from datetime import datetime
 import pytest
 from ralph_fakes import FakeGitHub, FakeSession
 
-from devtool import cli, local_ci_run, merge_when_green, ralph_command
-from devtool.ralph import TODO, GitHubError, Issue, Outcome, PullRequest
+from devtool import cli, local_ci_run, ralph_command
+from devtool.gh import GitHubError
+from devtool.ralph import TODO, Issue, Outcome, PullRequest
 from devtool.ralph_command import NoDevices, Parts, assemble, branch_prefix, main, progress
 from devtool.ralph_config import Config, ConfigError
 from devtool.ralph_session import Bot
@@ -453,7 +454,6 @@ def test_the_runner_runs_local_ci_merge_or_only_its_merge_step(tmp_path, monkeyp
     "error",
     [
         GitHubError("HTTP 502"),
-        merge_when_green.GitHubError("HTTP 502"),
         QueryError("HTTP 502"),
         TokenError("HTTP 502"),
         ConfigError("HTTP 502"),
@@ -508,7 +508,6 @@ def test_the_local_audit_runs_local_ci_audit_and_says_if_it_posted(
     "error",
     [
         GitHubError("HTTP 502"),
-        merge_when_green.GitHubError("HTTP 502"),
         QueryError("HTTP 502"),
         TokenError("HTTP 502"),
         ConfigError("HTTP 502"),

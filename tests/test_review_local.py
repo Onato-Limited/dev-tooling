@@ -9,7 +9,7 @@ import pytest
 
 from devtool import review_local
 from devtool.cli import main as cli
-from devtool.ralph import GitHubError
+from devtool.gh import GitHubError
 
 WORKFLOW = (
     "on: [pull_request]\njobs:\n  policy:\n"

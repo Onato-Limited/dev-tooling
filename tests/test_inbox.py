@@ -1,7 +1,7 @@
 import pytest
 
+from devtool.gh import GitHubError
 from devtool.inbox import Check, Inbox, Listed, Pull, Response
-from devtool.ralph import GitHubError
 
 BRIEF = """<!-- devtool:brief -->
 ## Why this needs you

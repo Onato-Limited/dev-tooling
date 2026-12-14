@@ -2,13 +2,13 @@ import json
 
 import pytest
 
+from devtool.gh import GitHubError
 from devtool.local_ci_forge import PullRequest as LocalPullRequest
 from devtool.local_ci_run import results_comment
 from devtool.ralph import (
     CHECKS_FAILED,
     CHECKS_PASSED,
     CHECKS_PENDING,
-    GitHubError,
     Issue,
     PullRequest,
     RedCheck,

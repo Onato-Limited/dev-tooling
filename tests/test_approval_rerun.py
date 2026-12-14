@@ -3,7 +3,7 @@ import json
 import pytest
 
 from devtool.approval_rerun import main
-from devtool.merge_when_green import GitHubError
+from devtool.gh import GitHubError
 
 HEAD = "abc1234"
 DENIED = "HTTP 403: Resource not accessible by integration"
