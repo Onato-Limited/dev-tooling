@@ -4,8 +4,8 @@ import re
 
 import pytest
 
+from devtool.gh import GitHubError
 from devtool.main_audit import main
-from devtool.merge_when_green import GitHubError
 
 RUN_URL = "https://github.com/o/r/actions/runs/99"
 

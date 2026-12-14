@@ -6,8 +6,9 @@ import sys
 from pathlib import Path
 from typing import TextIO
 
+from devtool.gh import GitHubError
 from devtool.main_audit import Wording, raise_alarm
-from devtool.merge_when_green import GitHubError, Rest, gh_rest
+from devtool.merge_when_green import Rest, gh_rest
 
 RED = ("failure", "timed_out")
 # A PR's run reports its head branch, which can be called main, even in this repo.

@@ -2,8 +2,8 @@ import json
 
 import pytest
 
+from devtool.gh import GitHubError
 from devtool.main_alarm import main
-from devtool.merge_when_green import GitHubError
 
 RUN = "https://github.com/o/r/actions/runs/42"
 

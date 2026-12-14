@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from devtool import local_ci_run, review_prompt
+from devtool.gh import GitHubError
 from devtool.local_ci_forge import PullRequest
 from devtool.local_ci_review import OffTheDiff, post_inline
 from devtool.local_ci_run import (
@@ -26,7 +27,6 @@ from devtool.local_ci_run import (
     run,
 )
 from devtool.merge_decision import PullRequest as MergeView
-from devtool.merge_when_green import GitHubError
 from devtool.review_threads import QueryError
 
 PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"

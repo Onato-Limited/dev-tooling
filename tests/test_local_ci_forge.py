@@ -5,9 +5,9 @@ import subprocess
 import pytest
 
 from devtool import local_ci_forge
+from devtool.gh import GitHubError
 from devtool.local_ci_forge import GhForge, PullRequest
 from devtool.local_ci_review import OffTheDiff
-from devtool.merge_when_green import GitHubError
 
 
 class FakeGh:

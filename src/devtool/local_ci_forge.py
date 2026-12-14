@@ -12,10 +12,10 @@ from pathlib import Path
 from typing import Protocol
 
 from devtool import gh, main_audit, merge_when_green, pr_create, required_checks, review_threads
+from devtool.gh import GitHubError
 from devtool.local_ci import posted_rows
 from devtool.local_ci_review import OffTheDiff
 from devtool.merge_decision import PullRequest as MergeView
-from devtool.merge_when_green import GitHubError
 from devtool.ralph_config import ConfigError
 from devtool.ralph_token import TokenError
 

@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from devtool.ralph import GitHubError, branch_name
+from devtool.gh import GitHubError
+from devtool.ralph import branch_name
 from devtool.ralph_session import Bot
 from devtool.ralph_wiring import CommandDevices, DevicesError, approver, bot, notifier
 

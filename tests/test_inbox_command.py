@@ -6,9 +6,9 @@ import pytest
 from test_ralph_github import FakeGh
 
 from devtool import inbox_command
+from devtool.gh import GitHubError
 from devtool.inbox import Check, Listed, Pull, Response
 from devtool.inbox_command import GhGitHub, handler, server
-from devtool.ralph import GitHubError
 
 BRIEF = "<!-- devtool:brief -->\n## Why this needs you\nNothing yet.\n"
 URL = "https://github.com/owner/repo/pull/40"

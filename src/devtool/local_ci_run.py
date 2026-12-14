@@ -25,6 +25,7 @@ from devtool import (
     review_threads,
     secrets_report,
 )
+from devtool.gh import GitHubError
 from devtool.local_ci import (
     FAIL,
     PASS,
@@ -47,7 +48,6 @@ from devtool.local_ci_review import run_review
 from devtool.merge_decision import (
     UpdateBranch,
 )
-from devtool.merge_when_green import GitHubError
 
 LOGS = Path.home() / ".cache" / "devtool" / "local-ci"
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")

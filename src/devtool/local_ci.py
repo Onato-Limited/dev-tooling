@@ -14,7 +14,7 @@ from typing import TextIO
 import yaml
 
 from devtool import review_models
-from devtool.merge_when_green import GitHubError
+from devtool.gh import GitHubError
 from devtool.required_checks import (
     EXPRESSION,
     find,

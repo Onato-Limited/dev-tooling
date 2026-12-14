@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from devtool import main_audit, merge_when_green
+from devtool.gh import GitHubError
 from devtool.local_ci import PASS, retro_required
 from devtool.local_ci_audit import audit_merge
 from devtool.local_ci_forge import Forge, PullRequest
@@ -16,7 +17,6 @@ from devtool.merge_decision import (
     merge_blockers,
     merge_decision,
 )
-from devtool.merge_when_green import GitHubError
 from devtool.review_threads import QueryError
 
 WAIT_STEP, WAIT_STEPS = 5, 12  # GitHub makes an update's merge commit in a few seconds

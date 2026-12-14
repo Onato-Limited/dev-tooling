@@ -3,7 +3,8 @@ import subprocess
 
 import pytest
 
-from devtool.merge_when_green import GitHubError, gh_rest, main
+from devtool.gh import GitHubError
+from devtool.merge_when_green import gh_rest, main
 from devtool.review_threads import QueryError
 
 
