@@ -56,6 +56,8 @@ def test_main_going_green_forgets_its_fixes_but_not_what_was_reverted_or_sent_to
 
     assert (red.is_fixing(50), red.any_still_red(), red.why_stopped()) == (False, False, [])
     assert list(red.unseen_fixes()) == []
+    assert red.settle(7200.0, 3600) is False
+    assert not red.any_still_red()
     assert red.twice_halt() == "NEEDS_HUMAN: #3 was reverted twice: `ci / test`"
     assert red.reverted_lines() == ["Reverted or fixed forward:", "- PR #50 by PR #60"]
 

@@ -60,9 +60,8 @@ class RedMain:
     def settle(self, now: float, timeout: float) -> bool:
         """Whether a fix PR merged within `timeout`, so main's checks on it may not have run;
         one main is still red `timeout` after goes to `still_red`."""
-        # The timeout is the deadline; a poll either side of it changes nothing.
         merged = self.fix_merged_at.items()
-        self.still_red = {n for n, at in merged if now - at >= timeout}  # pragma: no mutate
+        self.still_red = {n for n, at in merged if now - at >= timeout}
         return len(self.still_red) < len(self.fix_merged_at)
 
     def any_still_red(self) -> bool:
