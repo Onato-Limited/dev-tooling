@@ -3,10 +3,10 @@
 from dataclasses import replace
 
 from devtool.brief import NOTHING_YET
+from devtool.gh import GitHubError
 from devtool.ralph import (
     REQUIRED_WORKFLOWS,
     REVERT_NOTE,
-    GitHubError,
     Improvement,
     PullRequest,
 )
