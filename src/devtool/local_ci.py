@@ -27,6 +27,7 @@ from devtool.required_checks import (
 # The heading of the results comment local-ci posts on a PR; the Ralph loop's local mode
 # reads the app's comments under it.
 RESULTS_HEADING = "## Checks run locally"
+PASS, FAIL = "pass", "fail"  # a check's result, run locally
 
 DEV_TOOLING = re.compile(r"^Onato-Limited/dev-tooling/\.github/workflows/([\w.-]+)@(.+)$")
 TOML = ".github/local-ci.toml"
