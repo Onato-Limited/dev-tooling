@@ -454,7 +454,6 @@ def test_the_runner_runs_local_ci_merge_or_only_its_merge_step(tmp_path, monkeyp
     "error",
     [
         GitHubError("HTTP 502"),
-        GitHubError("HTTP 502"),
         QueryError("HTTP 502"),
         TokenError("HTTP 502"),
         ConfigError("HTTP 502"),
@@ -508,7 +507,6 @@ def test_the_local_audit_runs_local_ci_audit_and_says_if_it_posted(
 @pytest.mark.parametrize(
     "error",
     [
-        GitHubError("HTTP 502"),
         GitHubError("HTTP 502"),
         QueryError("HTTP 502"),
         TokenError("HTTP 502"),
