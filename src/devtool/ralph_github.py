@@ -6,7 +6,7 @@ from collections.abc import Iterator
 
 from devtool import brief, main_audit
 from devtool.gates import approved_by, approved_by_review, load_patterns
-from devtool.gh import GitHubError, Run
+from devtool.gh import PASSING, GitHubError, Run
 from devtool.local_ci import RESULTS_HEADING
 from devtool.merge_decision import FAILURE, GREEN, RETRO_HEADING, SUCCESS
 from devtool.merge_decision import LABEL as MERGE_WHEN_GREEN
@@ -19,6 +19,7 @@ from devtool.ralph import (
     Issue,
     PullRequest,
     RedCheck,
+    Unreadable,
     branch_name,
     is_approval_check,
 )
@@ -262,7 +263,14 @@ class GitHubAdapter:
         )
 
     def pull_request(self, number: int) -> PullRequest:
-        data = self._graphql(PULL_REQUEST_QUERY, owner=self.owner, repo=self.repo, number=number)
+        try:
+            data = self._graphql(
+                PULL_REQUEST_QUERY, owner=self.owner, repo=self.repo, number=number
+            )
+        except GitHubError as error:
+            if PASSING.search(error.said):  # still failing after the runner's retries
+                raise Unreadable(number, error) from error
+            raise
         pr = data["repository"]["pullRequest"]
         commits = [check_runs(node["commit"]) for node in pr["commits"]["nodes"]]
         local = self.local_runs(pr["comments"]["nodes"])

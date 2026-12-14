@@ -12,6 +12,7 @@ from devtool.ralph import (
     Issue,
     PullRequest,
     RedCheck,
+    Unreadable,
 )
 from devtool.ralph_github import (
     MILESTONE_QUERY,
@@ -341,6 +342,27 @@ def test_pull_request_names_its_branch():
 
     assert adapter(gh).pull_request(54).branch == "someone/54-ralph"
     assert "headRefName" in sent_query(gh.calls[0])
+
+
+def test_a_pull_request_github_keeps_failing_to_read_is_unreadable():
+    gave_up = GitHubError(
+        "gh api graphql: HTTP 502: Bad Gateway (gave up after 5 retries)", "HTTP 502: Bad Gateway"
+    )
+
+    with pytest.raises(Unreadable) as raised:
+        adapter(FakeGh(gave_up)).pull_request(54)
+
+    assert (raised.value.pr, str(raised.value)) == (54, str(gave_up))
+    assert raised.value.said == "HTTP 502: Bad Gateway"
+
+
+def test_a_pull_request_refused_for_any_other_reason_is_a_plain_github_error():
+    refused = GitHubError("gh api graphql: HTTP 401: Bad credentials", "HTTP 401: Bad credentials")
+
+    with pytest.raises(GitHubError) as raised:
+        adapter(FakeGh(refused)).pull_request(54)
+
+    assert raised.value is refused
 
 
 @pytest.mark.parametrize(
