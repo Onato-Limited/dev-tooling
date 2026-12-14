@@ -248,7 +248,7 @@ def test_gh_fetch_asks_the_contents_api_for_the_raw_file_at_the_ref():
             "repos/some-org/tools/contents/.github/workflows/pr-policy.yml?ref=v1",
         ]
     ]
-    assert gh.options == [OPTIONS]
+    assert (gh.options, gh.envs) == ([OPTIONS], [None])
 
 
 def test_gh_fetch_raises_fetch_error_with_what_gh_said_when_it_fails():

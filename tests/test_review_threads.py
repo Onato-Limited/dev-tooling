@@ -217,7 +217,7 @@ def test_gh_graphql_sends_the_query_and_typed_variables_and_returns_the_data():
         ["gh", "api", "graphql", "-f", "query=query Q", "-f", "owner=o", "-F", "number=12"]
         + ["-f", "after=c1"]
     ]
-    assert gh.options == [OPTIONS]
+    assert (gh.options, gh.envs) == ([OPTIONS], [None])
 
 
 def test_gh_graphql_leaves_out_a_variable_that_is_none():

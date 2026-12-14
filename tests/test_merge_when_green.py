@@ -339,7 +339,7 @@ def test_gh_rest_sends_the_method_path_and_fields_and_returns_the_json():
     assert gh.calls == [
         ["gh", "api", "-X", "PUT", "repos/o/r/pulls/1/merge", "-f", "sha=abc", "-f", "n=2"]
     ]
-    assert gh.options == [OPTIONS]
+    assert (gh.options, gh.envs) == ([OPTIONS], [None])
 
 
 def test_gh_rest_raises_with_what_gh_said_when_it_fails():

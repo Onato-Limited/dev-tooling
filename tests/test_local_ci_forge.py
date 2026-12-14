@@ -3,7 +3,7 @@ import json
 import subprocess
 
 import pytest
-from gh_fakes import FakeGh
+from gh_fakes import OPTIONS, FakeGh
 
 from devtool import local_ci_forge
 from devtool.gh import GitHubError
@@ -33,7 +33,7 @@ def test_ghforge_reads_the_pr_its_repository_and_who_is_running_it_through_gh():
         ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
         ["gh", "api", "user", "-q", ".login"],
     ]
-    assert gh.options == [{"input": None, "capture_output": True, "text": True}] * 3
+    assert gh.options == [OPTIONS] * 3
 
 
 class FlakyGh(FakeGh):

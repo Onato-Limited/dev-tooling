@@ -121,6 +121,7 @@ def test_the_runner_sends_stdin_to_gh_and_returns_its_output():
     assert output == "ok\n"
     assert process.calls == [["gh", "issue", "comment", "7"]]
     assert process.options == [OPTIONS | {"input": "body"}]
+    assert process.envs == [None]
 
 
 def test_the_runner_raises_the_command_and_its_error_when_gh_fails():
