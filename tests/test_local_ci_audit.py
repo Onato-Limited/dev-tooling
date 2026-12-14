@@ -40,8 +40,10 @@ def test_a_merge_with_a_failed_check_names_it_and_posts_no_audit(capsys):
 
     assert audit_merge(PR, {"build": "SUCCESS", "lint": "FAILURE"}, forge, SHA) == 1
 
-    [(repository, alarm)] = forge.alarms
-    assert (repository, forge.commit_comments) == ("o/r", [])
-    assert f"({SHA}): #7 merged with lint (failure)." in alarm
-    assert "Run: devtool local-ci --merge of PR #7" in alarm
-    assert capsys.readouterr().out.startswith("PR #7: the audit run locally found:\n")
+    alarm = (
+        f"- **PRs merge only with every required check green** ({SHA}): #7 merged with lint "
+        "(failure). Fix what those checks found in a new PR, and wait for green before merging."
+        "\n\nRun: devtool local-ci --merge of PR #7\n"
+    )
+    assert (forge.alarms, forge.commit_comments) == ([("o/r", alarm)], [])
+    assert capsys.readouterr().out == f"PR #7: the audit run locally found:\n{alarm}\n"
