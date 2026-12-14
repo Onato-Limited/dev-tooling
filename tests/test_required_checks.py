@@ -252,7 +252,7 @@ def test_gh_fetch_asks_the_contents_api_for_the_raw_file_at_the_ref():
                 "Accept: application/vnd.github.raw",
                 "repos/some-org/tools/contents/.github/workflows/pr-policy.yml?ref=v1",
             ],
-            {"capture_output": True, "text": True},
+            {"input": None, "capture_output": True, "text": True},
         )
     ]
 

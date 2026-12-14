@@ -232,7 +232,7 @@ def test_gh_graphql_sends_the_query_and_typed_variables_and_returns_the_data():
                 "-f",
                 "after=c1",
             ],
-            {"capture_output": True, "text": True},
+            {"input": None, "capture_output": True, "text": True},
         )
     ]
 

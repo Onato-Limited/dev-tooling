@@ -99,6 +99,22 @@ def test_ghforge_fetches_files_and_queries_through_gh():
     assert "query={viewer{login}}" in gh.calls[1]
 
 
+@pytest.mark.parametrize(
+    ("read", "expected"),
+    [
+        (lambda forge: forge.fetch("o/r", ".github/workflows/x.yml", "v2"), "on: push\n"),
+        (lambda forge: forge.query("{viewer{login}}", {}), {"viewer": {"login": "o"}}),
+    ],
+    ids=["fetch", "query"],
+)
+def test_ghforge_reads_a_file_or_a_query_again_after_github_fails_with_a_5xx(read, expected):
+    gh = FlakyGh({"api -H": "on: push\n", "api graphql": '{"data": {"viewer": {"login": "o"}}}'})
+    sleeps = []
+
+    assert read(GhForge(run=gh, sleep=sleeps.append)) == expected
+    assert (len(gh.calls), sleeps) == (2, [30])
+
+
 def test_ghforge_reads_every_page_of_the_prs_reviews():
     # `--paginate --jq '.[]'` prints one review per line, across pages.
     # gh's encoder leaves U+2028 raw inside a string, where only "\n" ends a review.

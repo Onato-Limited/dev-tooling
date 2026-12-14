@@ -1,13 +1,13 @@
 """Merge each open PR labelled merge-when-green once it is green, or update its branch."""
 
 import argparse
-import json
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
+from devtool import gh
 from devtool.gh import GitHubError
 from devtool.merge_decision import LABEL, PullRequest, UpdateBranch, Wait, merge_decision
 from devtool.required_checks import parse_required
@@ -45,14 +45,10 @@ Rest = Callable[..., dict]
 
 def gh_rest(method: str, path: str, fields: dict | None = None, run=subprocess.run) -> dict:
     """A REST call through `gh` and its GH_TOKEN."""
-    args = ["gh", "api", "-X", method, path]
-    for key, value in (fields or {}).items():
-        # -f sends the value raw; -F would read a body starting with @ as a file name.
-        args += ["-f", f"{key}={value}"]
-    result = run(args, capture_output=True, text=True)
-    if result.returncode != 0:
-        raise GitHubError(result.stderr.strip())
-    return json.loads(result.stdout)
+    try:
+        return gh.rest(gh.runner(run), method, path, fields)
+    except GitHubError as error:
+        raise GitHubError(error.said, error.said) from error
 
 
 def check_runs(repo: str, sha: str, rest: Rest) -> list[dict]:

@@ -1,13 +1,14 @@
 """Fail while a PR has a review thread that blocks it, listing each one."""
 
 import argparse
-import json
 import re
 import subprocess
 import sys
 from collections.abc import Callable
 from datetime import datetime
 from typing import TextIO
+
+from devtool import gh
 
 QUERY = """
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -56,18 +57,13 @@ class QueryError(Exception):
     """GitHub's GraphQL API couldn't be read; the message is what `gh` said."""
 
 
-def gh_graphql(query: str, variables: dict, run=subprocess.run) -> dict:
-    """The `data` of a GraphQL query, through `gh` and its GH_TOKEN."""
-    args = ["gh", "api", "graphql", "-f", f"query={query}"]
-    for key, value in variables.items():
-        if value is not None:
-            # -F sends a number as a number; -f keeps a string, such as a cursor, a string.
-            flag = "-F" if isinstance(value, int) else "-f"
-            args += [flag, f"{key}={value}"]
-    result = run(args, capture_output=True, text=True)
-    if result.returncode != 0:
-        raise QueryError(result.stderr.strip())
-    return json.loads(result.stdout)["data"]
+def gh_graphql(query: str, variables: dict, run=subprocess.run, sleep=None) -> dict:
+    """The `data` of a GraphQL query, through `gh` and its GH_TOKEN. With `sleep`, a 5xx is
+    tried again."""
+    try:
+        return gh.graphql(gh.runner(run, sleep), query, variables)
+    except gh.GitHubError as error:
+        raise QueryError(error.said) from error
 
 
 def threads(repo: str, pr: int, query: Query) -> list[dict]:

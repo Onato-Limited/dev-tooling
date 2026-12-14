@@ -111,10 +111,10 @@ class GhForge:
         return self._gh(["api", "user", "-q", ".login"]).strip()
 
     def fetch(self, repository: str, path: str, ref: str) -> str:
-        return required_checks.gh_fetch(repository, path, ref, run=self.run)
+        return required_checks.gh_fetch(repository, path, ref, self.run, self.sleep)
 
     def query(self, text: str, variables: dict) -> dict:
-        return review_threads.gh_graphql(text, variables, run=self.run)
+        return review_threads.gh_graphql(text, variables, self.run, self.sleep)
 
     def reviews(self, repository: str, number: int) -> list[dict]:
         return gh.paginate(self._gh, f"repos/{repository}/pulls/{number}/reviews")
