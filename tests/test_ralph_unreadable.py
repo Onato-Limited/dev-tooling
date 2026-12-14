@@ -111,7 +111,7 @@ def test_a_pr_read_again_after_it_was_set_aside_stops_the_loop_with_its_reason()
     assert stop.startswith(f"Ralph loop stopped: {REASON}.\n")
 
 
-def test_a_pr_read_again_after_it_was_set_aside_stops_the_loop():
+def test_a_pr_set_aside_twice_is_told_once_and_gives_the_stop():
     waiting, error, said, notes = unreadable_pending()
     waiting.set_aside(error)
 
@@ -119,7 +119,7 @@ def test_a_pr_read_again_after_it_was_set_aside_stops_the_loop():
     assert (said, notes) == ([REASON], [f"Ralph loop: {REASON}."])  # told once
 
 
-def test_a_session_whose_pr_was_set_aside_before_stops_the_loop():
+def test_a_session_whose_pr_was_set_aside_before_ends_its_pass_with_the_error():
     github = FakeGitHub([Issue(7, TODO)])
     github.unreadable = {40}
     working = a_loop(github)
