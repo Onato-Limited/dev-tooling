@@ -117,10 +117,10 @@ def test_working_an_issue_drops_only_its_own_approval_and_answer_waits():
     github = FakeGitHub([Issue(5, TODO), Issue(6, "In review")])
     loop = a_loop(github)
     loop.session = FakeSession(github, {5: merged_run(52)})
-    loop.awaiting = {50: 5, 60: 6}
+    loop.approvals.awaiting = {50: 5, 60: 6}
     loop.asked = {51: 5, 61: 6}
 
     loop.work(Issue(5, TODO))
 
-    assert loop.awaiting == {60: 6}
+    assert loop.approvals.awaiting == {60: 6}
     assert loop.asked == {61: 6}

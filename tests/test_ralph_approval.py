@@ -41,10 +41,10 @@ def first_waits(first_state, said=None):
     github.reviewed = {60}
     first_state(github)
     loop = a_loop(github, said)
-    loop.awaiting = {50: 5, 60: 6}
+    loop.approvals.awaiting = {50: 5, 60: 6}
     loop.asked = {50: 5, 60: 6, 70: 7}
     loop.stuck = {6: "stopped for approval", 7: "other"}
-    loop.red_since_approval = {60: -RERUN_GRACE, 70: 0.0}
+    loop.approvals.red_at = {60: -RERUN_GRACE, 70: 0.0}
     return github, loop
 
 
@@ -77,8 +77,8 @@ def test_a_first_pr_still_waiting_or_done_does_not_stop_the_next_from_being_take
     assert loop.take_back_approved() is True
     assert "#6 → Todo (PR #60 was approved, but ci / test failed)" in said
 
-    assert 60 not in loop.awaiting
-    assert loop.red_since_approval == {70: 0.0}
+    assert 60 not in loop.approvals.awaiting
+    assert loop.approvals.red_at == {70: 0.0}
     assert loop.stuck == {7: "other"}
     assert loop.asked == ({70: 7} if first_state is merging else {50: 5, 70: 7})
     assert (6, TODO) in github.moves
@@ -95,11 +95,11 @@ def test_an_approved_pr_never_stuck_is_taken_back_all_the_same():
 def test_an_improver_pr_waiting_first_does_not_stop_the_next_from_being_taken_back():
     github, loop = first_waits(unapproved)
     github.prs[40] = PullRequest(number=40, checks=CHECKS_PENDING)
-    loop.awaiting = {40: None, 60: 6}
+    loop.approvals.awaiting = {40: None, 60: 6}
 
     loop.take_back_approved()
 
-    assert loop.awaiting == {40: None}
+    assert loop.approvals.awaiting == {40: None}
     assert (6, TODO) in github.moves
 
 
@@ -156,16 +156,16 @@ def test_an_approved_pr_red_only_from_before_its_approval_is_re_run_by_the_loop_
     )
     github.reviewed = {60}
     loop = a_loop(github)
-    loop.awaiting = {60: 6}
-    loop.red_since_approval = {60: -RERUN_GRACE}
+    loop.approvals.awaiting = {60: 6}
+    loop.approvals.red_at = {60: -RERUN_GRACE}
 
     assert loop.take_back_approved() is False
     assert github.reran == [901]
-    assert loop.awaiting == {60: 6}
+    assert loop.approvals.awaiting == {60: 6}
 
     github.prs[60] = PullRequest(number=60, checks=CHECKS_PASSED)
     loop.take_back_approved()
 
-    assert loop.awaiting == {}
+    assert loop.approvals.awaiting == {}
     assert loop.pending == {60: 6}
     assert (6, TODO) not in github.moves

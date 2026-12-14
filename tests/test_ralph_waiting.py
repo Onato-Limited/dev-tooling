@@ -100,7 +100,7 @@ def test_a_red_pr_is_waited_on_from_its_first_red_pass_until_the_grace_runs_out(
     red = PullRequest(number=50, checks=CHECKS_FAILED)
 
     assert loop.reruns_running(red) is True
-    assert loop.red_since_approval == {50: 100.0}
+    assert loop.approvals.red_at == {50: 100.0}
     loop.clock.now = 100.0 + RERUN_GRACE
     assert loop.reruns_running(red) is False
 
@@ -122,12 +122,12 @@ def test_an_approved_improver_pr_is_no_longer_timed_as_red_since_its_approval():
     github.prs[40] = PullRequest(number=40, checks=CHECKS_PASSED)
     github.reviewed = {40}
     loop = a_loop(github)
-    loop.awaiting = {40: None}
-    loop.red_since_approval = {40: 0.0, 70: 0.0}
+    loop.approvals.awaiting = {40: None}
+    loop.approvals.red_at = {40: 0.0, 70: 0.0}
 
     loop.take_back_improver(40)
 
-    assert loop.red_since_approval == {70: 0.0}
+    assert loop.approvals.red_at == {70: 0.0}
 
 
 def test_a_merge_wait_that_runs_out_keeps_earlier_unanswered_prs_and_names_each_pending():
@@ -151,7 +151,7 @@ def test_after_the_grace_the_loop_re_runs_the_runs_only_the_approval_passes_and_
     said = []
     loop = a_loop(github, said)
     loop.clock.now = 100.0 + RERUN_GRACE
-    loop.red_since_approval = {50: 100.0}
+    loop.approvals.red_at = {50: 100.0}
     red = PullRequest(
         number=50, checks=CHECKS_FAILED, failed_checks=SIZE_RED, approval_runs=(901, 902)
     )
@@ -160,7 +160,7 @@ def test_after_the_grace_the_loop_re_runs_the_runs_only_the_approval_passes_and_
 
     assert github.reran == [901, 902]
     assert loop.rerun == {901, 902}
-    assert loop.red_since_approval == {50: 100.0 + RERUN_GRACE}
+    assert loop.approvals.red_at == {50: 100.0 + RERUN_GRACE}
     assert "PR #50: re-running run 901, which failed before your approval" in said
 
 
@@ -168,7 +168,7 @@ def test_runs_only_the_approval_passes_are_re_run_once():
     github = FakeGitHub([])
     loop = a_loop(github)
     loop.clock.now = 100.0 + RERUN_GRACE
-    loop.red_since_approval = {50: 100.0}
+    loop.approvals.red_at = {50: 100.0}
     loop.rerun = {901}
     red = PullRequest(number=50, checks=CHECKS_FAILED, failed_checks=SIZE_RED, approval_runs=(901,))
 
@@ -185,22 +185,22 @@ def test_a_re_run_github_refuses_falls_back_to_a_resumed_session():
     github.reviewed = {50}
     said = []
     loop = a_loop(github, said)
-    loop.awaiting = {50: 5}
+    loop.approvals.awaiting = {50: 5}
     loop.clock.now = 100.0 + RERUN_GRACE
-    loop.red_since_approval = {50: 100.0}
+    loop.approvals.red_at = {50: 100.0}
 
     assert loop.take_back_approved() is True
 
     assert "PR #50: run 901 can't be re-run: the app has no Actions permission" in said
     assert (5, TODO) in github.moves
-    assert loop.awaiting == {}
+    assert loop.approvals.awaiting == {}
 
 
 def test_any_other_red_check_falls_back_with_no_re_run():
     github = FakeGitHub([])
     loop = a_loop(github)
     loop.clock.now = 100.0 + RERUN_GRACE
-    loop.red_since_approval = {50: 100.0}
+    loop.approvals.red_at = {50: 100.0}
     red = PullRequest(
         number=50,
         checks=CHECKS_FAILED,
@@ -217,7 +217,7 @@ def test_a_run_only_the_approval_passes_github_refuses_doesnt_stop_the_next_bein
     github.rerun_refusals = ["its other jobs still run"]
     loop = a_loop(github)
     loop.clock.now = 100.0 + RERUN_GRACE
-    loop.red_since_approval = {50: 100.0}
+    loop.approvals.red_at = {50: 100.0}
     red = PullRequest(
         number=50, checks=CHECKS_FAILED, failed_checks=SIZE_RED, approval_runs=(901, 902)
     )
