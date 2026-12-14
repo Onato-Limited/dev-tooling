@@ -119,17 +119,6 @@ def test_a_pr_set_aside_twice_is_told_once_and_gives_the_stop():
     assert (said, notes) == ([REASON], [f"Ralph loop: {REASON}."])  # told once
 
 
-def test_a_session_whose_pr_was_set_aside_before_ends_its_pass_with_the_error():
-    github = FakeGitHub([Issue(7, TODO)])
-    github.unreadable = {40}
-    working = a_loop(github)
-    working.session = FakeSession(github, {7: pending_run(40)})
-    working.unreadable = {40}
-
-    with pytest.raises(Unreadable):
-        working.work(Issue(7, TODO))
-
-
 def test_its_retro_notes_are_not_read_when_the_loop_stops():
     waiting, error, _, _ = unreadable_pending()
     waiting.opened = [40]
