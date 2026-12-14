@@ -11,6 +11,7 @@ from devtool.gh import GitHubError
 from devtool.main_audit import LOCAL_AUDIT
 from devtool.ralph_answers import Answers
 from devtool.ralph_approvals import Approvals
+from devtool.ralph_local_runs import LocalRuns
 from devtool.ralph_red_main import RedMain
 
 TODO, IN_PROGRESS, IN_REVIEW, DONE = "Todo", "In progress", "In review", "Done"
@@ -334,8 +335,7 @@ class _Loop:
     local_ci: Callable[[int, bool], None] | None = None
     # `local-ci --audit` on a commit of main, in-process. None outside local mode.
     local_audit: Callable[[str], bool] | None = None  # True if it posted the audit
-    last_local_run: dict[int, tuple[str, float]] = field(default_factory=dict)  # PR → head, when
-    sent_back: dict[int, str] = field(default_factory=dict)  # PR → the failed head sent back
+    local_runs: LocalRuns = field(default_factory=LocalRuns)
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
     red: RedMain = field(default_factory=RedMain)
     closes_checked: dict[int, str] = field(default_factory=dict)  # issue → close it was checked at
@@ -602,18 +602,14 @@ class _Loop:
         head waits for a fix. Each runs to the end before the next, so builds never overlap."""
         if pr.merged or pr.local_passed is False:
             return
-        last = self.last_local_run.get(pr.number)
-        if (
-            last is not None
-            and last[0] == pr.head
-            and (pr.local_passed is None or self.clock() - last[1] < LOCAL_MERGE_EVERY)
-        ):
-            return  # a full run that posted no results said why; a build isn't repeated for it
+        full = pr.local_passed is None
+        if not self.local_runs.due(pr.number, pr.head, full, self.clock(), LOCAL_MERGE_EVERY):
+            return
         if pr.local_passed is None:
             self.say(f"PR #{pr.number}: running local-ci at {pr.head[:7]}")
         local_ci(pr.number, bool(pr.local_passed))
         # A full run tries the merge too.
-        self.last_local_run[pr.number] = (pr.head, self.clock())
+        self.local_runs.ran(pr.number, pr.head, self.clock())
 
     def send_back_failed(self) -> bool:
         """In local mode, a PR whose head failed locally has no session left to fix it, as one
@@ -626,12 +622,12 @@ class _Loop:
                 continue
             sent = True
             at = pr.head[:7]
-            if self.sent_back.get(pr.number) == pr.head:  # its session pushed nothing new
+            if self.local_runs.was_sent_back(pr.number, pr.head):  # its session pushed nothing new
                 why = "the session it was sent back to pushed no fix"
                 reason = f"PR #{pr.number}'s local run still fails at {at}, and {why}"
                 self.needs_owner(self.pending.pop(pr.number), reason, (pr.number,))
                 continue
-            self.sent_back[pr.number] = pr.head
+            self.local_runs.send_back(pr.number, pr.head)
             issue = self.pending.pop(pr.number)
             self.move(
                 issue, TODO, f"PR #{pr.number}'s local run failed at {at}; a session fixes it"
