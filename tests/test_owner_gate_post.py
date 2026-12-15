@@ -87,7 +87,12 @@ def test_a_github_error_fails_naming_it(tmp_path, capsys):
         main(["--verdict", str(verdict), "--repo", "o/r", "--sha", "c0ffee"], subprocess_run=gh)
         == 1
     )
-    assert "Resource not accessible by integration (HTTP 403)" in capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        "Couldn't post the verdict: gh api -X POST repos/o/r/check-runs --input -: "
+        "gh: Resource not accessible by integration (HTTP 403)\n"
+        "No owner-gate check was posted, so the PR can't merge until the gate runs again. Check "
+        "that the app is installed on the repo and has Checks: write.\n"
+    )
 
 
 def test_a_summary_that_just_fits_is_not_cut(tmp_path):

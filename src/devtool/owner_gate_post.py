@@ -54,7 +54,11 @@ def main(argv: list[str], stdin: TextIO | None = None, subprocess_run=subprocess
             ["api", "-X", "POST", f"repos/{args.repo}/check-runs", "--input", "-"], json.dumps(body)
         )
     except gh_cli.GitHubError as error:
-        print(f"Couldn't post the verdict: {error}")
+        print(
+            f"Couldn't post the verdict: {error}\n"
+            f"No {NAME} check was posted, so the PR can't merge until the gate runs again. Check "
+            "that the app is installed on the repo and has Checks: write."
+        )
         return 1
     print(f"Posted {conclusion}: {json.loads(said)['html_url']}")
     return 0
