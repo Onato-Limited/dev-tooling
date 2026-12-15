@@ -140,6 +140,8 @@ def test_an_approved_pr_the_loop_cannot_merge_says_exactly_why(state, why):
         (("a b / size",), True),
         (("policy/size",), True),
         (("size",), True),
+        (("owner-gate",), True),
+        (("owner-gate", "ci / test"), False),
     ],
 )
 def test_only_the_last_part_of_a_check_name_decides_whether_approval_passes_it(failed, only):

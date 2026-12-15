@@ -12,6 +12,7 @@ from devtool import (
     main_audit,
     merge_when_green,
     mutation_test,
+    owner_gate_post,
     pr_create,
     pr_shape,
     pr_size,
@@ -52,6 +53,7 @@ COMMANDS = {
     "inbox": inbox_command,
     "blame-ignore-revs": blame_ignore_revs,
     "mutation-test": mutation_test,
+    "owner-gate-post": owner_gate_post,
 }
 
 
