@@ -13,6 +13,7 @@ from devtool import (
     merge_when_green,
     mutation_test,
     owner_gate_post,
+    owner_gate_setup,
     pr_create,
     pr_shape,
     pr_size,
@@ -54,6 +55,7 @@ COMMANDS = {
     "blame-ignore-revs": blame_ignore_revs,
     "mutation-test": mutation_test,
     "owner-gate-post": owner_gate_post,
+    "owner-gate-setup": owner_gate_setup,
 }
 
 
