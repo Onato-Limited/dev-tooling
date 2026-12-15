@@ -45,6 +45,7 @@ def adapter(
     merge_mode="auto",
     inbox_url=None,
     local_ci=False,
+    publish=None,
 ):
     return GitHubAdapter(
         "owner/repo",
@@ -59,6 +60,7 @@ def adapter(
         audit_check="main-audit / audit",
         inbox_url=inbox_url,
         **({"local_ci": True} if local_ci else {}),
+        **({"publish": publish} if publish else {}),
     )
 
 
@@ -1385,3 +1387,14 @@ def test_pull_request_names_the_runs_of_the_heads_failed_size_and_codeowners():
     pr = adapter(FakeGh(pr_reply(commits=[head]))).pull_request(41)
 
     assert pr.approval_runs == (901, 902)
+
+
+def test_the_loops_comment_is_posted_as_the_app():
+    gh, app = FakeGh(""), FakeGh("https://github.com/owner/repo/issues/7#issuecomment-1\n")
+
+    adapter(gh, publish=app).comment(7, "Moved to In review.")
+
+    assert gh.calls == []
+    assert [args for args, _ in app.calls] == [
+        ["issue", "comment", "7", "-R", "owner/repo", "--body-file", "-"]
+    ]

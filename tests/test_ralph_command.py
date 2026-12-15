@@ -582,3 +582,54 @@ def test_a_live_run_wires_the_real_processes_network_clock_and_mode(tmp_path, mo
     assert built["local_ci"] is True
     assert (tokens.post, tokens.clock) == (("post", urllib.request.urlopen), time.time)
     assert ran == {"key": subprocess.run, "sign": subprocess.run}
+
+
+def test_what_the_loop_writes_is_posted_as_the_app_with_a_token_minted_for_it(tmp_path):
+    class Tokens:
+        minted = 0
+
+        def current(self):
+            self.minted += 1
+            return f"ghs_{self.minted}"
+
+    calls = []
+
+    def run(args, **kwargs):
+        if args[0] == "gh":
+            calls.append((args, kwargs["env"]["GH_TOKEN"], kwargs["input"]))
+            return subprocess.CompletedProcess(args, 0, "https://github.com/o/r/issues/7#c\n", "")
+        return git_identity()(args, **kwargs)
+
+    built = assemble(CONFIG, tmp_path, gh, run, subprocess.Popen, {}, tokens=Tokens())
+    built.github.comment(7, "one")
+    built.github.comment(7, "two")
+
+    assert [(args[1:3], token) for args, token, _ in calls] == [
+        (["issue", "comment"], "ghs_1"),
+        (["issue", "comment"], "ghs_2"),
+    ]
+    assert calls[0][2] == "> 🤖 Agent comment — written by Claude Code\n\none"
+
+
+def test_a_post_as_the_app_is_tried_again_after_a_github_5xx(tmp_path, monkeypatch, capsys):
+    class Tokens:
+        def current(self):
+            return "ghs_1"
+
+    waits, tries = [], []
+
+    def run(args, **kwargs):
+        if args[0] != "gh":
+            return git_identity()(args, **kwargs)
+        tries.append(args)
+        if len(tries) == 1:
+            return subprocess.CompletedProcess(args, 1, "", "HTTP 502: Bad Gateway")
+        return subprocess.CompletedProcess(args, 0, "https://github.com/o/r/issues/7#c\n", "")
+
+    monkeypatch.setattr(ralph_command.time, "sleep", waits.append)
+    built = assemble(CONFIG, tmp_path, gh, run, subprocess.Popen, {}, tokens=Tokens())
+
+    assert built.github.comment(7, "one") == "https://github.com/o/r/issues/7#c"
+    assert (len(tries), waits) == (2, [30])
+    # Said as the loop says everything, with the time first.
+    assert re.match(r"\d\d:\d\d ", capsys.readouterr().out)
