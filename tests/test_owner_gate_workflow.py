@@ -24,6 +24,7 @@ def test_only_the_default_branch_and_devtool_are_checked_out_and_the_pr_only_fet
     checkouts = [s["with"] for s in STEPS if s.get("uses", "").startswith("actions/checkout@")]
     assert checkouts[0]["ref"] == "${{ github.event.repository.default_branch }}"
     assert checkouts[1]["repository"] == "${{ job.workflow_repository }}"
+    assert checkouts[1]["ref"] == "${{ job.workflow_sha }}"
     assert len(checkouts) == 2
     fetch = step("Fetch the PR's commits")["run"]
     assert 'git fetch --no-tags origin "+refs/pull/$PR/head:' in fetch
@@ -49,3 +50,15 @@ def test_the_verdict_is_posted_with_the_apps_token_and_not_the_assessors():
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in str(post)
     assert "devtool owner-gate-post" in post["run"]
     assert '--verdict "$RUNNER_TEMP/verdict.json"' in post["run"]
+
+
+def test_the_verdict_lands_on_the_prs_head_as_the_api_has_it_now():
+    find = step("Find the PR")["run"]
+    assert "--jq '\"PR=\\(.number)\\nSHA=\\(.head.sha)" in find
+    assert '--sha "$SHA"' in step("Post the verdict as the app")["run"]
+    assert "head_sha" not in str(STEPS) and "head.sha }}" not in str(STEPS)
+
+
+def test_the_readme_requires_the_check_from_the_app_not_any_source():
+    readme = Path("README.md").read_text()
+    assert "require the status check `owner-gate`, with its source set to the app" in readme
