@@ -1398,3 +1398,19 @@ def test_the_loops_comment_is_posted_as_the_app():
     assert [args for args, _ in app.calls] == [
         ["issue", "comment", "7", "-R", "owner/repo", "--body-file", "-"]
     ]
+
+
+def test_main_never_started_lists_the_runs_on_mains_newest_commit_cancelled_before_any_step():
+    history = main_history(
+        [job("ci-ios", "CANCELLED", 0, 900), job("lint", "CANCELLED", 2, 901)],
+        [job("ci-ios", "CANCELLED", 0, 800)],  # an older commit's: main moved on
+    )
+    gh = FakeGh(history)
+
+    assert adapter(gh).main_never_started() == (900,)
+    assert "workflowRun { databaseId }" in sent_query(gh.calls[0])
+    assert sent_variables(gh.calls[0]) == ["owner=owner", "repo=repo"]
+
+
+def test_main_never_started_is_none_for_a_main_without_commits_checked():
+    assert adapter(FakeGh(main_history(None))).main_never_started() == ()

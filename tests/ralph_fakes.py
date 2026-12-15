@@ -36,6 +36,7 @@ class FakeGitHub:
         self.plan_asked = 0
         self.audit_failed = None  # the URL of main's latest audit run, if it is red
         self.red = []  # main's red required checks
+        self.main_unstarted = ()  # runs on main's newest commit with a job never started
         self.reopened = []
         self.unaudited = []  # main's merges whose audit runs Actions refused, oldest first
         self.violations = []  # open policy-violation issues
@@ -101,6 +102,9 @@ class FakeGitHub:
 
     def red_checks(self):
         return list(self.red)
+
+    def main_never_started(self):
+        return self.main_unstarted
 
     def plan_approved(self, parent):
         assert parent == 2

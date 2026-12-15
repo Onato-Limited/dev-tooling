@@ -151,7 +151,10 @@ query($owner: String!, $repo: String!) {
     defaultBranchRef { target { ... on Commit { history(first: 20) { nodes {
       oid
       statusCheckRollup { contexts(first: 100) { nodes {
-        ... on CheckRun { name conclusion startedAt detailsUrl steps(first: 1) { totalCount } }
+        ... on CheckRun {
+          name conclusion startedAt detailsUrl steps(first: 1) { totalCount }
+          checkSuite { workflowRun { databaseId } }
+        }
       } } }
       comments(last: 20) { nodes { author { __typename login } body createdAt } }
       associatedPullRequests(first: 1) { nodes {
@@ -618,6 +621,13 @@ class GitHubAdapter:
                 pr, issues = blame(name, commits, deciding)
                 red.append(RedCheck(name, newest["detailsUrl"], pr, issues))
         return red
+
+    def main_never_started(self) -> tuple[int, ...]:
+        """The workflow runs on main's newest commit with a job cancelled before any step."""
+        data = self._graphql(MAIN_AUDIT_QUERY, owner=self.owner, repo=self.repo)
+        commits = data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]
+        newest = commits[0]
+        return never_started({"statusCheckRollup": newest["statusCheckRollup"]})
 
     def policy_violations(self) -> list[int]:
         args = ["issue", "list", "-R", self._repo(), "--label", main_audit.LABEL]

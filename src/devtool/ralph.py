@@ -1,6 +1,7 @@
 """Ralph loop: works through a milestone's issues, one fresh session per issue."""
 
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -31,6 +32,8 @@ LOCAL_MERGE_EVERY = 600
 # How long an approved PR's red checks are given to start their re-runs, which the
 # approval's own workflow run starts, before the loop counts them as red.
 RERUN_GRACE = 300
+# GitHub cancels a job no runner took, hosted macOS ones most often, so it may take a few tries.
+UNSTARTED_RERUNS = 5
 # The shape the session prompt gives a stop that waits on the owner's approving review.
 APPROVAL_STOP = re.compile(r"PR #(\d+) needs your approval:")
 # The checks that pass only on a person's approving review.
@@ -160,6 +163,8 @@ class GitHub(ReadsBoard, Protocol):
     def owner_comment(self, pr: int) -> int | None: ...
     def failed_audit(self) -> str | None: ...  # main's latest audit run's URL, if it is red
     def red_checks(self) -> list[RedCheck]: ...  # main's red required checks
+
+    def main_never_started(self) -> tuple[int, ...]: ...  # main's head runs never started
     def unaudited_merges(self) -> list[str]: ...  # those Actions refused, oldest first
     def policy_violations(self) -> list[int]: ...  # the open policy-violation issues
 
@@ -344,7 +349,8 @@ class _Loop:
     unreadable: set[int] = field(default_factory=set)  # PRs set aside: GitHub can't read them
     set_aside_unowned: list[str] = field(default_factory=list)  # why, for those no issue holds
     improver_prs: set[int] = field(default_factory=set)
-    rerun: set[int] = field(default_factory=set)  # workflow runs re-run for a job never started
+    rerun: set[int] = field(default_factory=set)  # workflow runs re-run after an approval
+    unstarted_reruns: Counter[int] = field(default_factory=Counter)  # by workflow run
     waiting_since: float | None = None
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
@@ -541,6 +547,7 @@ class _Loop:
         return self.red_main()
 
     def red_main(self) -> str | None:
+        self.rerun_unstarted("main", self.github.main_never_started())
         if not (checks := self.github.red_checks()):
             self.red.green()
             return None
@@ -758,17 +765,26 @@ class _Loop:
             self.github.explain(each, brief.NOTHING_YET, overwrite=True)
 
     def rerun_never_started(self, pr: PullRequest) -> bool:
-        """Re-runs, once each, a run whose job was cancelled before any step: no runner took it.
-        Whether one was started; a second such cancellation is a failure."""
+        return self.rerun_unstarted(f"PR #{pr.number}", pr.never_started)
+
+    def rerun_unstarted(self, where: str, runs: tuple[int, ...]) -> bool:
+        """Re-runs, up to UNSTARTED_RERUNS times each, a run whose job was cancelled before any
+        step: no runner took it. Whether one was started; past the cap it counts as a failure."""
         started = False
-        for run in [run for run in pr.never_started if run not in self.rerun]:
-            self.say(f"PR #{pr.number}: run {run} was cancelled before any step ran; re-running it")
+        for run in runs:
+            tries = self.unstarted_reruns[run] + 1
+            if tries > UNSTARTED_RERUNS:
+                continue
+            self.say(
+                f"{where}: run {run} was cancelled before any step ran; "
+                f"re-running it ({tries}/{UNSTARTED_RERUNS})"
+            )
             try:
                 self.github.rerun_failed(run)
             except GitHubError as error:  # e.g. its other jobs still run: tried again next pass
-                self.say(f"PR #{pr.number}: run {run} can't be re-run yet: {error}")
+                self.say(f"{where}: run {run} can't be re-run yet: {error}")
                 continue
-            self.rerun.add(run)
+            self.unstarted_reruns[run] = tries
             started = True
         return started
 

@@ -84,7 +84,17 @@ def test_a_run_github_refuses_to_re_run_does_not_stop_the_next_being_re_run():
     assert loop.rerun_never_started(PullRequest(number=50, never_started=(8, 9))) is True
 
     assert github.reran == [9]
-    assert loop.rerun == {9}
+    assert loop.unstarted_reruns == {9: 1}
+
+
+def test_a_run_past_its_cap_does_not_stop_another_runs_re_run():
+    github = FakeGitHub([])
+    loop = a_loop(github)
+    loop.unstarted_reruns[8] = 5
+
+    assert loop.rerun_never_started(PullRequest(number=50, never_started=(8, 9))) is True
+
+    assert github.reran == [9]
 
 
 def test_a_green_pr_with_a_run_never_started_still_waits_for_its_re_run():
