@@ -208,8 +208,12 @@ class GitHubAdapter:
         audit_check: str,
         inbox_url: str | None = None,
         local_ci: bool = False,
+        publish: Run | None = None,
     ):
+        """`run` is the owner's login, which reads and moves the board; `publish` posts what the
+        loop writes as the app, so the owner's name stays on what they wrote themselves."""
         self.owner, self.repo = repo.split("/")
+        self.publish = publish or run
         self.inbox_url = inbox_url
         self.board_owner = board_owner
         self.board_number = board_number
@@ -377,7 +381,7 @@ class GitHubAdapter:
 
     def comment(self, issue: int, body: str) -> str:
         args = ["issue", "comment", str(issue), "-R", self._repo(), "--body-file", "-"]
-        return self.run(args, f"{AGENT_MARKER}\n\n{body}").strip()
+        return self.publish(args, f"{AGENT_MARKER}\n\n{body}").strip()
 
     def revert_notes(self, issue: int) -> list[str]:
         """Only the bot's or the owner's count: anyone can comment on a public repo's issue."""
@@ -415,6 +419,8 @@ class GitHubAdapter:
         without it, a kept brief's mark is taken off."""
         comments = self._each(f"issues/{pr}/comments")
         found = brief.find(comments, self.bot, self.approver)
+        # Only a comment's author can edit it, so a brief the owner posted stays theirs.
+        post = self.publish if found is None or brief.by(found, self.bot) else self.run
         if found is None:
             args = ["api", f"repos/{self._repo()}/issues/{pr}/comments"]
             body = brief.with_why(None, reason)
@@ -427,7 +433,7 @@ class GitHubAdapter:
             else:
                 return self._page(pr) or found["html_url"]
         body = brief.marked(body, until_green)
-        url = self.run([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
+        url = post([*args, "-F", "body=@-", "--jq", ".html_url"], body).strip()
         return self._page(pr) or url
 
     def until_green(self, pr: int) -> bool:

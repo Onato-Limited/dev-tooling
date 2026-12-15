@@ -54,6 +54,19 @@ def from_home(entry: str) -> Path | None:
     return None
 
 
+IMPROVE = Path(".ralph") / "IMPROVE.md"  # the improver runs only when the project has one
+
+
+def as_app(run: Runner, tokens: SessionTokens) -> Run:
+    """`gh` as the app, with a token minted for each call: installation tokens last an hour."""
+
+    def publish(args: list[str], stdin: str | None = None) -> str:
+        say = progress(datetime.now, sys.stdout)
+        return runner(run, time.sleep, say, token=tokens.current())(args, stdin)
+
+    return publish
+
+
 def assemble(
     config: Config,
     repo: Path,
@@ -81,6 +94,7 @@ def assemble(
         audit_check=config.audit_check,
         inbox_url=config.inbox_url,
         local_ci=local_ci,
+        publish=as_app(run, tokens),
     )
     say = progress(datetime.now, sys.stdout)
     session_path = config.session_path and ":".join(
@@ -108,7 +122,7 @@ def assemble(
     devices: Devices = NoDevices()
     if config.cleanup_list and config.cleanup_prune:
         devices = CommandDevices(config.cleanup_list, config.cleanup_prune, repo, run)
-    improves = (repo / ".ralph" / "IMPROVE.md").exists()
+    improves = (repo / IMPROVE).exists()
     notify = notifier(config.notify, repo, run)
     run_local = local_runner(repo, say) if local_ci else None
     audit = local_auditor(repo, say) if local_ci else None

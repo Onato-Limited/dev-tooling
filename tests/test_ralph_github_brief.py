@@ -351,3 +351,35 @@ def test_a_mark_line_with_trailing_whitespace_still_counts_and_isnt_added_again(
     assert adapter(FakeGh(comments)).until_green(40) is True
     assert adapter(gh).explain(40, "x", overwrite=False, until_green=True) == BRIEF_URL
     assert gh.calls == [(PR_COMMENTS, None)]
+
+
+def test_a_new_brief_is_posted_as_the_app_after_reading_with_the_owners_login():
+    gh, app = FakeGh(""), FakeGh(BRIEF_URL)
+
+    adapter(gh, publish=app).explain(40, "needs a human: x", overwrite=True)
+
+    assert gh.calls == [(PR_COMMENTS, None)]
+    assert [args[:2] for args, _ in app.calls] == [["api", "repos/owner/repo/issues/40/comments"]]
+
+
+def test_the_apps_brief_is_edited_as_the_app():
+    gh, app = FakeGh(comment_lines(by_bot)), FakeGh(BRIEF_URL)
+
+    adapter(gh, publish=app).explain(40, "needs a human: x", overwrite=True)
+
+    assert gh.calls == [(PR_COMMENTS, None)]
+    assert [args[:4] for args, _ in app.calls] == [
+        ["api", "-X", "PATCH", "repos/owner/repo/issues/comments/12"]
+    ]
+
+
+def test_a_brief_the_owner_posted_is_edited_with_their_login_as_only_they_can():
+    by_owner = {**by_bot, "user": {"login": "the-owner"}}
+    gh, app = FakeGh(comment_lines(by_owner), BRIEF_URL), FakeGh("")
+
+    adapter(gh, publish=app).explain(40, "needs a human: x", overwrite=True)
+
+    assert app.calls == []
+    assert [args[:4] for args, _ in gh.calls[1:]] == [
+        ["api", "-X", "PATCH", "repos/owner/repo/issues/comments/12"]
+    ]
