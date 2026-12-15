@@ -203,8 +203,9 @@ bypasses a check or gate:
   must approve, and the check says which one happened. An owner's approval passes the check as
   before.
 - The check's outcome, with the assessor's reason, also goes to the job's step summary.
-- Pass the token, as you do for the review: `secrets: inherit`, or
-  `secrets: { CLAUDE_CODE_OAUTH_TOKEN: ... }`, to `pr-policy.yml` or `pr-approval.yml`. Claude
+- Pass the token, as you do for the review: `secrets: { CLAUDE_CODE_OAUTH_TOKEN: ... }`, to
+  `pr-policy.yml` or `pr-approval.yml`, or `secrets: inherit` from a repo in dev-tooling's
+  organization. Claude
   Code is installed only when the base has a `.github/owner-gate`.
 
 ### Posting the gate's verdict where a PR can't
@@ -255,11 +256,17 @@ For each repo:
    jobs:
      owner-gate:
        uses: Onato-Limited/dev-tooling/.github/workflows/owner-gate.yml@v2
-       secrets: inherit
+       secrets:
+         CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
        permissions:
          contents: read
          pull-requests: read
    ```
+
+   `secrets: inherit` works only for a caller in the same organization or enterprise as
+   dev-tooling. A repo elsewhere, a personal account's among them, that uses it fails to start
+   (`startup_failure`, with no job run and no check posted), so pass the token by name. The app's
+   ID and key aren't passed: the job reads them from the `owner-gate` environment.
 
    The `workflow_run` trigger judges the PR again after each review, through
    [approval-rerun](#re-running-them-after-an-approval), so add that workflow too. Add
