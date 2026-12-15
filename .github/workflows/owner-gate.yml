@@ -91,6 +91,8 @@ jobs:
       # never runs beside it. --no-renames lists a moved file's old path too.
       - name: Judge the PR
         timeout-minutes: 25
+        # bash -eo pipefail: a failed git diff must fail the step, not hand devtool an empty list.
+        shell: bash
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: >

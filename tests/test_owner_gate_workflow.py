@@ -36,7 +36,14 @@ def test_the_judgement_is_made_before_the_apps_token_exists_and_written_to_a_fil
     assert names.index("Judge the PR") < names.index("Make the owner-gate app's token")
     assert '--head "$SHA" --verdict "$RUNNER_TEMP/verdict.json"' in judge["run"]
     assert '"origin/$BASE_REF...$SHA"' in judge["run"]
+    assert judge["shell"] == "bash"
     assert "OWNER_GATE" not in str(judge)
+
+
+def test_the_owners_and_the_gates_rules_come_from_the_base():
+    owners = step("Read CODEOWNERS from the base branch")["run"]
+    assert 'git show "origin/$BASE_REF:$path"' in owners
+    assert '--base "origin/$BASE_REF"' in step("Judge the PR")["run"]
 
 
 def test_the_verdict_is_posted_with_the_apps_token_and_not_the_assessors():
