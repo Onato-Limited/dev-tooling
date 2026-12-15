@@ -78,3 +78,11 @@ def test_only_a_pr_into_the_default_branch_is_judged():
     assert refuse["env"] == {"DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}"}
     assert 'if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then' in refuse["run"]
     assert "exit 1" in refuse["run"]
+
+
+def test_a_prs_runs_post_one_at_a_time_in_the_order_they_started():
+    assert JOB["concurrency"] == {
+        "group": "owner-gate-${{ github.event.pull_request.number"
+        " || github.event.workflow_run.pull_requests[0].number }}",
+        "cancel-in-progress": False,
+    }

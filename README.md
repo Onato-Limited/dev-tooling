@@ -275,7 +275,9 @@ nothing from the PR runs. Only a PR into the default branch is judged: a check r
 commit, so a pass judged by another branch's rules could stand for the same commit in a PR into
 `main`. The assessor runs before the app's token is made. If the job fails
 before it posts anything, no `owner-gate` check exists for the head, so the PR can't merge. A new
-push is a new commit, so an earlier verdict never carries over.
+push is a new commit, so an earlier verdict never carries over. A PR's runs go one at a time,
+so the newest verdict is posted last. A run that fails after an earlier one passed leaves that pass
+in place, so re-run a failed `owner-gate` job before trusting the check.
 
 The Ralph loop asks for your review only when a check fails. A PR the gate passes doesn't wait
 for you.

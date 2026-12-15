@@ -25,6 +25,10 @@ jobs:
         github.event.workflow_run.pull_requests[0] != null)
     runs-on: ubuntu-latest
     environment: owner-gate
+    # One run per PR at a time, in the order they started, so the newest verdict is posted last.
+    concurrency:
+      group: owner-gate-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: read
