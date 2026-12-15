@@ -71,7 +71,8 @@ def main(
         json.dumps({"deployment_branch_policy": policy}),
     )
     policies = f"{environment}/deployment-branch-policies"
-    names = [p["name"] for p in json.loads(run(["api", policies]))["branch_policies"]]
+    # Every page: a branch on a later page could otherwise use the key unnoticed.
+    names = run(["api", "--paginate", policies, "--jq", ".branch_policies[].name"]).splitlines()
     others = [name for name in names if name != branch]
     if others:
         print(

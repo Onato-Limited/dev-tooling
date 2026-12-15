@@ -33,10 +33,10 @@ class Keychain:
         return subprocess.CompletedProcess(args, 0, stored + "\n", "")
 
 
-def setup(gh, keychain, policies="[]"):
+def setup(gh, keychain, policies=""):
     replies = {
         "api repos/o/r --jq .default_branch": "main\n",
-        f"api repos/o/r/environments/{ENVIRONMENT}/deployment-branch-policies": policies,
+        f"api --paginate repos/o/r/environments/{ENVIRONMENT}/deployment-branch-policies": policies,
         "api -X PUT": "{}",
         "api -X POST": "{}",
         "secret set": "",
@@ -48,14 +48,20 @@ def setup(gh, keychain, policies="[]"):
 def test_it_makes_the_environment_limited_to_the_default_branch_with_both_secrets(capsys):
     gh, keychain = FakeGh(), Keychain()
 
-    code = setup(gh, keychain, policies='{"branch_policies": []}')
+    code = setup(gh, keychain, policies="")
 
     environment = f"repos/o/r/environments/{ENVIRONMENT}"
     assert code == 0
     assert [c[1:] for c in gh.calls] == [
         ["api", "repos/o/r", "--jq", ".default_branch"],
         ["api", "-X", "PUT", environment, "--input", "-"],
-        ["api", f"{environment}/deployment-branch-policies"],
+        [
+            "api",
+            "--paginate",
+            f"{environment}/deployment-branch-policies",
+            "--jq",
+            ".branch_policies[].name",
+        ],
         ["api", "-X", "POST", f"{environment}/deployment-branch-policies", "--input", "-"],
         ["secret", "set", "OWNER_GATE_APP_ID", "--env", ENVIRONMENT, "--repo", "o/r"],
         ["secret", "set", "OWNER_GATE_APP_KEY", "--env", ENVIRONMENT, "--repo", "o/r"],
@@ -73,28 +79,36 @@ def test_it_makes_the_environment_limited_to_the_default_branch_with_both_secret
     )
 
 
-def test_the_key_is_read_from_the_keychain_item_whose_account_is_the_app_id():
+def test_the_id_and_key_are_read_from_the_keychain_item_and_its_password():
     gh, keychain = FakeGh(), Keychain()
 
-    setup(gh, keychain, policies='{"branch_policies": []}')
+    setup(gh, keychain, policies="")
 
     assert keychain.calls == [
         ["security", "find-generic-password", "-s", SERVICE],
         ["security", "find-generic-password", "-s", SERVICE, "-w"],
     ]
+    assert [o["input"] for o in gh.options][-2:] == ["123456", KEY]
 
 
-def test_a_default_branch_policy_already_there_is_kept(capsys):
+def test_a_default_branch_policy_already_there_is_kept():
     gh, keychain = FakeGh(), Keychain()
 
-    setup(gh, keychain, policies='{"branch_policies": [{"name": "main", "type": "branch"}]}')
+    code = setup(gh, keychain, policies="main\n")
 
-    assert not any(c[1:3] == ["api", "-X"] and c[3] == "POST" for c in gh.calls)
+    assert code == 0
+    assert [c[1:3] for c in gh.calls] == [
+        ["api", "repos/o/r"],
+        ["api", "-X"],
+        ["api", "--paginate"],
+        ["secret", "set"],
+        ["secret", "set"],
+    ]
 
 
 def test_any_other_branch_policy_is_named_so_it_can_be_removed(capsys):
     gh, keychain = FakeGh(), Keychain()
-    other = '{"branch_policies": [{"name": "main"}, {"name": "release/*"}]}'
+    other = "main\nrelease/*\n"
 
     code = setup(gh, keychain, policies=other)
 
@@ -136,7 +150,7 @@ def test_a_refused_keychain_read_changes_nothing_and_says_so(capsys):
 
 def test_two_other_branch_policies_are_both_named(capsys):
     gh, keychain = FakeGh(), Keychain()
-    others = '{"branch_policies": [{"name": "dev"}, {"name": "release/*"}]}'
+    others = "dev\nrelease/*\n"
 
     setup(gh, keychain, policies=others)
 
