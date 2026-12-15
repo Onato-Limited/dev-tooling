@@ -1,0 +1,113 @@
+name: owner-gate
+# The owner gate's verdict, posted as a check run by a GitHub App a PR can't act as. A caller runs
+# this on pull_request_target, so the job comes from the base branch and never from the PR, and on
+# workflow_run after its approval-rerun workflow, so an owner's approval is judged again. The
+# app's key is in the `owner-gate` environment, which only the default branch's runs can enter.
+on:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: Claude Code's token, for the owner gate's assessor
+        required: false
+      OWNER_GATE_APP_ID:
+        description: The owner-gate app's ID, from the `owner-gate` environment
+        required: false
+      OWNER_GATE_APP_KEY:
+        description: The owner-gate app's private key, from the `owner-gate` environment
+        required: false
+permissions: {}
+jobs:
+  gate:
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'pull_request_review' &&
+        github.event.workflow_run.pull_requests[0] != null)
+    runs-on: ubuntu-latest
+    environment: owner-gate
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # The PR's number, its head commit as it is now, and its base branch.
+      - name: Find the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          gh api "repos/$REPO/pulls/$PR" \
+            --jq '"PR=\(.number)\nSHA=\(.head.sha)\nBASE_REF=\(.base.ref)\nAUTHOR=\(.user.login)"' >> "$GITHUB_ENV"
+          cat "$GITHUB_ENV"
+      # The base branch is what is checked out. The PR's commits are fetched as data only: nothing
+      # from the PR is checked out or run.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - name: Fetch the PR's commits
+        run: |
+          git fetch --no-tags origin "+refs/pull/$PR/head:refs/remotes/pr/head"
+          test "$(git rev-parse pr/head)" = "$SHA"
+      - name: Find this workflow's commit
+        env:
+          REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          echo "devtool from $REPOSITORY@$WORKFLOW_SHA"
+          test -n "$REPOSITORY" && test -n "$WORKFLOW_SHA"
+      - name: Check out devtool at this workflow's commit
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .devtool
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Read the PR's reviews
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: >
+          gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[]'
+          | jq -s . > "$RUNNER_TEMP/reviews.json"
+      - name: Read CODEOWNERS from the base branch
+        run: |
+          for path in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
+            if git show "origin/$BASE_REF:$path" > "$RUNNER_TEMP/CODEOWNERS" 2>/dev/null; then
+              echo "CODEOWNERS from $path on $BASE_REF"
+              exit 0
+            fi
+          done
+          rm -f "$RUNNER_TEMP/CODEOWNERS"
+      - name: Install Claude Code for the owner gate
+        working-directory: ${{ runner.temp }}
+        run: |
+          if git -C "$GITHUB_WORKSPACE" cat-file -e "origin/$BASE_REF:.github/owner-gate" 2>/dev/null; then
+            curl -fsSL https://claude.ai/install.sh | bash
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+      # The verdict goes to a file; the app's token is made only after this step, so the assessor
+      # never runs beside it. --no-renames lists a moved file's old path too.
+      - name: Judge the PR
+        timeout-minutes: 25
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: >
+          git --attr-source="origin/$BASE_REF" -c core.quotePath=false diff -z --name-only --no-renames "origin/$BASE_REF...$SHA"
+          | uv run --no-config --quiet --frozen --no-dev --project .devtool devtool codeowners
+          --codeowners "$RUNNER_TEMP/CODEOWNERS" --reviews "$RUNNER_TEMP/reviews.json"
+          --author "$AUTHOR" --base "origin/$BASE_REF" --head "$SHA" --verdict "$RUNNER_TEMP/verdict.json"
+      - name: Make the owner-gate app's token
+        id: app
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          app-id: ${{ secrets.OWNER_GATE_APP_ID }}
+          private-key: ${{ secrets.OWNER_GATE_APP_KEY }}
+      - name: Post the verdict as the app
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+        run: >
+          uv run --no-config --quiet --frozen --no-dev --project .devtool devtool owner-gate-post
+          --verdict "$RUNNER_TEMP/verdict.json" --repo "$REPO" --sha "$SHA"

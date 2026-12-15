@@ -1,0 +1,51 @@
+from pathlib import Path
+
+import yaml
+
+WORKFLOW = yaml.safe_load(Path(".github/workflows/owner-gate.yml").read_text())
+JOB = WORKFLOW["jobs"]["gate"]
+STEPS = JOB["steps"]
+
+
+def step(name):
+    return next(s for s in STEPS if s.get("name") == name)
+
+
+def test_it_runs_in_the_owner_gate_environment_from_base_only_events():
+    # PyYAML reads the key `on` as True.
+    assert list(WORKFLOW[True]) == ["workflow_call"]
+    assert JOB["environment"] == "owner-gate"
+    assert "github.event_name == 'pull_request_target'" in JOB["if"]
+    assert "github.event.workflow_run.event == 'pull_request_review'" in JOB["if"]
+    assert "'pull_request'" not in JOB["if"].replace("'pull_request_target'", "")
+
+
+def test_only_the_default_branch_and_devtool_are_checked_out_and_the_pr_only_fetched():
+    checkouts = [s["with"] for s in STEPS if s.get("uses", "").startswith("actions/checkout@")]
+    assert checkouts[0]["ref"] == "${{ github.event.repository.default_branch }}"
+    assert checkouts[1]["repository"] == "${{ job.workflow_repository }}"
+    assert len(checkouts) == 2
+    fetch = step("Fetch the PR's commits")["run"]
+    assert 'git fetch --no-tags origin "+refs/pull/$PR/head:' in fetch
+
+
+def test_the_judgement_is_made_before_the_apps_token_exists_and_written_to_a_file():
+    names = [s.get("name") for s in STEPS]
+    judge = step("Judge the PR")
+    assert names.index("Judge the PR") < names.index("Make the owner-gate app's token")
+    assert '--head "$SHA" --verdict "$RUNNER_TEMP/verdict.json"' in judge["run"]
+    assert '"origin/$BASE_REF...$SHA"' in judge["run"]
+    assert "OWNER_GATE" not in str(judge)
+
+
+def test_the_verdict_is_posted_with_the_apps_token_and_not_the_assessors():
+    token = step("Make the owner-gate app's token")
+    post = step("Post the verdict as the app")
+    assert token["with"] == {
+        "app-id": "${{ secrets.OWNER_GATE_APP_ID }}",
+        "private-key": "${{ secrets.OWNER_GATE_APP_KEY }}",
+    }
+    assert post["env"]["GH_TOKEN"] == "${{ steps.app.outputs.token }}"
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in str(post)
+    assert "devtool owner-gate-post" in post["run"]
+    assert '--verdict "$RUNNER_TEMP/verdict.json"' in post["run"]
