@@ -34,7 +34,7 @@ RERUN_GRACE = 300
 # The shape the session prompt gives a stop that waits on the owner's approving review.
 APPROVAL_STOP = re.compile(r"PR #(\d+) needs your approval:")
 # The checks that pass only on a person's approving review.
-APPROVAL_CHECKS = ("size", "codeowners")
+APPROVAL_CHECKS = ("size", "codeowners", "owner-gate")
 # The board only stays true while these GitHub Projects built-in workflows move the cards.
 REQUIRED_WORKFLOWS = (
     "Item closed",
