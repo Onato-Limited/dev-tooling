@@ -839,9 +839,17 @@ opens a PR, and the loop arranges its merge, keeps it up to date with `main`, an
 The issue stays In progress while it waits. In review means you're needed: an issue moves there,
 and you're told, only when the session says `NEEDS_HUMAN:` or opens no
 PR, or when its PR has had changes requested 3 times, has failed CI 3 runs in a row, can't be
-brought up to date with `main` (a conflict, or `update_hook` failed), or is green but held by an
-unresolved review thread. Your review is then requested on each of the issue's open PRs, so
-everything that needs you is in your review requests. After 5 merged PRs, and before it
+brought up to date with `main` (a conflict, or `update_hook` failed), or was sent back to its
+session and came back unchanged. Your review is then requested on each of the issue's open PRs,
+so everything that needs you is in your review requests.
+
+Before it takes a new issue, the loop looks at each PR it waits on whose session has ended. One
+that only its session can move on goes back to it. That covers a PR that conflicts with `main`, a
+failed check other than `size` or `codeowners`, and an open review thread once its checks have
+settled. Its issue moves to Todo, and as the lowest-numbered one it is taken next, so the
+resumed session fixes the PR before any new issue starts. The loop logs this as `PR #130
+conflicts with main; resuming #18`. If the PR's head is unchanged after that session, the issue
+goes to In review for you. A PR waiting only on CI, or only on your approval, is left to wait. After 5 merged PRs, and before it
 stops, an improver session reviews them if the project has `.ralph/IMPROVE.md`. The loop
 arranges the merge of each PR the improver opens and waits for it. When an improver PR fails
 only `size` or `codeowners`, which pass only on your approval, the loop watches it for your

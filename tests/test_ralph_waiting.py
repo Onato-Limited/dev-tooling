@@ -255,3 +255,18 @@ def test_a_run_past_its_cap_is_said_once_naming_its_jobs():
         "PR #50: ci-ios, ci-mac in run 8 was cancelled before any step ran after 5 re-runs; "
         "it counts as failed"
     ]
+
+
+def test_a_pr_sent_to_the_owner_does_not_stop_the_next_being_sent_back():
+    github = FakeGitHub([Issue(17, "In progress"), Issue(18, "In progress")])
+    for number in (129, 130):
+        github.prs[number] = PullRequest(number, head="a" * 40, conflicted=True)
+    loop = a_loop(github)
+    loop.pending.update({129: 17, 130: 18})
+    loop.sent_back[129] = "a" * 40
+
+    assert loop.send_back_stuck() is True
+
+    assert (17, "In review") in github.moves
+    assert (18, "Todo") in github.moves
+    assert loop.pending == {}

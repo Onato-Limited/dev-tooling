@@ -21,6 +21,7 @@ from devtool.ralph import (
     PullRequest,
     RedCheck,
     Unstarted,
+    needs_session,
     run,
 )
 
@@ -672,7 +673,7 @@ def held_by_threads(pr, threads):
     return PullRequest(number=pr, blocked_with_checks_passing=True, unresolved_threads=threads)
 
 
-def test_a_green_pr_held_by_an_unresolved_thread_puts_its_issue_in_review_and_is_not_waited_for():
+def test_a_green_pr_held_by_threads_goes_back_to_its_session_then_to_the_owner_if_unchanged():
     github = FakeGitHub([Issue(7, TODO), Issue(8, TODO)])
     session = FakeSession(github, {7: (Outcome(pr=40), held_by_threads(40, 2), True)})
     session.runs[8] = merged_run(41)
@@ -680,7 +681,11 @@ def test_a_green_pr_held_by_an_unresolved_thread_puts_its_issue_in_review_and_is
 
     stop = loop(github, session, clock=clock)
 
-    reason = "PR #40 is held by 2 unresolved review threads"
+    reason = (
+        "PR #40 has 2 unresolved review threads, "
+        "and the session it was sent back to pushed nothing new"
+    )
+    assert session.worked == [7, 7, 8]
     assert (7, IN_REVIEW) in github.moves
     assert github.comments == [(7, f"Moved to In review by the Ralph loop: {reason}.")]
     assert f"- #7: {reason}" in stop.splitlines()
@@ -769,7 +774,7 @@ def test_a_merged_pr_that_still_reads_as_held_is_simply_merged():
 @pytest.mark.parametrize(
     "pr",
     [
-        PullRequest(number=40, unresolved_threads=1),
+        PullRequest(number=40, unresolved_threads=1, checks=CHECKS_PENDING),
         PullRequest(number=40, blocked_with_checks_passing=True),
     ],
     ids=["a thread, but checks still running", "green, but held by something else"],
@@ -2742,3 +2747,109 @@ def test_a_job_on_main_cancelled_before_any_step_is_re_run_up_to_the_cap():
         == 1
     )
     assert session.worked == list(range(1, 8))
+
+
+def left_waiting(pr, then=None):
+    """Issue 18's session leaves `pr` pending; its second session, if `then` is given, fixes it."""
+    github = FakeGitHub([Issue(18, TODO), Issue(19, TODO)])
+    runs = [(Outcome(pr=pr.number), pr, True)]
+    if then is not None:
+        runs.append((Outcome(pr=pr.number), then, False))
+    session = FakeSession(github, {18: runs, 19: merged_run(140)})
+    return github, session
+
+
+@pytest.mark.parametrize(
+    ("stuck", "why"),
+    [
+        ({"conflicted": True}, "PR #130 conflicts with main"),
+        ({"checks": CHECKS_FAILED, "failed_checks": ("test",)}, "PR #130's test failed"),
+        ({"unresolved_threads": 2}, "PR #130 has 2 unresolved review threads"),
+    ],
+)
+def test_a_waited_on_pr_that_needs_its_session_is_resumed_before_a_new_issue(stuck, why):
+    pr = PullRequest(130, head="a" * 40, **stuck)
+    github, session = left_waiting(pr, then=PullRequest(130, head="b" * 40))
+    said = []
+
+    loop(github, session, said=said)
+
+    assert session.worked == [18, 18, 19]
+    assert f"{why}; resuming #18" in said
+    assert f"#18 → Todo ({why}; a resumed session fixes it)" in said
+
+
+@pytest.mark.parametrize(
+    "waiting",
+    [
+        {"checks": CHECKS_PENDING},
+        {"checks": CHECKS_FAILED, "failed_checks": ("policy / size",)},
+        {"checks": CHECKS_FAILED, "failed_checks": (), "never_started": (Unstarted(9),)},
+        {"checks": CHECKS_PENDING, "unresolved_threads": 1},  # its review may add more
+    ],
+)
+def test_a_waited_on_pr_waiting_on_ci_or_the_owner_is_left_alone(waiting):
+    github, session = left_waiting(PullRequest(130, head="a" * 40, **waiting))
+    said = []
+
+    loop(github, session, said=said)
+
+    assert session.worked == [18, 19]
+    assert not any("resuming" in line for line in said)
+
+
+def test_a_pr_its_resumed_session_left_as_it_was_goes_to_the_owner():
+    pr = PullRequest(130, head="a" * 40, conflicted=True)
+    github, session = left_waiting(pr, then=pr)
+    session.runs[18][1] = (Outcome(pr=130), pr, True)
+
+    loop(github, session)
+
+    assert session.worked == [18, 18, 19]
+    assert (18, IN_REVIEW) in github.moves
+    assert any(
+        "PR #130 conflicts with main, and the session it was sent back to pushed nothing new" in c
+        for _, c in github.comments
+    )
+
+
+def test_needs_session_names_each_failed_check_but_leaves_a_local_head_to_its_local_run():
+    red = PullRequest(130, checks=CHECKS_FAILED, failed_checks=("lint", "test"))
+
+    assert needs_session(red, local=False) == "PR #130's lint, test failed"
+    assert needs_session(red, local=True) is None
+
+
+def test_each_waited_on_pr_is_looked_at_even_after_one_left_alone_or_sent_to_the_owner():
+    github = FakeGitHub([Issue(17, TODO), Issue(18, TODO), Issue(19, TODO)])
+    fine = PullRequest(129, head="a" * 40, checks=CHECKS_PENDING)
+    stuck = PullRequest(130, head="b" * 40, conflicted=True)
+    session = FakeSession(
+        github,
+        {
+            17: (Outcome(pr=129), fine, True),
+            18: [(Outcome(pr=130), stuck, True)] * 3,
+            19: merged_run(140),
+        },
+    )
+    clock = Clock()
+    clock.on_sleep = lambda: github.merge(17, 129)
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    assert "PR #130 conflicts with main; resuming #18" in said
+    assert (18, IN_REVIEW) in github.moves
+    assert session.worked == [17, 18, 18, 19]
+
+
+def test_in_local_mode_a_waited_on_pr_is_not_sent_back_for_its_ci_checks():
+    red = PullRequest(130, head="a" * 40, local_passed=True, checks=CHECKS_FAILED)
+    github, session = left_waiting(replace(red, failed_checks=("test",)))
+    runs = LocalRuns(github, Clock(), then=lambda pr, merge_only: {"merged": True})
+    said = []
+
+    loop(github, session, local_ci=runs, said=said)
+
+    assert session.worked == [18, 19]
+    assert not any("resuming" in line for line in said)
