@@ -1,3 +1,4 @@
+import textwrap
 from pathlib import Path
 
 import yaml
@@ -86,3 +87,11 @@ def test_a_prs_runs_post_one_at_a_time_in_the_order_they_started():
         " || github.event.workflow_run.pull_requests[0].number }}",
         "cancel-in-progress": False,
     }
+
+
+def test_the_readmes_caller_passes_the_token_by_name_as_inherit_works_only_in_one_org():
+    readme = Path("README.md").read_text()
+    caller = readme.split("# .github/workflows/owner-gate.yml\n", 1)[1].split("```", 1)[0]
+    job = yaml.safe_load(textwrap.dedent(caller))["jobs"]["owner-gate"]
+    assert job["secrets"] == {"CLAUDE_CODE_OAUTH_TOKEN": "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"}
+    assert "`secrets: inherit` works only for a caller in the same organization" in readme
