@@ -21,7 +21,7 @@ GATES = (
     "REVIEW.md",
 )
 GATE_WORKFLOW = re.compile(
-    r"uses:\s*\S*\.github/workflows/(?:pr-policy|pr-approval|claude-review|review-threads)\.yml\b"
+    r"uses:\s*\S*\.github/workflows/(?:pr-policy|pr-approval|claude-review|review-threads|owner-gate)\.yml\b"
 )
 TIMEOUT = 600
 VERDICTS = ("low-risk", "needs-owner")
