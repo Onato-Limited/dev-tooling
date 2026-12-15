@@ -59,6 +59,15 @@ class Issue:
 
 
 @dataclass(frozen=True)
+class Unstarted:
+    """A workflow run whose jobs GitHub cancelled before any step: no runner took them."""
+
+    run: int
+    jobs: tuple[str, ...] = ()
+    note: str = ""  # GitHub's annotation on one of them, e.g. "…not acquired by Runner…"
+
+
+@dataclass(frozen=True)
 class PullRequest:
     number: int
     merged: bool = False
@@ -71,7 +80,7 @@ class PullRequest:
     blocked_with_checks_passing: bool = False  # every check passed, yet GitHub won't merge it
     checks: str = CHECKS_PASSED
     failed_checks: tuple[str, ...] = ()  # the head's failed checks, by name, sorted
-    never_started: tuple[int, ...] = ()  # head runs with a job cancelled before any step
+    never_started: tuple[Unstarted, ...] = ()  # head runs with a job cancelled before any step
     approval_runs: tuple[int, ...] = ()  # head runs whose size or codeowners job failed
     head: str = ""
     local_passed: bool | None = None  # the app's local-ci results at the head; None if none yet
@@ -164,7 +173,7 @@ class GitHub(ReadsBoard, Protocol):
     def failed_audit(self) -> str | None: ...  # main's latest audit run's URL, if it is red
     def red_checks(self) -> list[RedCheck]: ...  # main's red required checks
 
-    def main_never_started(self) -> tuple[int, ...]: ...  # main's head runs never started
+    def main_never_started(self) -> tuple[Unstarted, ...]: ...  # main's head, the same
     def unaudited_merges(self) -> list[str]: ...  # those Actions refused, oldest first
     def policy_violations(self) -> list[int]: ...  # the open policy-violation issues
 
@@ -767,16 +776,26 @@ class _Loop:
     def rerun_never_started(self, pr: PullRequest) -> bool:
         return self.rerun_unstarted(f"PR #{pr.number}", pr.never_started)
 
-    def rerun_unstarted(self, where: str, runs: tuple[int, ...]) -> bool:
+    def rerun_unstarted(self, where: str, runs: tuple[Unstarted, ...]) -> bool:
         """Re-runs, up to UNSTARTED_RERUNS times each, a run whose job was cancelled before any
-        step: no runner took it. Whether one was started; past the cap it counts as a failure."""
+        step: no runner took it. Whether one was started; past the cap it counts as a failure,
+        said once with GitHub's annotation."""
         started = False
-        for run in runs:
+        for unstarted in runs:
+            run = unstarted.run
             tries = self.unstarted_reruns[run] + 1
+            jobs = f"{', '.join(unstarted.jobs)} in run {run}"
             if tries > UNSTARTED_RERUNS:
+                if tries == UNSTARTED_RERUNS + 1:
+                    self.unstarted_reruns[run] = tries
+                    self.say(
+                        f"{where}: {jobs} was cancelled before any step ran after "
+                        f"{UNSTARTED_RERUNS} re-runs; it counts as failed"
+                        + (f": {unstarted.note}" if unstarted.note else "")
+                    )
                 continue
             self.say(
-                f"{where}: run {run} was cancelled before any step ran; "
+                f"{where}: {jobs} was cancelled before any step ran; "
                 f"re-running it ({tries}/{UNSTARTED_RERUNS})"
             )
             try:

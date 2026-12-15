@@ -20,6 +20,7 @@ from devtool.ralph import (
     PullRequest,
     RedCheck,
     Unreadable,
+    Unstarted,
     branch_name,
     is_approval_check,
 )
@@ -95,6 +96,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
                 name conclusion startedAt
                 steps(first: 1) { totalCount }
                 checkSuite { workflowRun { databaseId } }
+                annotations(first: 1) { nodes { message } }
               } } }
             }
           }
@@ -151,15 +153,27 @@ query($owner: String!, $repo: String!) {
     defaultBranchRef { target { ... on Commit { history(first: 20) { nodes {
       oid
       statusCheckRollup { contexts(first: 100) { nodes {
-        ... on CheckRun {
-          name conclusion startedAt detailsUrl steps(first: 1) { totalCount }
-          checkSuite { workflowRun { databaseId } }
-        }
+        ... on CheckRun { name conclusion startedAt detailsUrl steps(first: 1) { totalCount } }
       } } }
       comments(last: 20) { nodes { author { __typename login } body createdAt } }
       associatedPullRequests(first: 1) { nodes {
         number closingIssuesReferences(first: 10) { nodes { number } }
       } }
+    } } } } }
+  }
+}
+"""
+
+MAIN_HEAD_QUERY = """
+query($owner: String!, $repo: String!) {
+  repository(owner: $owner, name: $repo) {
+    defaultBranchRef { target { ... on Commit { history(first: 1) { nodes {
+      statusCheckRollup { contexts(first: 100) { nodes { ... on CheckRun {
+        name conclusion startedAt
+        steps(first: 1) { totalCount }
+        checkSuite { workflowRun { databaseId } }
+        annotations(first: 1) { nodes { message } }
+      } } } }
     } } } } }
   }
 }
@@ -622,12 +636,12 @@ class GitHubAdapter:
                 red.append(RedCheck(name, newest["detailsUrl"], pr, issues))
         return red
 
-    def main_never_started(self) -> tuple[int, ...]:
+    def main_never_started(self) -> tuple[Unstarted, ...]:
         """The workflow runs on main's newest commit with a job cancelled before any step."""
-        data = self._graphql(MAIN_AUDIT_QUERY, owner=self.owner, repo=self.repo)
-        commits = data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]
-        newest = commits[0]
-        return never_started({"statusCheckRollup": newest["statusCheckRollup"]})
+        data = self._graphql(MAIN_HEAD_QUERY, owner=self.owner, repo=self.repo)
+        return never_started(
+            data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"][0]
+        )
 
     def policy_violations(self) -> list[int]:
         args = ["issue", "list", "-R", self._repo(), "--label", main_audit.LABEL]
@@ -678,20 +692,29 @@ def check_runs(commit: dict) -> dict[str, str]:
     return {name: run["conclusion"] for name, run in newest_runs(commit).items()}
 
 
-def never_started(commit: dict) -> tuple[int, ...]:
+def never_started(commit: dict) -> tuple[Unstarted, ...]:
     """The workflow runs with a job whose newest check run was cancelled before any step ran:
     no runner took it, so nothing failed. Not a run that also holds a real failure or
     cancellation: `gh run rerun --failed` would re-run that too, as after a fail-fast matrix."""
-    unstarted, failed = set(), set()
+    unstarted: dict[int, list[dict]] = {}
+    failed = set()
     for run in newest_runs(commit).values():
         if not run["checkSuite"]["workflowRun"]:
             continue
         number = run["checkSuite"]["workflowRun"]["databaseId"]
         if run["conclusion"] == "CANCELLED" and run["steps"]["totalCount"] == 0:
-            unstarted.add(number)
+            unstarted.setdefault(number, []).append(run)
         elif run["conclusion"] in ("CANCELLED", FAILURE):
             failed.add(number)
-    return tuple(sorted(unstarted - failed))
+    return tuple(
+        Unstarted(
+            number,
+            tuple(sorted(run["name"] for run in jobs)),
+            next((a["message"] for run in jobs for a in run["annotations"]["nodes"]), ""),
+        )
+        for number, jobs in sorted(unstarted.items())
+        if number not in failed
+    )
 
 
 def approval_runs(commit: dict) -> tuple[int, ...]:

@@ -13,6 +13,7 @@ from devtool.ralph import (
     PullRequest,
     RedCheck,
     Unreadable,
+    Unstarted,
 )
 from devtool.ralph_github import (
     MILESTONE_QUERY,
@@ -249,6 +250,7 @@ def run(name, conclusion, started_at, steps=1, run_id=1):
         "startedAt": started_at,
         "steps": {"totalCount": steps},
         "checkSuite": {"workflowRun": {"databaseId": run_id} if run_id else None},
+        "annotations": {"nodes": []},
     }
 
 
@@ -795,14 +797,18 @@ def test_a_pull_requests_checks_are_its_newest_commits(commits, checks):
     assert adapter(gh).pull_request(201).checks == checks
 
 
-def job(name, conclusion, steps, run_id, started_at="2026-11-27T08:00:00Z"):
-    return run(name, conclusion, started_at, steps, run_id)
+def job(name, conclusion, steps, run_id, started_at="2026-11-27T08:00:00Z", note=None):
+    notes = [{"message": note}] if note else []
+    return {**run(name, conclusion, started_at, steps, run_id), "annotations": {"nodes": notes}}
+
+
+NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
 
 
 def test_pull_request_lists_the_runs_whose_head_job_was_cancelled_before_any_step():
     head = runs_commit(
         job("other-app", "CANCELLED", 0, None),  # not an Actions run
-        job("ci-ios", "CANCELLED", 0, 900),
+        job("ci-ios", "CANCELLED", 0, 900, note=NOT_ACQUIRED),
         job("ci-android", "CANCELLED", 0, 900),  # one run, listed once
         job("lint", "CANCELLED", 2, 901),  # a step ran: cancelled for real
         job("build", "FAILURE", 0, 902),
@@ -818,9 +824,10 @@ def test_pull_request_lists_the_runs_whose_head_job_was_cancelled_before_any_ste
 
     pr = adapter(gh).pull_request(54)
 
-    assert pr.never_started == (900,)
+    assert pr.never_started == (Unstarted(900, ("ci-android", "ci-ios"), NOT_ACQUIRED),)
     assert "steps(first: 1) { totalCount }" in sent_query(gh.calls[0])
     assert "workflowRun { databaseId }" in sent_query(gh.calls[0])
+    assert "annotations(first: 1) { nodes { message } }" in sent_query(gh.calls[0])
 
 
 def test_rerun_failed_reruns_the_runs_failed_and_cancelled_jobs():
@@ -1361,7 +1368,7 @@ def test_pull_request_reads_step_counts_from_the_head_commit_alone():
 
     pr = adapter(FakeGh(reply)).pull_request(41)
 
-    assert pr.never_started == (900,)
+    assert pr.never_started == (Unstarted(900, ("ci",)),)
     assert pr.failed_checks == ()
 
 
@@ -1402,15 +1409,16 @@ def test_the_loops_comment_is_posted_as_the_app():
 
 def test_main_never_started_lists_the_runs_on_mains_newest_commit_cancelled_before_any_step():
     history = main_history(
-        [job("ci-ios", "CANCELLED", 0, 900), job("lint", "CANCELLED", 2, 901)],
+        [job("ci-ios", "CANCELLED", 0, 900, note=NOT_ACQUIRED), job("lint", "CANCELLED", 2, 901)],
         [job("ci-ios", "CANCELLED", 0, 800)],  # an older commit's: main moved on
     )
     gh = FakeGh(history)
 
-    assert adapter(gh).main_never_started() == (900,)
-    assert "workflowRun { databaseId }" in sent_query(gh.calls[0])
+    assert adapter(gh).main_never_started() == (Unstarted(900, ("ci-ios",), NOT_ACQUIRED),)
+    assert "history(first: 1)" in sent_query(gh.calls[0])
+    assert "annotations(first: 1) { nodes { message } }" in sent_query(gh.calls[0])
     assert sent_variables(gh.calls[0]) == ["owner=owner", "repo=repo"]
 
 
-def test_main_never_started_is_none_for_a_main_without_commits_checked():
+def test_main_never_started_is_empty_for_a_main_head_with_no_checks_yet():
     assert adapter(FakeGh(main_history(None))).main_never_started() == ()
