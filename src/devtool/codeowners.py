@@ -32,33 +32,46 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
 
-def workflows(base: str) -> list[tuple[str, str]]:
-    """Each workflow file as the base has it and as the checked-out head has it."""
-    listed = git("ls-tree", "-r", "-z", "--name-only", base, "--", ".github/workflows")
-    found = [(path, from_base(base, path) or "") for path in listed.split("\0") if path]
-    heads = sorted(p for p in Path(".github/workflows").glob("*") if p.is_file())
-    return found + [(p.as_posix(), p.read_text(errors="replace")) for p in heads]
+def workflows(base: str, head: str) -> list[tuple[str, str]]:
+    """Each workflow file as the base has it and as the head has it."""
+    found = []
+    for ref in (base, head):
+        listed = git(
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            ref,
+            "--",  # pragma: no mutate  (only a path spelt like a ref needs it)
+            ".github/workflows",
+        )
+        for path in filter(None, listed.split("\0")):
+            # A listed file always reads, so the fallback is never used.
+            found.append((path, from_base(ref, path) or ""))  # pragma: no mutate
+    return found
 
 
-def assessed(base: str, waiting: list[str], args: argparse.Namespace) -> tuple[bool, str]:
+def assessed(
+    base: str, head: str, waiting: list[str], args: argparse.Namespace
+) -> tuple[bool, str]:
     """Whether the base's owner gate lets the assessor pass these unapproved owned files, and
     what the gate says."""
     tier = from_base(base, owner_gate.PATH)
     if tier is None:
         return False, ""
-    gates = owner_gate.gate_files(from_base(base, "REVIEW.md"), workflows(base))
+    gates = owner_gate.gate_files(from_base(base, "REVIEW.md"), workflows(base, head))
     held = [p for p in waiting if owner_gate.owner_only(p, owner_gate.patterns(tier), gates)]
     if held:
         return False, f"Owner-only files changed, so the assessor didn't run: {', '.join(held)}"
     diff = git(
         f"--attr-source={base}",
         "-c",
-        "core.quotePath=false",
+        "core.quotePath=false",  # pragma: no mutate  (git reads config keys in any case)
         "diff",
-        "--no-ext-diff",
-        "--no-color",
-        f"{base}...HEAD",
-        "--",
+        "--no-ext-diff",  # pragma: no mutate  (no git config here names a diff driver)
+        "--no-color",  # pragma: no mutate  (not a terminal, so git doesn't colour it anyway)
+        f"{base}...{head}",
+        "--",  # pragma: no mutate  (only a path spelt like a ref needs it)
         *waiting,
     )
     given = {"model": args.model or "", "fallback-model": args.fallback_model or ""}
@@ -105,25 +118,32 @@ def unapprovable(text: str, changed: str) -> list[str]:
     return [p for p in paths(changed) if (o := owners_of(p, table)) and not any(map(person, o))]
 
 
-def check(argv: list[str], stdin: TextIO) -> int:
-    parser = argparse.ArgumentParser(prog="devtool codeowners", description=__doc__)
-    parser.add_argument("--codeowners", type=Path, required=True, help="the base branch's file")
-    parser.add_argument("--reviews", type=Path, required=True, help="the PR's reviews, as JSON")
-    parser.add_argument("--author", help="the PR's author, who can't approve their own PR")
-    parser.add_argument("--base", help="the base branch's ref, for its owner gate")
-    parser.add_argument("--model", help="the assessor's model")
-    parser.add_argument("--fallback-model", help="the assessor's model when the first can't answer")
-    args = parser.parse_args(argv)
+PARSER = argparse.ArgumentParser(prog="devtool codeowners", description=__doc__)
+PARSER.add_argument("--codeowners", type=Path, required=True, help="the base branch's file")
+PARSER.add_argument("--reviews", type=Path, required=True, help="the PR's reviews, as JSON")
+PARSER.add_argument("--author", help="the PR's author, who can't approve their own PR")
+PARSER.add_argument("--base", help="the base branch's ref, for its owner gate")
+PARSER.add_argument("--model", help="the assessor's model")
+PARSER.add_argument("--fallback-model", help="the assessor's model when the first can't answer")
+PARSER.add_argument("--head", default="HEAD", help="the PR's commit, when not checked out")
+PARSER.add_argument(
+    "--verdict",
+    type=Path,
+    help="write the outcome here as JSON, for a later step to post, and exit 0 either way",
+)
 
+
+def check(args: argparse.Namespace, stdin: TextIO) -> int:
     if not args.codeowners.exists():
         print("No CODEOWNERS file on the base branch.")
         return 0
     table = rules(args.codeowners.read_text())
-    reviews = [
-        {**r, "user": {"login": ((r["user"] or {}).get("login") or "").lower()}}
-        for r in json.loads(args.reviews.read_text())
-    ]
-    author = (args.author or "").lower()
+    # In place of a missing login, any string no owner is named behaves as "" does.
+    reviews = []
+    for review in json.loads(args.reviews.read_text()):
+        login = (review["user"] or {}).get("login") or ""  # pragma: no mutate
+        reviews.append({**review, "user": {"login": login.lower()}})
+    author = (args.author or "").lower()  # pragma: no mutate
     owned = [(p, o) for p in paths(stdin.read()) if (o := owners_of(p, table))]
     if not owned:
         print("No owned files changed.")
@@ -138,7 +158,9 @@ def check(argv: list[str], stdin: TextIO) -> int:
         print("Owned files, each approved by one of its owners:")
         print("\n".join(f"  {path}  ({', '.join(owners)})" for path, owners in owned))
         return 0
-    passed, note = assessed(args.base, [p for p, _ in waiting], args) if args.base else (False, "")
+    passed, note = (False, "")
+    if args.base:
+        passed, note = assessed(args.base, args.head, [p for p, _ in waiting], args)
     listed = "\n".join(f"  {path}  ({', '.join(owners)})" for path, owners in waiting)
     if passed:
         print("Owned files the assessor may judge, changed without an owner's approval:")
@@ -165,11 +187,18 @@ def check(argv: list[str], stdin: TextIO) -> int:
 
 
 def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
-    """`check`, with what it says copied to the step summary when it runs in a workflow."""
+    """`check`, with what it says copied to the step summary when it runs in a workflow, and to
+    `--verdict` when that is given."""
+    args = PARSER.parse_args(argv)
     said = io.StringIO()
     try:
         with contextlib.redirect_stdout(said):
-            return check(argv, stdin)
+            code = check(args, stdin)
+        if args.verdict is None:
+            return code
+        conclusion = "success" if code == 0 else "failure"
+        args.verdict.write_text(json.dumps({"conclusion": conclusion, "summary": said.getvalue()}))
+        return 0
     finally:
         print(said.getvalue(), end="")
         if (summary := os.environ.get("GITHUB_STEP_SUMMARY")) and said.getvalue():

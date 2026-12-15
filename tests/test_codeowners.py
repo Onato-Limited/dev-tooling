@@ -233,13 +233,23 @@ OWNERS = "/.github/ @onato\n/db/ @onato\n"
 TIER = "# the assessor may judge these\n/.github/workflows/\n"
 
 
-def gated(tmp_path, monkeypatch, changed, *reviews, base=None, head=None, assessor=None, extra=()):
+def gated(
+    tmp_path,
+    monkeypatch,
+    changed,
+    *reviews,
+    base=None,
+    head=None,
+    assessor=None,
+    extra=(),
+    owned=OWNERS,
+):
     base = {CI: "jobs: {}\n", ".github/owner-gate": TIER, **(base or {})}
     repo_with(tmp_path, monkeypatch, base, head or {CI: "jobs: {lint: {}}\n"})
     claude = assessor or Assessor()
     monkeypatch.setattr("devtool.codeowners.run_claude", claude)
     owners = tmp_path / "CODEOWNERS"
-    owners.write_text(OWNERS)
+    owners.write_text(owned)
     given = tmp_path / "reviews.json"
     given.write_text(json.dumps([{"user": {"login": w}, "state": s} for w, s in reviews]))
     argv = ["--codeowners", str(owners), "--reviews", str(given), "--author", "onato-agent[bot]"]
@@ -347,7 +357,7 @@ def test_the_tier_file_comes_from_the_base_not_the_head(tmp_path, monkeypatch):
     assert claude.prompts == []
 
 
-def test_without_a_tier_file_on_the_base_no_assessor_runs(tmp_path, monkeypatch):
+def test_without_a_tier_file_on_the_base_no_assessor_runs(tmp_path, monkeypatch, capsys):
     repo_with(tmp_path, monkeypatch, {CI: "jobs: {}\n"}, {CI: "jobs: {lint: {}}\n"})
     claude = Assessor()
     monkeypatch.setattr("devtool.codeowners.run_claude", claude)
@@ -359,6 +369,11 @@ def test_without_a_tier_file_on_the_base_no_assessor_runs(tmp_path, monkeypatch)
 
     assert main(argv, stdin=io.StringIO(f"{CI}\n")) == 1
     assert claude.prompts == []
+    assert capsys.readouterr().out == (
+        "Owned files without an approving review from one of their owners:\n"
+        f"  {CI}  (@onato)\n"
+        "Ask one of each file's owners to approve the PR.\n"
+    )
 
 
 def test_an_owners_approval_passes_without_starting_the_assessor(tmp_path, monkeypatch):
@@ -380,6 +395,16 @@ def test_without_model_flags_the_assessor_runs_on_the_base_review_model(tmp_path
     _, claude = gated(tmp_path, monkeypatch, f"{CI}\n", base=base)
 
     assert claude.argvs[0][claude.argvs[0].index("--model") + 1] == "big"
+
+
+def test_without_model_flags_the_assessor_falls_back_to_the_base_fallback_model(
+    tmp_path, monkeypatch
+):
+    base = {".github/review-model": "model=big\nfallback-model=small\n"}
+
+    _, claude = gated(tmp_path, monkeypatch, f"{CI}\n", base=base, assessor=Assessor(failures=1))
+
+    assert claude.argvs[1][claude.argvs[1].index("--model") + 1] == "small"
 
 
 def test_an_unreadable_review_model_file_needs_the_owner_and_names_the_line(
@@ -442,3 +467,121 @@ def test_the_outcome_goes_to_the_step_summary_too(tmp_path, monkeypatch, capsys)
     assert code == 0
     assert out.endswith("The assessor found nothing that weakens a check: It adds a lint step.\n")
     assert summary.read_text() == "earlier step\n```\n" + out + "```\n"
+
+
+def gate_at_main(tmp_path, monkeypatch, head):
+    """The PR's commit is `pr`, but the checkout is back on main, as a base-only run has it."""
+    repo_with(tmp_path, monkeypatch, {CI: "jobs: {}\n", ".github/owner-gate": TIER}, head)
+    subprocess.run([*GIT, "switch", "-q", "main"], check=True, capture_output=True)
+    claude = Assessor()
+    monkeypatch.setattr("devtool.codeowners.run_claude", claude)
+    owners = tmp_path / "CODEOWNERS"
+    owners.write_text(OWNERS)
+    given = tmp_path / "reviews.json"
+    given.write_text("[]")
+    argv = ["--codeowners", str(owners), "--reviews", str(given), "--base", "main"]
+    return [*argv, "--head", "pr"], claude
+
+
+def test_with_head_given_the_prs_workflows_come_from_that_commit_not_the_checkout(
+    tmp_path, monkeypatch, capsys
+):
+    pr = ".github/workflows/pr.yml"
+    head = {pr: "jobs:\n  policy:\n    uses: o/r/.github/workflows/pr-policy.yml@v2\n"}
+    argv, claude = gate_at_main(tmp_path, monkeypatch, head)
+
+    code = main(argv, stdin=io.StringIO(f"{pr}\n"))
+
+    assert code == 1
+    assert claude.prompts == []
+    assert (
+        f"Owner-only files changed, so the assessor didn't run: {pr}\n" in capsys.readouterr().out
+    )
+
+
+def test_with_head_given_the_assessor_reads_the_diff_up_to_that_commit(tmp_path, monkeypatch):
+    argv, claude = gate_at_main(tmp_path, monkeypatch, {CI: "x: 1\n"})
+
+    assert main(argv, stdin=io.StringIO(f"{CI}\n")) == 0
+    assert "+x: 1" in claude.prompts[0]
+
+
+def test_a_workflow_that_calls_the_owner_gate_workflow_is_owner_only(tmp_path, monkeypatch):
+    gate = ".github/workflows/owner-gate.yml"
+    head = {gate: "jobs:\n  gate:\n    uses: o/r/.github/workflows/owner-gate.yml@v2\n"}
+
+    code, claude = gated(tmp_path, monkeypatch, f"{gate}\n", head=head)
+
+    assert code == 1
+    assert claude.prompts == []
+
+
+def test_with_a_verdict_file_a_pass_and_a_fail_are_written_there_and_both_exit_0(
+    tmp_path, monkeypatch, capsys
+):
+    passed = tmp_path / "passed.json"
+    failed = tmp_path / "failed.json"
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+
+    first, _ = gated(tmp_path / "a", monkeypatch, f"{CI}\n", extra=["--verdict", str(passed)])
+    said = capsys.readouterr().out
+    no = Assessor("needs-owner", "It drops the lint job.")
+    second, _ = gated(
+        tmp_path / "b", monkeypatch, f"{CI}\n", assessor=no, extra=["--verdict", str(failed)]
+    )
+
+    assert (first, second) == (0, 0)
+    assert json.loads(passed.read_text()) == {"conclusion": "success", "summary": said}
+    written = json.loads(failed.read_text())
+    assert written["conclusion"] == "failure"
+    assert "The assessor says an owner must approve: It drops the lint job.\n" in written["summary"]
+
+
+def test_every_owner_only_file_is_named(tmp_path, monkeypatch, capsys):
+    pr, gate = ".github/workflows/pr.yml", ".github/owner-gate"
+    head = {pr: "    uses: o/r/.github/workflows/pr-policy.yml@v2\n", gate: TIER + "/db/\n"}
+
+    gated(tmp_path, monkeypatch, f"{gate}\n{pr}\n", head=head)
+
+    said = capsys.readouterr().out
+    assert f"Owner-only files changed, so the assessor didn't run: {gate}, {pr}\n" in said
+
+
+def test_only_workflow_files_can_make_a_file_owner_only(tmp_path, monkeypatch):
+    doc = "docs/ci.md"
+    tier = TIER + "/docs/\n"
+    base = {".github/owner-gate": tier, doc: "old\n"}
+    head = {doc: "    uses: o/r/.github/workflows/pr-policy.yml@v2\n"}
+    owned = OWNERS + "/docs/ @onato\n"
+
+    code, claude = gated(tmp_path, monkeypatch, f"{doc}\n", base=base, head=head, owned=owned)
+
+    assert (code, len(claude.prompts)) == (0, 1)
+
+
+def test_the_diff_reads_attributes_from_the_base_so_a_pr_cant_hide_its_lines(tmp_path, monkeypatch):
+    head = {CI: "x: 1\n", ".gitattributes": "*.yml binary\n"}
+
+    _, claude = gated(tmp_path, monkeypatch, f"{CI}\n", head=head)
+
+    assert "+x: 1" in claude.prompts[0]
+
+
+def test_the_diff_names_a_file_as_it_is_spelt(tmp_path, monkeypatch):
+    cafe = ".github/workflows/café.yml"
+
+    _, claude = gated(tmp_path, monkeypatch, f"{cafe}\n", head={cafe: "x: 1\n"})
+
+    assert f"b/{cafe}" in claude.prompts[0]
+
+
+def test_each_approved_owned_file_is_listed_on_its_own_line(tmp_path, monkeypatch, capsys):
+    other = ".github/workflows/other.yml"
+    head = {CI: "x: 1\n", other: "y: 2\n"}
+
+    gated(tmp_path, monkeypatch, f"{CI}\n{other}\n", ("onato", "APPROVED"), head=head)
+
+    assert capsys.readouterr().out == (
+        f"Owned files, each approved by one of its owners:\n  {CI}  (@onato)\n  {other}  (@onato)\n"
+    )
