@@ -856,9 +856,14 @@ With `fallback_model` set (see [`.ralph/config`](#ralphconfig)), the loop carrie
 fallback at once instead, and waits only if that is cut off too.
 
 Nor does a job GitHub cancelled before any step ran, as when no runner picked it up. When a PR
-the loop waits on has one on its head commit, the loop re-runs that run's failed jobs once
-(`gh run rerun <id> --failed`) and keeps waiting. A second such cancellation of the same run is a
-failure, as any other is.
+the loop waits on has one on its head commit, the loop re-runs that run's failed jobs
+(`gh run rerun <id> --failed`) and keeps waiting, logging each try with the jobs, as in `PR #12:
+ci-ios in run 900 was cancelled before any step ran; re-running it (2/5)`. It tries up to 5 times
+a run; a sixth such cancellation is a failure, as any other is, and the loop says so once with
+GitHub's annotation (e.g. `The job was not acquired by Runner of type hosted even after multiple
+attempts`). No session is spent on these re-runs. A run on
+`main`'s newest commit with such a job is re-run the same way each time the loop reads `main`'s
+checks. Past the cap there it gives up on the run, since a cancelled run doesn't hold `main` red.
 
 A session whose PR can only pass `size` or `codeowners` on your approval requests your review,
 says why in its [brief](#the-brief), and stops with `NEEDS_HUMAN: PR #<n>

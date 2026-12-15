@@ -20,6 +20,7 @@ from devtool.ralph import (
     Outcome,
     PullRequest,
     RedCheck,
+    Unstarted,
     run,
 )
 
@@ -1810,10 +1811,15 @@ def test_an_approved_green_pr_says_its_issue_moves_back_to_in_progress_for_the_m
     assert said[in_review + 1] == "#7 → In progress (PR #12 was approved and its checks pass)"
 
 
-NEVER_STARTED = {"checks": CHECKS_FAILED, "failed_checks": (), "never_started": (900,)}
+NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
+NEVER_STARTED = {
+    "checks": CHECKS_FAILED,
+    "failed_checks": (),
+    "never_started": (Unstarted(900, ("ci-ios",), NOT_ACQUIRED),),
+}
 
 
-def test_an_approved_pr_whose_job_never_started_is_re_run_once_and_waited_on():
+def test_an_approved_pr_whose_job_never_started_is_re_run_and_waited_on():
     github = FakeGitHub([Issue(7, TODO)])
     session = FakeSession(github, {7: approval_stop(12)})
     clock = Clock()
@@ -1826,30 +1832,56 @@ def test_an_approved_pr_whose_job_never_started_is_re_run_once_and_waited_on():
     assert github.reran == [900]
     assert (7, TODO) not in github.moves
     assert github.arranged == [12]
-    assert "PR #12: run 900 was cancelled before any step ran; re-running it" in said
+    assert (
+        "PR #12: ci-ios in run 900 was cancelled before any step ran; re-running it (1/5)" in said
+    )
     assert stop.startswith("Ralph loop stopped: milestone complete.")
 
 
-def test_a_job_that_never_started_twice_on_the_same_commit_goes_back_as_a_failure():
+def test_a_job_that_never_starts_is_re_run_up_to_five_times_and_counted():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    passes = {"checks": CHECKS_PASSED, "never_started": ()}
+    clock.on_sleep = approved_then(github, 12, *[NEVER_STARTED] * 5, passes)
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    assert github.reran == [900] * 5
+    assert (
+        "PR #12: ci-ios in run 900 was cancelled before any step ran; re-running it (5/5)" in said
+    )
+    assert (7, TODO) not in github.moves
+    assert github.arranged == [12]
+
+
+def test_a_job_that_never_starts_after_five_re_runs_goes_back_as_a_failure():
     github = FakeGitHub([Issue(7, TODO)])
     session = FakeSession(github, {7: [approval_stop(12), merged_run(12)]})
     clock = Clock()
-    clock.on_sleep = approved_then(github, 12, *[NEVER_STARTED] * 8)
+    clock.on_sleep = approved_then(github, 12, *[NEVER_STARTED] * 20)
+    said = []
 
-    loop(github, session, clock=clock)
+    loop(github, session, clock=clock, said=said)
 
-    assert github.reran == [900]
+    assert github.reran == [900] * 5
     assert (7, TODO) in github.moves
+    gave_up = (
+        "PR #12: ci-ios in run 900 was cancelled before any step ran after 5 re-runs; "
+        f"it counts as failed: {NOT_ACQUIRED}"
+    )
+    assert said.count(gave_up) == 1
 
 
-def test_a_pending_pr_whose_job_never_started_is_re_run_once():
+def test_a_pending_pr_whose_job_never_started_is_re_run_up_to_the_cap():
     github = FakeGitHub([Issue(18, TODO)])
     github.prs[127] = PullRequest(number=127, **NEVER_STARTED)
     session = FakeSession(github, {18: (Outcome(pr=130, also=(127,)), PullRequest(130), False)})
 
     loop(github, session)
 
-    assert github.reran == [900]
+    assert github.reran == [900] * 5
 
 
 def test_a_re_run_github_refuses_while_the_run_goes_on_is_tried_again_next_pass():
@@ -1861,7 +1893,7 @@ def test_a_re_run_github_refuses_while_the_run_goes_on_is_tried_again_next_pass(
 
     loop(github, session, said=said)
 
-    assert github.reran == [900]
+    assert github.reran == [900] * 5  # the refused try isn't counted
     assert (
         "PR #127: run 900 can't be re-run yet: run 900 cannot be rerun; "
         "This workflow is already running" in said
@@ -2689,3 +2721,24 @@ def test_a_closed_issue_is_checked_once_a_close_and_again_once_closed_again():
     assert github.reopened == [12, 12]
     assert github.closed_checked.count(13) == 1
     assert github.closed_checked.count(12) == 2
+
+
+def test_a_job_on_main_cancelled_before_any_step_is_re_run_up_to_the_cap():
+    github = FakeGitHub([Issue(n, TODO) for n in range(1, 8)])
+    github.main_unstarted = (Unstarted(950, ("ci-mac",)),)
+    session = FakeSession(github, {n: merged_run(100 + n) for n in range(1, 8)})
+    said = []
+
+    loop(github, session, said=said)
+
+    assert github.reran == [950] * 5
+    assert "main: ci-mac in run 950 was cancelled before any step ran; re-running it (1/5)" in said
+    assert "main: ci-mac in run 950 was cancelled before any step ran; re-running it (5/5)" in said
+    assert (
+        said.count(
+            "main: ci-mac in run 950 was cancelled before any step ran after 5 re-runs; "
+            "giving up on it, as a cancelled run doesn't hold main red"
+        )
+        == 1
+    )
+    assert session.worked == list(range(1, 8))

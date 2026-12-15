@@ -10,10 +10,15 @@ from devtool.ralph import (
     Issue,
     PullRequest,
     Stop,
+    Unstarted,
 )
 
 # Built directly: each test is one pass of the loop's bookkeeping over two PRs or issues at once,
 # where the first is passed over and the second must still be dealt with.
+
+
+def runs(*numbers):
+    return tuple(Unstarted(n) for n in numbers)
 
 
 def test_a_pr_handed_over_or_still_open_does_not_stop_a_later_merged_one_being_seen():
@@ -81,16 +86,26 @@ def test_a_run_github_refuses_to_re_run_does_not_stop_the_next_being_re_run():
     github.rerun_refusals = ["its other jobs still run"]
     loop = a_loop(github)
 
-    assert loop.rerun_never_started(PullRequest(number=50, never_started=(8, 9))) is True
+    assert loop.rerun_never_started(PullRequest(number=50, never_started=runs(8, 9))) is True
 
     assert github.reran == [9]
-    assert loop.rerun == {9}
+    assert loop.unstarted_reruns == {9: 1}
+
+
+def test_a_run_past_its_cap_does_not_stop_another_runs_re_run():
+    github = FakeGitHub([])
+    loop = a_loop(github)
+    loop.unstarted_reruns[8] = 5
+
+    assert loop.rerun_never_started(PullRequest(number=50, never_started=runs(8, 9))) is True
+
+    assert github.reran == [9]
 
 
 def test_a_green_pr_with_a_run_never_started_still_waits_for_its_re_run():
     loop = a_loop(FakeGitHub([]))
 
-    assert loop.reruns_running(PullRequest(number=50, never_started=(8,))) is True
+    assert loop.reruns_running(PullRequest(number=50, never_started=runs(8))) is True
     assert loop.rerun_never_started(PullRequest(number=60)) is False
 
 
@@ -225,3 +240,18 @@ def test_a_run_only_the_approval_passes_github_refuses_doesnt_stop_the_next_bein
     assert loop.reruns_running(red) is True
     assert github.reran == [902]
     assert loop.rerun == {902}
+
+
+def test_a_run_past_its_cap_is_said_once_naming_its_jobs():
+    said = []
+    loop = a_loop(FakeGitHub([]), said)
+    loop.unstarted_reruns[8] = 5
+    pr = PullRequest(number=50, never_started=(Unstarted(8, ("ci-ios", "ci-mac")),))
+
+    assert loop.rerun_never_started(pr) is False
+    assert loop.rerun_never_started(pr) is False
+
+    assert said == [
+        "PR #50: ci-ios, ci-mac in run 8 was cancelled before any step ran after 5 re-runs; "
+        "it counts as failed"
+    ]
