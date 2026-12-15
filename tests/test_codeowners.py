@@ -494,8 +494,11 @@ def test_with_head_given_the_prs_workflows_come_from_that_commit_not_the_checkou
 
     assert code == 1
     assert claude.prompts == []
-    assert (
-        f"Owner-only files changed, so the assessor didn't run: {pr}\n" in capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        "Owned files without an approving review from one of their owners:\n"
+        f"  {pr}  (@onato)\n"
+        f"Owner-only files changed, so the assessor didn't run: {pr}\n"
+        "Ask one of each file's owners to approve the PR.\n"
     )
 
 
@@ -535,7 +538,12 @@ def test_with_a_verdict_file_a_pass_and_a_fail_are_written_there_and_both_exit_0
     assert json.loads(passed.read_text()) == {"conclusion": "success", "summary": said}
     written = json.loads(failed.read_text())
     assert written["conclusion"] == "failure"
-    assert "The assessor says an owner must approve: It drops the lint job.\n" in written["summary"]
+    assert written["summary"] == (
+        "Owned files without an approving review from one of their owners:\n"
+        f"  {CI}  (@onato)\n"
+        "The assessor says an owner must approve: It drops the lint job.\n"
+        "Ask one of each file's owners to approve the PR.\n"
+    )
 
 
 def test_every_owner_only_file_is_named(tmp_path, monkeypatch, capsys):

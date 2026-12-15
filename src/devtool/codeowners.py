@@ -46,8 +46,9 @@ def workflows(base: str, head: str) -> list[tuple[str, str]]:
             ".github/workflows",
         )
         for path in filter(None, listed.split("\0")):
+            text = from_base(ref, path)
             # A listed file always reads, so the fallback is never used.
-            found.append((path, from_base(ref, path) or ""))  # pragma: no mutate
+            found.append((path, text or ""))  # pragma: no mutate
     return found
 
 
@@ -141,9 +142,11 @@ def check(args: argparse.Namespace, stdin: TextIO) -> int:
     # In place of a missing login, any string no owner is named behaves as "" does.
     reviews = []
     for review in json.loads(args.reviews.read_text()):
-        login = (review["user"] or {}).get("login") or ""  # pragma: no mutate
+        login = (review["user"] or {}).get("login")
+        login = login or ""  # pragma: no mutate
         reviews.append({**review, "user": {"login": login.lower()}})
-    author = (args.author or "").lower()  # pragma: no mutate
+    author = args.author or ""  # pragma: no mutate
+    author = author.lower()
     owned = [(p, o) for p in paths(stdin.read()) if (o := owners_of(p, table))]
     if not owned:
         print("No owned files changed.")
