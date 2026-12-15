@@ -39,6 +39,17 @@ jobs:
           gh api "repos/$REPO/pulls/$PR" \
             --jq '"PR=\(.number)\nSHA=\(.head.sha)\nBASE_REF=\(.base.ref)\nAUTHOR=\(.user.login)"' >> "$GITHUB_ENV"
           cat "$GITHUB_ENV"
+      # A check run belongs to a commit, not a PR. A PR into a branch its author controls could
+      # get a pass judged by that branch's rules, then share its head with a PR into the default
+      # branch. So only a PR into the default branch is judged.
+      - name: Refuse a PR not into the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then
+            echo "PR #$PR is into $BASE_REF, not $DEFAULT_BRANCH: the owner gate judges only PRs into $DEFAULT_BRANCH, and posts nothing here."
+            exit 1
+          fi
       # The base branch is what is checked out. The PR's commits are fetched as data only: nothing
       # from the PR is checked out or run.
       - uses: actions/checkout@v7

@@ -69,3 +69,12 @@ def test_the_verdict_lands_on_the_prs_head_as_the_api_has_it_now():
 def test_the_readme_requires_the_check_from_the_app_not_any_source():
     readme = Path("README.md").read_text()
     assert "require the status check `owner-gate`, with its source set to the app" in readme
+
+
+def test_only_a_pr_into_the_default_branch_is_judged():
+    names = [s.get("name") for s in STEPS]
+    refuse = step("Refuse a PR not into the default branch")
+    assert names.index("Find the PR") < names.index(refuse["name"]) < names.index("Judge the PR")
+    assert refuse["env"] == {"DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}"}
+    assert 'if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then' in refuse["run"]
+    assert "exit 1" in refuse["run"]

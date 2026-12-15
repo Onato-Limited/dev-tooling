@@ -271,7 +271,9 @@ For each repo:
    - only then turn off "Require review from Code Owners".
 
 The job checks out only the default branch and dev-tooling, and fetches the PR's commits as data;
-nothing from the PR runs. The assessor runs before the app's token is made. If the job fails
+nothing from the PR runs. Only a PR into the default branch is judged: a check run belongs to a
+commit, so a pass judged by another branch's rules could stand for the same commit in a PR into
+`main`. The assessor runs before the app's token is made. If the job fails
 before it posts anything, no `owner-gate` check exists for the head, so the PR can't merge. A new
 push is a new commit, so an earlier verdict never carries over.
 
