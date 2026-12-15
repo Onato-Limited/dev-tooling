@@ -27,8 +27,15 @@ from devtool.ralph_token import TokenError, TokenFile
 
 STREAM = ["--permission-mode", "auto", "--output-format", "stream-json", "--verbose"]
 # The result Claude Code gives when the usage limit stops a session, as of 2026-12:
-# "You've hit your 5-hour limit · resets 6:30pm (Pacific/Auckland)".
-LIMIT_MESSAGE = re.compile(r"hit your .*limit · resets (\d{1,2})(?::(\d{2}))?(am|pm) \(([^)]+)\)")
+# "You've hit your 5-hour limit · resets 6:30pm (Pacific/Auckland)", or for a longer window
+# "You've hit your Fable limit · resets Dec 20 at 5pm (Pacific/Auckland)".
+LIMIT_MESSAGE = re.compile(
+    r"hit your .*limit · resets (?:([A-Z][a-z]{2}) (\d{1,2}) at )?"
+    r"(\d{1,2})(?::(\d{2}))?(am|pm) \(([^)]+)\)"
+)
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# How long to wait when a usage-limit error gives no reset this module can read.
+UNREAD_LIMIT_WAIT = timedelta(hours=5)
 CONTINUING = (
     "\nContinuing: the last session was cut off by the usage limit; there is no owner ruling."
     " Commit or carry forward what the worktree holds.\n"
@@ -510,14 +517,28 @@ def limit_resets(log: Path, now: datetime) -> float | None:
     if rejected.get("rateLimitType") == "five_hour" and rejected.get("resetsAt"):
         return float(rejected["resetsAt"])
     results = [e for e in found if e.get("type") == "result"]
-    said = LIMIT_MESSAGE.search(str(results[-1].get("result"))) if results else None
-    if not (said and results[-1].get("is_error")):
+    last = results[-1] if results else {}
+    if not last.get("is_error"):
         return None
-    hour, minute, half, zone = said.groups()
+    said = LIMIT_MESSAGE.search(str(last.get("result")))
+    if said is None:
+        if last.get("api_error") == "usage_limit_reached":
+            return (now + UNREAD_LIMIT_WAIT).timestamp()
+        return None
+    month, day, hour, minute, half, zone = said.groups()
     local = now.astimezone(ZoneInfo(zone))
     hour = int(hour) % 12 + (12 if half == "pm" else 0)
     reset = local.replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0)
-    return (reset + timedelta(days=1 if reset <= local else 0)).timestamp()
+    if month is None:
+        return (reset + timedelta(days=1 if reset <= local else 0)).timestamp()
+    # The message names no year: the reset is the nearest year's that has the date (Feb 29).
+    dates = []
+    for year in (local.year - 1, local.year, local.year + 1):
+        with contextlib.suppress(ValueError):
+            dates.append(reset.replace(year=year, month=MONTHS.index(month) + 1, day=int(day)))
+    if not dates:  # a date no year has, which only a changed message could give
+        return (now + UNREAD_LIMIT_WAIT).timestamp()
+    return min(dates, key=lambda d: abs(d - local)).timestamp()
 
 
 def comes_back(check: RedCheck) -> str:

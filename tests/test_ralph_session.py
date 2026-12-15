@@ -192,6 +192,106 @@ def test_without_a_rejected_event_the_reset_comes_from_the_messages_time_and_zon
     assert tomorrow.limit_resets == datetime(2026, 11, 24, 0, 0, tzinfo=UTC).timestamp()
 
 
+def test_a_dated_reset_in_the_message_is_used_for_that_day(tmp_path):
+    dated = (
+        "You've hit your Fable limit · resets Dec 20 at 5pm (Pacific/Auckland). "
+        "Switch to another model, or manage usage credits at https://claude.ai"
+    )
+    _, claude = session(tmp_path, FakeProcesses(limited(dated)))
+    claude = replace(claude, now=lambda: datetime(2026, 12, 15, 1, 2, 3, tzinfo=UTC))
+
+    outcome = claude.work(Issue(7, "In progress"), nothing)
+
+    # 5pm on 20 December in Auckland (NZDT, UTC+13) is 04:00 UTC that day.
+    assert outcome.limit_resets == datetime(2026, 12, 20, 4, 0, tzinfo=UTC).timestamp()
+
+
+def test_the_messages_clock_reads_twelve_as_noon_or_midnight_to_the_minute(tmp_path):
+    _, claude = session(tmp_path, FakeProcesses(limited(LIMIT.replace("6:30pm", "12am"))))
+    # 05:30 UTC is 18:30 in Auckland, to the microsecond: a reset at that minute is tomorrow's.
+    now = datetime(2026, 11, 23, 5, 30, 0, 123, tzinfo=UTC)
+    claude = replace(claude, now=lambda: now)
+
+    midnight = claude.work(Issue(7, "In progress"), nothing)
+    claude.start.__self__.events = (limited(LIMIT.replace("6:30pm", "12pm")),)
+    noon = claude.work(Issue(8, "In progress"), nothing)
+    claude.start.__self__.events = (limited(),)
+    claude = replace(claude, now=lambda: datetime(2026, 11, 23, 5, 30, tzinfo=UTC))
+    same_minute = claude.work(Issue(9, "In progress"), nothing)
+
+    assert midnight.limit_resets == datetime(2026, 11, 23, 11, 0, tzinfo=UTC).timestamp()
+    assert noon.limit_resets == datetime(2026, 11, 23, 23, 0, tzinfo=UTC).timestamp()
+    assert same_minute.limit_resets == datetime(2026, 11, 24, 5, 30, tzinfo=UTC).timestamp()
+
+
+def test_a_dated_reset_just_past_stays_this_years(tmp_path):
+    dated = "You've hit your Fable limit · resets Dec 15 at 1am (UTC)."
+    _, claude = session(tmp_path, FakeProcesses(limited(dated)))
+    claude = replace(claude, now=lambda: datetime(2026, 12, 15, 1, 2, 3, tzinfo=UTC))
+
+    outcome = claude.work(Issue(7, "In progress"), nothing)
+
+    assert outcome.limit_resets == datetime(2026, 12, 15, 1, 0, tzinfo=UTC).timestamp()
+
+
+def test_a_dated_reset_on_february_29_is_the_next_leap_day(tmp_path):
+    leap = "You've hit your Fable limit · resets Feb 29 at 9am (UTC)."
+    _, claude = session(tmp_path, FakeProcesses(limited(leap)))
+
+    late_2027 = replace(claude, now=lambda: datetime(2027, 12, 20, tzinfo=UTC))
+    in_2028 = replace(claude, now=lambda: datetime(2028, 2, 25, tzinfo=UTC))
+
+    first = late_2027.work(Issue(7, "In progress"), nothing)
+    claude.start.__self__.events = (limited(leap),)
+    second = in_2028.work(Issue(8, "In progress"), nothing)
+
+    assert first.limit_resets == datetime(2028, 2, 29, 9, 0, tzinfo=UTC).timestamp()
+    assert second.limit_resets == datetime(2028, 2, 29, 9, 0, tzinfo=UTC).timestamp()
+
+
+def test_a_dated_reset_late_last_year_read_on_new_years_day_is_last_years(tmp_path):
+    dated = "You've hit your Fable limit · resets Dec 31 at 11pm (UTC)."
+    _, claude = session(tmp_path, FakeProcesses(limited(dated)))
+    claude = replace(claude, now=lambda: datetime(2027, 1, 1, 0, 5, tzinfo=UTC))
+
+    outcome = claude.work(Issue(7, "In progress"), nothing)
+
+    assert outcome.limit_resets == datetime(2026, 12, 31, 23, 0, tzinfo=UTC).timestamp()
+
+
+def test_a_dated_reset_no_year_has_waits_the_default_period(tmp_path):
+    _, claude = session(
+        tmp_path, FakeProcesses(limited(LIMIT.replace("resets ", "resets Feb 30 at ")))
+    )
+    now = datetime(2026, 12, 15, 1, 2, 3, tzinfo=UTC)
+    claude = replace(claude, now=lambda: now)
+
+    outcome = claude.work(Issue(7, "In progress"), nothing)
+
+    assert outcome.limit_resets == (now + timedelta(hours=5)).timestamp()
+
+
+def test_a_dated_reset_early_next_year_is_next_years(tmp_path):
+    dated = "You've hit your Fable limit · resets Jan 2 at 9am (UTC)."
+    _, claude = session(tmp_path, FakeProcesses(limited(dated)))
+    claude = replace(claude, now=lambda: datetime(2026, 12, 30, 1, 2, 3, tzinfo=UTC))
+
+    outcome = claude.work(Issue(7, "In progress"), nothing)
+
+    assert outcome.limit_resets == datetime(2027, 1, 2, 9, 0, tzinfo=UTC).timestamp()
+
+
+def test_a_usage_limit_error_whose_text_doesnt_parse_waits_the_default_period(tmp_path):
+    cut = {**limited("You've hit a limit we can't word yet"), "api_error": "usage_limit_reached"}
+    _, claude = session(tmp_path, FakeProcesses(cut))
+    now = datetime(2026, 12, 15, 1, 2, 3, tzinfo=UTC)
+    claude = replace(claude, now=lambda: now)
+
+    outcome = claude.work(Issue(7, "In progress"), nothing)
+
+    assert outcome.limit_resets == (now + timedelta(hours=5)).timestamp()
+
+
 def test_a_rejected_five_hour_window_alone_counts_as_cut_off(tmp_path):
     events = rate_limit("rejected", 1796275800), result("Stopping here.")
     _, claude = session(tmp_path, FakeProcesses(*events))
