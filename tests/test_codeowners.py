@@ -552,8 +552,13 @@ def test_every_owner_only_file_is_named(tmp_path, monkeypatch, capsys):
 
     gated(tmp_path, monkeypatch, f"{gate}\n{pr}\n", head=head)
 
-    said = capsys.readouterr().out
-    assert f"Owner-only files changed, so the assessor didn't run: {gate}, {pr}\n" in said
+    assert capsys.readouterr().out == (
+        "Owned files without an approving review from one of their owners:\n"
+        f"  {gate}  (@onato)\n"
+        f"  {pr}  (@onato)\n"
+        f"Owner-only files changed, so the assessor didn't run: {gate}, {pr}\n"
+        "Ask one of each file's owners to approve the PR.\n"
+    )
 
 
 def test_only_workflow_files_can_make_a_file_owner_only(tmp_path, monkeypatch):
