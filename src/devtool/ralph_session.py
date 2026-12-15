@@ -531,9 +531,14 @@ def limit_resets(log: Path, now: datetime) -> float | None:
     reset = local.replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0)
     if month is None:
         return (reset + timedelta(days=1 if reset <= local else 0)).timestamp()
-    dated = reset.replace(month=MONTHS.index(month) + 1, day=int(day))
-    # The message names no year: the reset is whichever is nearer, this year's or next.
-    return min(dated, dated.replace(year=dated.year + 1), key=lambda d: abs(d - local)).timestamp()
+    # The message names no year: the reset is the nearest year's that has the date (Feb 29).
+    dates = []
+    for year in (local.year - 1, local.year, local.year + 1):
+        with contextlib.suppress(ValueError):
+            dates.append(reset.replace(year=year, month=MONTHS.index(month) + 1, day=int(day)))
+    if not dates:  # a date no year has, which only a changed message could give
+        return (now + UNREAD_LIMIT_WAIT).timestamp()
+    return min(dates, key=lambda d: abs(d - local)).timestamp()
 
 
 def comes_back(check: RedCheck) -> str:

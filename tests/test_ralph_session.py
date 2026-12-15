@@ -234,6 +234,43 @@ def test_a_dated_reset_just_past_stays_this_years(tmp_path):
     assert outcome.limit_resets == datetime(2026, 12, 15, 1, 0, tzinfo=UTC).timestamp()
 
 
+def test_a_dated_reset_on_february_29_is_the_next_leap_day(tmp_path):
+    leap = "You've hit your Fable limit · resets Feb 29 at 9am (UTC)."
+    _, claude = session(tmp_path, FakeProcesses(limited(leap)))
+
+    late_2027 = replace(claude, now=lambda: datetime(2027, 12, 20, tzinfo=UTC))
+    in_2028 = replace(claude, now=lambda: datetime(2028, 2, 25, tzinfo=UTC))
+
+    first = late_2027.work(Issue(7, "In progress"), nothing)
+    claude.start.__self__.events = (limited(leap),)
+    second = in_2028.work(Issue(8, "In progress"), nothing)
+
+    assert first.limit_resets == datetime(2028, 2, 29, 9, 0, tzinfo=UTC).timestamp()
+    assert second.limit_resets == datetime(2028, 2, 29, 9, 0, tzinfo=UTC).timestamp()
+
+
+def test_a_dated_reset_late_last_year_read_on_new_years_day_is_last_years(tmp_path):
+    dated = "You've hit your Fable limit · resets Dec 31 at 11pm (UTC)."
+    _, claude = session(tmp_path, FakeProcesses(limited(dated)))
+    claude = replace(claude, now=lambda: datetime(2027, 1, 1, 0, 5, tzinfo=UTC))
+
+    outcome = claude.work(Issue(7, "In progress"), nothing)
+
+    assert outcome.limit_resets == datetime(2026, 12, 31, 23, 0, tzinfo=UTC).timestamp()
+
+
+def test_a_dated_reset_no_year_has_waits_the_default_period(tmp_path):
+    _, claude = session(
+        tmp_path, FakeProcesses(limited(LIMIT.replace("resets ", "resets Feb 30 at ")))
+    )
+    now = datetime(2026, 12, 15, 1, 2, 3, tzinfo=UTC)
+    claude = replace(claude, now=lambda: now)
+
+    outcome = claude.work(Issue(7, "In progress"), nothing)
+
+    assert outcome.limit_resets == (now + timedelta(hours=5)).timestamp()
+
+
 def test_a_dated_reset_early_next_year_is_next_years(tmp_path):
     dated = "You've hit your Fable limit · resets Jan 2 at 9am (UTC)."
     _, claude = session(tmp_path, FakeProcesses(limited(dated)))
