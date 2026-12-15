@@ -165,7 +165,8 @@ matches a file decides its owners, and a line with no owners leaves its files un
 /tests/
 ```
 
-Where `main` can be protected, turn on "Require review from Code Owners", and keep it on. Where it
+Where `main` can be protected, turn on "Require review from Code Owners", and keep it on unless
+the repo [posts the gate's verdict as an app](#posting-the-gates-verdict-where-a-pr-cant). Where it
 can't, list `policy / codeowners` in `.github/required-checks`. The check alone doesn't stop a PR
 that changes a workflow: GitHub runs a PR's checks from the PR's own workflow files, and required
 checks match by name, so such a PR can report a passing `policy / codeowners` of its own.
@@ -194,7 +195,7 @@ bypasses a check or gate:
   - `CODEOWNERS`
   - `.github/review-model`
   - `REVIEW.md` and the files it includes
-  - every workflow that calls `pr-policy.yml`, `pr-approval.yml`, `claude-review.yml` or `review-threads.yml`, as the base or the PR has it
+  - every workflow that calls `pr-policy.yml`, `pr-approval.yml`, `claude-review.yml`, `review-threads.yml` or `owner-gate.yml`, as the base or the PR has it
 - The assessor is a fresh `claude -p` with no tools, started outside the PR's checkout. It reads
   only the owned files' diff, never the PR's title or body. Its model and fallback come from the
   base branch's `.github/review-model`.
@@ -206,12 +207,80 @@ bypasses a check or gate:
   `secrets: { CLAUDE_CODE_OAUTH_TOKEN: ... }`, to `pr-policy.yml` or `pr-approval.yml`. Claude
   Code is installed only when the base has a `.github/owner-gate`.
 
-Keep "Require review from Code Owners" on. The gate runs in the PR's own workflow, so a PR that
-changes that workflow can report the gate's pass itself. Until the gate's verdict comes from a run
-a PR can't change (#502), its pass doesn't replace an owner's approval. It only tells you which PRs
-the assessor found nothing in. Such a PR still waits for an owner's approval, and the Ralph loop
-doesn't request it, since `codeowners` passed: GitHub's own code-owner review request is what asks
-you. With no `.github/owner-gate`, nothing changes.
+### Posting the gate's verdict where a PR can't
+
+`policy / codeowners` runs in the PR's own workflow, and GitHub matches required checks by name
+only. So a PR that changes a workflow can post a passing check of that name itself. Until a repo
+uses `owner-gate.yml`, keep "Require review from Code Owners" on: the gate's pass doesn't replace
+an owner's approval there. It only tells you which PRs the assessor found nothing in.
+
+`owner-gate.yml` runs the gate from the base branch and posts its verdict as a check named
+`owner-gate`, as a GitHub App of its own. The app's key is kept in an environment that only the
+default branch's runs can enter, so a PR's workflows can't post as the app. The ruleset then
+requires `owner-gate` from that app only.
+
+Once per account or organization:
+
+1. Create a GitHub App with no webhook and these repository permissions: Checks: write,
+   Contents: read, Pull requests: read. One app serves every repo.
+2. Generate its private key.
+3. Never use the app the agents work as: agents can reach its key.
+
+Once on your Mac, store the key in the login keychain with no trusted apps, so that macOS asks
+you before every read, and delete the downloaded file:
+
+```sh
+security add-generic-password -U -s devtool-owner-gate -a <app-id> -T "" -w "$(base64 -i key.pem)"
+```
+
+For each repo:
+
+1. Install the app on the repo.
+2. Run `devtool owner-gate-setup --repo <owner/name>`, and allow the keychain's prompt. It creates
+   an environment named `owner-gate` whose only deployment branch is the default branch, and sets
+   its secrets `OWNER_GATE_APP_ID` and `OWNER_GATE_APP_KEY`. Environment secrets can't be shared
+   between repos, so each repo gets its own copy. It refuses if the environment lets any other
+   branch deploy.
+3. Add the caller:
+
+   ```yaml
+   # .github/workflows/owner-gate.yml
+   name: owner-gate
+   on:
+     pull_request_target:
+       types: [opened, synchronize, reopened, ready_for_review]
+     workflow_run:
+       workflows: [approval-rerun]
+       types: [completed]
+   jobs:
+     owner-gate:
+       uses: Onato-Limited/dev-tooling/.github/workflows/owner-gate.yml@v2
+       secrets: inherit
+       permissions:
+         contents: read
+         pull-requests: read
+   ```
+
+   The `workflow_run` trigger judges the PR again after each review, through
+   [approval-rerun](#re-running-them-after-an-approval), so add that workflow too. Add
+   `dismissed` to its review types, so a dismissed approval is judged again as well.
+4. In `main`'s ruleset:
+   - require the status check `owner-gate`, with its source set to the app, not "any source";
+   - remove `policy / codeowners` from the required checks, and from `.github/required-checks`;
+   - keep the agents' app off the bypass list;
+   - only then turn off "Require review from Code Owners".
+
+The job checks out only the default branch and dev-tooling, and fetches the PR's commits as data;
+nothing from the PR runs. Only a PR into the default branch is judged: a check run belongs to a
+commit, so a pass judged by another branch's rules could stand for the same commit in a PR into
+`main`. The assessor runs before the app's token is made. If the job fails
+before it posts anything, no `owner-gate` check exists for the head, so the PR can't merge. A new
+push is a new commit, so an earlier verdict never carries over. A PR's runs go one at a time,
+so the newest verdict is posted last. A run that fails after an earlier one passed leaves that pass
+in place, so re-run a failed `owner-gate` job before trusting the check.
+
+The Ralph loop asks for your review only when a check fails. A PR the gate passes doesn't wait
+for you.
 
 ### Re-running them after an approval
 
