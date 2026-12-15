@@ -556,7 +556,11 @@ class _Loop:
         return self.red_main()
 
     def red_main(self) -> str | None:
-        self.rerun_unstarted("main", self.github.main_never_started())
+        self.rerun_unstarted(
+            "main",
+            self.github.main_never_started(),
+            "giving up on it, as a cancelled run doesn't hold main red",
+        )
         if not (checks := self.github.red_checks()):
             self.red.green()
             return None
@@ -774,12 +778,12 @@ class _Loop:
             self.github.explain(each, brief.NOTHING_YET, overwrite=True)
 
     def rerun_never_started(self, pr: PullRequest) -> bool:
-        return self.rerun_unstarted(f"PR #{pr.number}", pr.never_started)
+        return self.rerun_unstarted(f"PR #{pr.number}", pr.never_started, "it counts as failed")
 
-    def rerun_unstarted(self, where: str, runs: tuple[Unstarted, ...]) -> bool:
+    def rerun_unstarted(self, where: str, runs: tuple[Unstarted, ...], past_cap: str) -> bool:
         """Re-runs, up to UNSTARTED_RERUNS times each, a run whose job was cancelled before any
         step: no runner took it. Whether one was started; past the cap it counts as a failure,
-        said once with GitHub's annotation."""
+        said once as `past_cap` with GitHub's annotation."""
         started = False
         for unstarted in runs:
             run = unstarted.run
@@ -790,7 +794,7 @@ class _Loop:
                     self.unstarted_reruns[run] = tries
                     self.say(
                         f"{where}: {jobs} was cancelled before any step ran after "
-                        f"{UNSTARTED_RERUNS} re-runs; it counts as failed"
+                        f"{UNSTARTED_RERUNS} re-runs; {past_cap}"
                         + (f": {unstarted.note}" if unstarted.note else "")
                     )
                 continue

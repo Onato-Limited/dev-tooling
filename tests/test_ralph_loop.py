@@ -2734,4 +2734,11 @@ def test_a_job_on_main_cancelled_before_any_step_is_re_run_up_to_the_cap():
     assert github.reran == [950] * 5
     assert "main: ci-mac in run 950 was cancelled before any step ran; re-running it (1/5)" in said
     assert "main: ci-mac in run 950 was cancelled before any step ran; re-running it (5/5)" in said
+    assert (
+        said.count(
+            "main: ci-mac in run 950 was cancelled before any step ran after 5 re-runs; "
+            "giving up on it, as a cancelled run doesn't hold main red"
+        )
+        == 1
+    )
     assert session.worked == list(range(1, 8))

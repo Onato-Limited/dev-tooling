@@ -863,7 +863,7 @@ a run; a sixth such cancellation is a failure, as any other is, and the loop say
 GitHub's annotation (e.g. `The job was not acquired by Runner of type hosted even after multiple
 attempts`). No session is spent on these re-runs. A run on
 `main`'s newest commit with such a job is re-run the same way each time the loop reads `main`'s
-checks.
+checks. Past the cap there it gives up on the run, since a cancelled run doesn't hold `main` red.
 
 A session whose PR can only pass `size` or `codeowners` on your approval requests your review,
 says why in its [brief](#the-brief), and stops with `NEEDS_HUMAN: PR #<n>
