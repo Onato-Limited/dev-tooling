@@ -49,6 +49,7 @@ def test_only_the_open_prs_the_agent_app_opened_are_listed():
         node(61, login="the-app[bot]"),
         node(62, login="the-owner", kind="User"),
         node(63, kind="User"),
+        {**node(64), "author": None},  # a deleted account's PR
     )
 
     assert [pr.number for pr in found] == [60, 61]
@@ -132,3 +133,12 @@ def test_a_repo_without_required_checks_has_no_cancelled_run_to_rerun():
     (found,) = adapter(gh).agent_prs()
 
     assert found.cancelled_runs == ()
+
+
+def test_an_event_whose_actor_is_gone_isnt_the_owners():
+    pr = node(60, auto_merge=False)
+    pr["timelineItems"]["nodes"] = [{"actor": None}]
+
+    (found,) = agent_prs(pr)
+
+    assert found.owner_turned_off is False

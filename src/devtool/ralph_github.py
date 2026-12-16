@@ -744,10 +744,12 @@ class GitHubAdapter:
         data = self._graphql(AGENT_PRS_QUERY, owner=self.owner, repo=self.repo)
         nodes = data["repository"]["pullRequests"]["nodes"]
         mine = (self.bot, self.bot.removesuffix("[bot]"))
+        # A deleted account's PR has no author.
+        bots = ((pr, pr["author"] or {}) for pr in nodes)
         return [
             self._agent_pr(pr, required)
-            for pr in nodes
-            if pr["author"]["__typename"] == "Bot" and pr["author"]["login"] in mine
+            for pr, author in bots
+            if author.get("__typename") == "Bot" and author.get("login") in mine
         ]
 
     def _agent_pr(self, pr: dict, required: list[str]) -> AgentPR:
@@ -767,7 +769,8 @@ class GitHubAdapter:
             merge_arranged=(
                 labelled if self.merge_mode == "label" else pr["autoMergeRequest"] is not None
             ),
-            owner_turned_off=bool(disabled) and disabled[-1]["actor"]["login"] == self.approver,
+            owner_turned_off=bool(disabled)
+            and (disabled[-1]["actor"] or {}).get("login") == self.approver,
             pending=not runs or any(run["conclusion"] is None for run in runs),
             failed=any(run["conclusion"] in RED for run in runs),
             # A set: several required checks are often jobs of one workflow run.
