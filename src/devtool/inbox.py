@@ -50,6 +50,19 @@ class Listed:
 
 
 @dataclass(frozen=True)
+class Proposal:
+    """An issue the improver proposed, with its comments as (author, text)."""
+
+    title: str
+    url: str
+    body: str
+    comments: tuple[tuple[str, str], ...] = ()
+    state: str = "open"
+    approved: bool = False  # the owner added plan-approved
+    is_pull: bool = False  # a PR proposed for the owner's review, which has its own page
+
+
+@dataclass(frozen=True)
 class Response:
     status: int
     body: str = ""

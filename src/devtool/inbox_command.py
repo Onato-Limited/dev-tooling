@@ -17,9 +17,10 @@ from urllib.parse import parse_qs
 
 from devtool import brief
 from devtool.gh import GitHubError, Run, paginate, runner
-from devtool.inbox import Check, Inbox, Listed, Pull, Response, message
+from devtool.inbox import Check, Inbox, Listed, Proposal, Pull, Response, message
 from devtool.pr_create import app_settings, repo_root
 from devtool.ralph_config import ConfigError
+from devtool.ralph_github import PLAN_APPROVED, PROPOSAL
 from devtool.ralph_wiring import approver
 
 WHO = "devtool inbox"
@@ -120,8 +121,45 @@ class GhGitHub:
     def comment(self, number: int, text: str) -> None:
         self._pr("comment", number, "--body-file", "-", stdin=text)
 
+    def proposal(self, number: int) -> Proposal:
+        issue = json.loads(self.run(["api", f"repos/{self.repo}/issues/{number}"]))
+        comments = paginate(self.run, f"repos/{self.repo}/issues/{number}/comments")
+        return Proposal(
+            issue["title"],
+            issue["html_url"],
+            issue["body"] or "",
+            tuple(((c["user"] or {}).get("login", "ghost"), c["body"]) for c in comments),
+            state=issue["state"],
+            approved=PLAN_APPROVED in labels(issue),
+            is_pull="pull_request" in issue,
+        )
+
+    def open_proposals(self) -> list[tuple[int, str]]:
+        path = f"repos/{self.repo}/issues?labels={PROPOSAL}&state=open&per_page=100"
+        return [
+            (issue["number"], issue["title"])
+            for issue in paginate(self.run, path)
+            if "pull_request" not in issue and PLAN_APPROVED not in labels(issue)
+        ]
+
+    def accept(self, number: int) -> None:
+        self._issue("edit", number, "--add-label", PLAN_APPROVED)
+
+    def decline(self, number: int) -> None:
+        self._issue("close", number, "--reason", "not planned")
+
+    def comment_issue(self, number: int, text: str) -> None:
+        self._issue("comment", number, "--body-file", "-", stdin=text)
+
     def _pr(self, action: str, number: int, *args: str, stdin: str | None = None) -> str:
         return self.run(["pr", action, str(number), "-R", self.repo, *args], stdin)
+
+    def _issue(self, action: str, number: int, *args: str, stdin: str | None = None) -> str:
+        return self.run(["issue", action, str(number), "-R", self.repo, *args], stdin)
+
+
+def labels(issue: dict) -> set[str]:
+    return {label["name"] for label in issue["labels"]}
 
 
 def host_name(host: str) -> str:

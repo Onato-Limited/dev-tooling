@@ -26,6 +26,7 @@ from devtool.ralph import (
 )
 
 DRAFT, PLAN_APPROVED = "draft", "plan-approved"
+PROPOSAL = "proposal"  # an improver proposal, waiting for the owner in `devtool inbox`
 AGENT_MARKER = "> 🤖 Agent comment — written by Claude Code"
 
 
