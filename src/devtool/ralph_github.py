@@ -211,13 +211,17 @@ query($owner: String!, $repo: String!, $number: Int!, $branch: String!) {
 AGENT_PRS_QUERY = """
 query($owner: String!, $repo: String!) {
   repository(owner: $owner, name: $repo) {
-    pullRequests(states: OPEN, first: 50) { nodes {
+    pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
+      nodes {
       number headRefOid mergeStateStatus
       author { __typename login }
       autoMergeRequest { enabledAt }
       labels(first: 20) { nodes { name } }
-      timelineItems(last: 1, itemTypes: [AUTO_MERGE_DISABLED_EVENT]) {
-        nodes { ... on AutoMergeDisabledEvent { actor { login } } }
+      timelineItems(last: 20, itemTypes: [AUTO_MERGE_DISABLED_EVENT, UNLABELED_EVENT]) {
+        nodes {
+          ... on AutoMergeDisabledEvent { actor { login } }
+          ... on UnlabeledEvent { actor { login } label { name } }
+        }
       }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
         ... on CheckRun { name conclusion startedAt checkSuite { workflowRun { databaseId } } }
@@ -748,7 +752,13 @@ class GitHubAdapter:
 
     def _agent_pr(self, pr: dict, required: list[str]) -> AgentPR:
         runs = newest_runs(pr["commits"]["nodes"][-1]["commit"]).values()
-        disabled = pr["timelineItems"]["nodes"]
+        # How the merge mode turns a merge off: auto-merge disabled, or the label removed.
+        label = MERGE_WHEN_GREEN if self.merge_mode == "label" else None
+        disabled = [
+            event
+            for event in pr["timelineItems"]["nodes"]
+            if (event["label"]["name"] if "label" in event else None) == label
+        ]
         labelled = any(label["name"] == MERGE_WHEN_GREEN for label in pr["labels"]["nodes"])
         return AgentPR(
             pr["number"],
@@ -757,9 +767,7 @@ class GitHubAdapter:
             merge_arranged=(
                 labelled if self.merge_mode == "label" else pr["autoMergeRequest"] is not None
             ),
-            owner_turned_off=self.merge_mode != "label"
-            and bool(disabled)
-            and disabled[-1]["actor"]["login"] == self.approver,
+            owner_turned_off=bool(disabled) and disabled[-1]["actor"]["login"] == self.approver,
             pending=not runs or any(run["conclusion"] is None for run in runs),
             failed=any(run["conclusion"] in RED for run in runs),
             cancelled_runs=tuple(

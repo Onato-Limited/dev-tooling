@@ -585,9 +585,7 @@ class _Loop:
         except GitHubError as error:  # e.g. it changed since it was read: tried again next pass
             self.say(f"PR #{pr.number}: its auto-merge can't be turned back on yet: {error}")
             return
-        self.say(
-            f"PR #{pr.number} was ready to merge with auto-merge off; the loop turned it back on"
-        )
+        self.say(f"PR #{pr.number} was ready with auto-merge off; the loop turned it back on")
 
     def tell_once(self, text: str) -> None:
         if text not in self.agent_told:

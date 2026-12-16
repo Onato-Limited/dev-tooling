@@ -14,8 +14,11 @@ def node(
     auto_merge=True,
     labels=(),
     disabled_by=None,
+    unlabelled=(),
     runs=(),
 ):
+    events = [{"actor": {"login": disabled_by}}] if disabled_by else []
+    events += [{"actor": {"login": by}, "label": {"name": name}} for by, name in unlabelled]
     return {
         "number": number,
         "author": {"__typename": kind, "login": login},
@@ -23,7 +26,7 @@ def node(
         "mergeStateStatus": state,
         "autoMergeRequest": {"enabledAt": "2026-12-17T08:00:00Z"} if auto_merge else None,
         "labels": {"nodes": [{"name": name} for name in labels]},
-        "timelineItems": {"nodes": [{"actor": {"login": disabled_by}}] if disabled_by else []},
+        "timelineItems": {"nodes": events},
         "commits": {"nodes": [runs_commit(*runs)]},
     }
 
@@ -87,28 +90,34 @@ def test_an_agent_prs_checks_are_its_head_commits_newest_runs(runs, pending, fai
     assert (found.pending, found.failed, found.cancelled_runs) == (pending, failed, cancelled)
 
 
+GREEN = "merge-when-green"
+
+
 @pytest.mark.parametrize(
-    ("disabled_by", "turned_off"), [("the-owner", True), ("someone-else", False), (None, False)]
+    ("mode", "labels", "disabled_by", "unlabelled", "arranged", "turned_off"),
+    [
+        ("auto", (), "the-owner", [], False, True),
+        ("auto", (), "someone-else", [], False, False),
+        ("auto", (), None, [("the-owner", GREEN)], False, False),
+        ("label", (), "the-owner", [("the-owner", GREEN), ("the-owner", "bug")], False, True),
+        ("label", (), "the-owner", [("the-owner", GREEN), ("someone-else", GREEN)], False, False),
+        ("label", (), "the-owner", [], False, False),
+        ("label", (GREEN,), None, [("the-owner", GREEN)], True, True),
+    ],
 )
-def test_the_owner_turned_auto_merge_off_when_they_last_disabled_it(disabled_by, turned_off):
-    (found,) = agent_prs(node(60, auto_merge=False, disabled_by=disabled_by))
+def test_the_owner_turned_the_merge_off_as_the_merge_mode_does_it_last(
+    mode, labels, disabled_by, unlabelled, arranged, turned_off
+):
+    pr = node(60, auto_merge=False, labels=labels, disabled_by=disabled_by, unlabelled=unlabelled)
 
-    assert (found.merge_arranged, found.owner_turned_off) == (False, turned_off)
+    (found,) = agent_prs(pr, merge_mode=mode)
 
-
-@pytest.mark.parametrize(("labels", "arranged"), [((), False), (("merge-when-green",), True)])
-def test_in_label_mode_a_merge_is_arranged_by_the_label(labels, arranged):
-    (found,) = agent_prs(node(60, labels=labels, disabled_by="the-owner"), merge_mode="label")
-
-    assert (found.merge_arranged, found.owner_turned_off) == (arranged, False)
+    assert (found.merge_arranged, found.owner_turned_off) == (arranged, turned_off)
 
 
 def test_a_repo_without_required_checks_has_no_cancelled_run_to_rerun():
     cancelled = node(60, runs=(run("ci", "CANCELLED", "2026-12-17T08:00:00Z", run_id=3),))
-    gh = FakeGh(
-        GitHubError("gh: Not Found (HTTP 404)"),
-        {"repository": {"pullRequests": {"nodes": [cancelled]}}},
-    )
+    gh = FakeGh(GitHubError("HTTP 404"), {"repository": {"pullRequests": {"nodes": [cancelled]}}})
 
     (found,) = adapter(gh).agent_prs()
 

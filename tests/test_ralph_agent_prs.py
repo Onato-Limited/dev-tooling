@@ -71,7 +71,7 @@ def test_a_clean_pr_with_auto_merge_off_gets_it_turned_back_on():
 
     assert github.arranged == [60]
     assert notes == []
-    assert said[1] == "PR #60 was ready to merge with auto-merge off; the loop turned it back on"
+    assert said[1] == "PR #60 was ready with auto-merge off; the loop turned it back on"
 
 
 def test_a_clean_pr_whose_auto_merge_the_owner_turned_off_is_told_to_them_once():
