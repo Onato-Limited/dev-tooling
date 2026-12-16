@@ -1431,3 +1431,69 @@ def test_main_never_started_lists_the_runs_on_mains_newest_commit_cancelled_befo
 
 def test_main_never_started_is_empty_for_a_main_head_with_no_checks_yet():
     assert adapter(FakeGh(main_history(None))).main_never_started() == ()
+
+
+STRICT = {
+    "type": "required_status_checks",
+    "parameters": {"strict_required_status_checks_policy": True},
+}
+LOOSE = {
+    "type": "required_status_checks",
+    "parameters": {"strict_required_status_checks_policy": False},
+}
+NOT_PROTECTED = GitHubError(
+    "gh api …/protection/required_status_checks: HTTP 404: Branch not protected"
+)
+
+
+@pytest.mark.parametrize(
+    ("rules", "protection", "required"),
+    [
+        ([{"type": "pull_request"}, STRICT], None, True),
+        ([LOOSE], NOT_PROTECTED, False),
+        ([], NOT_PROTECTED, False),
+        ([LOOSE], "true\n", True),
+        ([], "false\n", False),
+    ],
+    ids=[
+        "a ruleset's",
+        "a ruleset's, not strict",
+        "no rules",
+        "branch protection's",
+        "loose protection",
+    ],
+)
+def test_requires_up_to_date_reads_the_default_branchs_rules_then_its_protection(
+    rules, protection, required
+):
+    replies = ["main\n", json.dumps(rules)] + ([] if protection is None else [protection])
+    gh = FakeGh(*replies)
+
+    assert adapter(gh).requires_up_to_date() is required
+    protection_call = [
+        "api",
+        "repos/owner/repo/branches/main/protection/required_status_checks",
+        "--jq",
+        ".strict",
+    ]
+    assert gh.calls == [
+        (["api", "repos/owner/repo", "--jq", ".default_branch"], None),
+        (["api", "repos/owner/repo/rules/branches/main"], None),
+        *([] if protection is None else [(protection_call, None)]),
+    ]
+
+
+def test_requires_up_to_date_is_read_once_a_run():
+    gh = FakeGh("main\n", json.dumps([STRICT]))
+    github = adapter(gh)
+
+    assert github.requires_up_to_date() is True
+    assert github.requires_up_to_date() is True
+    assert len(gh.calls) == 2
+
+
+def test_requires_up_to_date_raises_on_any_other_protection_error():
+    gh = FakeGh("main\n", "[]", GitHubError("HTTP 500: Server Error"))
+
+    with pytest.raises(GitHubError, match="HTTP 500"):
+        adapter(gh).requires_up_to_date()

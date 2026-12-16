@@ -242,6 +242,7 @@ class GitHubAdapter:
         self.merge_mode = merge_mode
         self.audit_check = audit_check
         self.local_ci = local_ci
+        self.up_to_date: bool | None = None
 
     def board_workflows(self) -> dict[str, bool]:
         data = self._graphql(WORKFLOWS_QUERY, owner=self.board_owner, project=self.board_number)
@@ -636,6 +637,29 @@ class GitHubAdapter:
                 pr, issues = blame(name, commits, deciding)
                 red.append(RedCheck(name, newest["detailsUrl"], pr, issues))
         return red
+
+    def requires_up_to_date(self) -> bool:
+        """Whether the default branch makes a PR be up to date with it to merge, by a ruleset or
+        by branch protection. Read once a run."""
+        if self.up_to_date is None:
+            repo = self._repo()
+            base = self.run(["api", f"repos/{repo}", "--jq", ".default_branch"]).strip()
+            rules = json.loads(self.run(["api", f"repos/{repo}/rules/branches/{base}"]))
+            self.up_to_date = any(
+                rule["type"] == "required_status_checks"
+                and rule["parameters"]["strict_required_status_checks_policy"]
+                for rule in rules
+            )
+            if not self.up_to_date:
+                path = f"repos/{repo}/branches/{base}/protection/required_status_checks"
+                try:
+                    strict = self.run(["api", path, "--jq", ".strict"])
+                except GitHubError as error:
+                    if "HTTP 404" not in str(error):  # not protected, or no checks required
+                        raise
+                else:
+                    self.up_to_date = strict.strip() == "true"
+        return self.up_to_date
 
     def main_never_started(self) -> tuple[Unstarted, ...]:
         """The workflow runs on main's newest commit with a job cancelled before any step."""

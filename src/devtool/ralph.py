@@ -172,6 +172,7 @@ class GitHub(ReadsBoard, Protocol):
     # The owner's newest comment on the PR since its brief was last edited, by its ID.
     def owner_comment(self, pr: int) -> int | None: ...
     def failed_audit(self) -> str | None: ...  # main's latest audit run's URL, if it is red
+    def requires_up_to_date(self) -> bool: ...  # whether a PR must be up to date to merge
     def red_checks(self) -> list[RedCheck]: ...  # main's red required checks
 
     def main_never_started(self) -> tuple[Unstarted, ...]: ...  # main's head, the same
@@ -919,7 +920,7 @@ class _Loop:
             return "its checks don't pass"
         if pr.unresolved_threads:
             return "a review thread is open"
-        if pr.behind:
+        if pr.behind and self.github.requires_up_to_date():
             if failed := self.session.update(pr):
                 return f"it can't be brought up to date with main: {failed}"
             self.say(f"PR #{pr.number} brought up to date with main")
@@ -944,7 +945,8 @@ class _Loop:
 
     def update_behind(self, prs: list[PullRequest]) -> None:
         for pr in prs:
-            if pr.merged or not pr.behind:
+            # Each update re-runs the PR's CI; where main doesn't require it, a PR behind merges.
+            if pr.merged or not pr.behind or not self.github.requires_up_to_date():
                 continue
             if failed := self.session.update(pr):
                 reason = f"PR #{pr.number} can't be brought up to date with main: {failed}"

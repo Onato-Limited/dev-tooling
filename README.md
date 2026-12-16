@@ -843,8 +843,12 @@ moved to Todo, so it is taken; a drafted one still waits for `plan-approved`.
 
 Each pass takes the lowest-numbered open Todo issue with no open blocker, moves it to In
 progress, and starts `claude` in a worktree of its own on `<prefix>/<issue>-ralph`. The session
-opens a PR, and the loop arranges its merge, keeps it up to date with `main`, and waits for it.
-The issue stays In progress while it waits. In review means you're needed: an issue moves there,
+opens a PR, and the loop arranges its merge, keeps it up to date with `main` where `main`'s rules
+require that, and waits for it.
+A PR is brought up to date only when a ruleset or branch protection on the
+default branch requires branches to be up to date before merging, read once a run; elsewhere a
+PR behind `main` merges as it is, and each update would only re-run its CI. The issue stays In
+progress while it waits. In review means you're needed: an issue moves there,
 and you're told, only when the session says `NEEDS_HUMAN:` or opens no
 PR, or when its PR has had changes requested 3 times, has failed CI 3 runs in a row, can't be
 brought up to date with `main` (a conflict, or `update_hook` failed), or was sent back to its

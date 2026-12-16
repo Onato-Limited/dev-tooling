@@ -28,6 +28,7 @@ class FakeGitHub:
         self.closed_checked = []  # each issue asked about, in order
         self.open_prs = set()  # issues an open PR closes or works on
         self.updates = []  # PRs brought up to date with main, in order
+        self.up_to_date_required = True  # main's rules make a PR be up to date to merge
         self.pr_fails = []  # errors the next PR reads raise, one each
         self.unreadable = set()  # PRs whose query GitHub keeps failing to answer
         self.arranged = []  # PRs whose merge the loop arranged, in order
@@ -99,6 +100,9 @@ class FakeGitHub:
 
     def policy_violations(self):
         return self.violations
+
+    def requires_up_to_date(self):
+        return self.up_to_date_required
 
     def red_checks(self):
         return list(self.red)
