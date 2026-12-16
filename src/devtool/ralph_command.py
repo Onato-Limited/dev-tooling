@@ -19,6 +19,7 @@ from devtool.gh import GitHubError, Run, runner
 from devtool.ralph import Devices, GitHub, Session, dry_run
 from devtool.ralph_config import Config, ConfigError, load
 from devtool.ralph_github import GitHubAdapter
+from devtool.ralph_runs import running
 from devtool.ralph_session import ClaudeSession, SessionTokens
 from devtool.ralph_token import TokenError, Tokens, github_post, keychain_key, openssl_signer
 from devtool.ralph_wiring import CommandDevices, DevicesError, Runner, approver, bot, notifier
@@ -227,28 +228,29 @@ def main(
     )
     args = parser.parse_args(argv)
     repo = repo or Path.cwd()
-    parts = None
+    parts = None  # pragma: no mutate  (only its truth is read)
     try:
         config = load(repo / ".ralph" / "config")
         parts = connect(config, repo, args.local_ci)
         if args.dry_run:
             print(dry_run(args.milestone, parts.github))
             return 0
-        parts.preflight()
-        ralph.run(
-            args.milestone,
-            parts.github,
-            parts.session,
-            parts.notify,
-            time.time,
-            time.sleep,
-            args.max_iterations,
-            improves=parts.improves,
-            devices=parts.devices,
-            say=parts.say,
-            local_ci=parts.local_ci,
-            local_audit=parts.local_audit,
-        )
+        with running(repo, args.milestone):
+            parts.preflight()
+            ralph.run(
+                args.milestone,
+                parts.github,
+                parts.session,
+                parts.notify,
+                time.time,
+                time.sleep,
+                args.max_iterations,
+                improves=parts.improves,
+                devices=parts.devices,
+                say=parts.say,
+                local_ci=parts.local_ci,
+                local_audit=parts.local_audit,
+            )
     except ConfigError as error:
         print(error)
         return 1

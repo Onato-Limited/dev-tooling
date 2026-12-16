@@ -494,12 +494,17 @@ def script(path: Path, body: str) -> None:
 
 
 def events(log: Path) -> list[dict]:
-    """The log's stream events, newest last; stderr shares the log, and a killed session cuts its
+    """The log's stream events, newest last."""
+    return parsed(log.read_text().splitlines())
+
+
+def parsed(lines: list[str]) -> list[dict]:
+    """The lines that are stream events; stderr shares the log, and a killed session cuts its
     last line."""
     found = []
-    for line in log.read_text().splitlines():
+    for line in lines:
         with contextlib.suppress(json.JSONDecodeError):
-            event = json.loads(line) if line[:1] == "{" else None
+            event = json.loads(line)
             found += [event] if isinstance(event, dict) else []
     return found
 

@@ -16,6 +16,7 @@ from devtool.gh import GitHubError
 from devtool.ralph import TODO, Issue, Outcome, PullRequest
 from devtool.ralph_command import NoDevices, Parts, assemble, branch_prefix, main, progress
 from devtool.ralph_config import Config, ConfigError
+from devtool.ralph_runs import Runs
 from devtool.ralph_session import Bot
 from devtool.ralph_token import TokenError
 from devtool.ralph_wiring import CommandDevices, DevicesError
@@ -327,6 +328,64 @@ def test_a_run_gets_the_iteration_cap_and_the_improver_and_tells_only_the_owner(
     )
     assert notes[-1].startswith("Ralph loop stopped: iteration cap (1) reached.")
     assert (session.improved, capsys.readouterr().out) == ([((40,), 1)], "")
+
+
+def test_the_loop_gets_the_checkout_and_really_sleeps(tmp_path, monkeypatch):
+    config_file(tmp_path)
+    connected, ran = [], []
+    built = Parts(FakeGitHub([]), None, NoDevices(), None, improves=False)
+    monkeypatch.setattr(ralph_command.ralph, "run", lambda *args, **kwargs: ran.append(args))
+
+    def connect(config, repo, local_ci):
+        connected.append(repo)
+        return built
+
+    assert main(["--milestone", "2"], repo=tmp_path, connect=connect) == 0
+    assert connected == [tmp_path]
+    assert ran[0][4:6] == (time.time, time.sleep)
+
+
+def test_its_help_names_the_command_and_says_what_each_option_is_for(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "500")
+
+    with pytest.raises(SystemExit):
+        main(["--help"])
+
+    out = capsys.readouterr().out
+    helps = {line.rsplit("  ", 1)[-1] for line in out.splitlines()}  # each after its option
+    assert out.startswith("usage: devtool ralph ")
+    assert "Run the Ralph loop on a milestone of the project in the current directory" in out
+    assert {
+        "the parent issue",
+        "print the next issue and stop",
+        "sessions to start at most; 0 for no cap",
+        "for when Actions can't run: count the PRs' local-ci runs, not their check runs",
+    } <= helps
+
+
+def test_without_a_milestone_it_says_one_is_required(capsys):
+    with pytest.raises(SystemExit):
+        main([])
+
+    assert "the following arguments are required: --milestone" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("argv", "listed"), [([], [2]), (["--dry-run"], [])])
+def test_a_loop_is_marked_as_running_until_it_ends_but_a_dry_run_is_not(tmp_path, argv, listed):
+    config_file(tmp_path)
+    seen = []
+
+    class Watched(FakeGitHub):
+        def milestone_issues(self, milestone):
+            seen.append([loop.milestone for loop in Runs(tmp_path).loops()])
+            return super().milestone_issues(milestone)
+
+    github = Watched([])
+    built = Parts(github, FakeSession(github, {}), NoDevices(), lambda _: None, improves=False)
+
+    assert main(["--milestone", "2", *argv], repo=tmp_path, connect=Connect(built)) == 0
+    assert seen[0] == listed
+    assert Runs(tmp_path).loops() == []
 
 
 def test_a_live_run_mints_as_the_configured_app_reading_its_key_only_to_sign(tmp_path, monkeypatch):
