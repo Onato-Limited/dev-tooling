@@ -10,6 +10,9 @@ DIFF = "diff --git a/src/a.py b/src/a.py\n+x = 1\n"
 RULES = {"CODING_STANDARDS.md": "Write tests first.\n"}
 PRINT = fingerprint(DIFF, "feat: a", "Closes #1", RULES)
 APPROVED_ON = "c" * 40
+FIRST = "no earlier review of this PR to compare with"
+CHANGED = "the diff, title, body or rules changed since the last review"
+ASKED = "the last review of these asked for changes"
 
 
 class Repo:
@@ -29,7 +32,7 @@ class Repo:
         self.fails = fails
 
     def __call__(self, args, **kwargs):
-        if self.fails:
+        if self.fails is not None:
             raise subprocess.CalledProcessError(1, args, "", self.fails)
         args = [a for a in args if not a.startswith(("--attr-source=", "--full-index"))]
         if args[:3] == ["git", "diff", "--name-only"]:
@@ -41,7 +44,7 @@ class Repo:
         elif args[:2] == ["git", "diff"]:
             out = self.diff
         else:
-            assert args[:3] == ["gh", "pr", "view"]
+            assert args == ["gh", "pr", "view", "7", "--json", "headRefOid,title,body,comments"]
             out = json.dumps(self.view)
         return subprocess.CompletedProcess(args, 0, out, "")
 
@@ -80,10 +83,10 @@ def test_an_unchanged_diff_after_a_merge_from_the_base_branch_skips_the_review(
 @pytest.mark.parametrize(
     ("repo", "why"),
     [
-        (Repo(), "no earlier review of this PR to compare with"),
-        (Repo([review("APPROVE", "0" * 64)]), "the diff, title, body or rules changed since"),
-        (Repo([review("APPROVE", PRINT), review("REQUEST_CHANGES", PRINT)]), "asked for changes"),
-        (Repo([review("APPROVE", PRINT, login="a-stranger")]), "no earlier review of this PR"),
+        (Repo(), FIRST),
+        (Repo([review("APPROVE", "0" * 64)]), CHANGED),
+        (Repo([review("APPROVE", PRINT), review("REQUEST_CHANGES", PRINT)]), ASKED),
+        (Repo([review("APPROVE", PRINT, login="a-stranger")]), FIRST),
         (
             Repo(
                 [
@@ -94,7 +97,7 @@ def test_an_unchanged_diff_after_a_merge_from_the_base_branch_skips_the_review(
                     )
                 ]
             ),
-            "asked for changes",
+            ASKED,
         ),
         (
             Repo(
@@ -105,7 +108,7 @@ def test_an_unchanged_diff_after_a_merge_from_the_base_branch_skips_the_review(
                     }
                 ]
             ),
-            "no earlier review of this PR",
+            FIRST,
         ),
     ],
     ids=[
@@ -123,7 +126,7 @@ def test_the_review_runs_unless_the_last_one_approved_the_same_fingerprint(
     code, outputs, err = decide(tmp_path, monkeypatch, capsys, repo)
 
     assert (code, outputs["skip"]) == (0, "false")
-    assert why in err
+    assert err == f"Review: {why}; reviewing.\n"
 
 
 def test_a_diff_that_changes_github_is_always_reviewed(tmp_path, monkeypatch, capsys):
@@ -135,15 +138,27 @@ def test_a_diff_that_changes_github_is_always_reviewed(tmp_path, monkeypatch, ca
     )
 
     assert (code, outputs) == (0, {"fingerprint": approved, "skip": "false"})
-    assert "the diff changes .github/, so it is always reviewed" in err
+    assert err == "Review: the diff changes .github/, so it is always reviewed; reviewing.\n"
 
 
-def test_when_the_pr_cant_be_read_the_review_runs(tmp_path, monkeypatch, capsys):
-    code, outputs, err = decide(tmp_path, monkeypatch, capsys, Repo(fails="HTTP 502"))
+@pytest.mark.parametrize(
+    ("stderr", "detail"),
+    [
+        ("HTTP 502\n", "HTTP 502"),
+        (
+            "",
+            "Command '['git', '--attr-source=origin/main', 'diff', '--full-index', "
+            "'origin/main...HEAD']' returned non-zero exit status 1.",
+        ),
+    ],
+)
+def test_when_the_pr_cant_be_read_the_review_runs(tmp_path, monkeypatch, capsys, stderr, detail):
+    code, outputs, err = decide(tmp_path, monkeypatch, capsys, Repo(fails=stderr))
 
     assert (code, outputs) == (0, {"skip": "false"})
-    assert "can't tell whether this PR changed since its last review" in err
-    assert "HTTP 502" in err
+    assert err == (
+        f"Review: can't tell whether this PR changed since its last review ({detail}); reviewing.\n"
+    )
 
 
 @pytest.mark.parametrize(
