@@ -95,3 +95,10 @@ def test_the_readmes_caller_passes_the_token_by_name_as_inherit_works_only_in_on
     job = yaml.safe_load(textwrap.dedent(caller))["jobs"]["owner-gate"]
     assert job["secrets"] == {"CLAUDE_CODE_OAUTH_TOKEN": "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"}
     assert "`secrets: inherit` works only for a caller in the same organization" in readme
+
+
+def test_the_apps_secrets_are_not_declared_so_the_environments_are_read():
+    # A secret declared under workflow_call reads as the caller's value, empty when not passed,
+    # even with the job's environment holding one of the same name.
+    assert list(WORKFLOW[True]["workflow_call"]["secrets"]) == ["CLAUDE_CODE_OAUTH_TOKEN"]
+    assert JOB["environment"] == "owner-gate"
