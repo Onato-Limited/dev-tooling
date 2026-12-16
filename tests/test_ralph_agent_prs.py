@@ -37,7 +37,14 @@ def test_a_blocked_agent_pr_has_its_cancelled_runs_rerun_once_per_head():
 
 
 @pytest.mark.parametrize(
-    "unsettled", [{"pending": True}, {"failed": True}, {"state": "CLEAN"}, {"state": "DIRTY"}]
+    "unsettled",
+    [
+        {"pending": True},
+        {"failed": True},
+        {"state": "CLEAN"},
+        {"state": "DIRTY"},
+        {"cancelled_runs": ()},
+    ],
 )
 def test_only_a_blocked_pr_whose_checks_finished_and_none_failed_is_rerun(unsettled):
     github, *_ = passes([replace(BLOCKED, **unsettled)])

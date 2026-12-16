@@ -661,7 +661,7 @@ class GitHubAdapter:
         """The checks .github/required-checks names on main; None for a repo without one."""
         path = f"repos/{self._repo()}/contents/.github/required-checks"
         try:
-            listed = self.run(["api", path, "-H", "Accept: application/vnd.github.raw"], None)
+            listed = self.run(["api", path, "-H", "Accept: application/vnd.github.raw"])
         except GitHubError as error:
             if "HTTP 404" in str(error):
                 return None
