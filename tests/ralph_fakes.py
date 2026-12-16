@@ -60,6 +60,11 @@ class FakeGitHub:
         self.approved_proposals_ = []  # proposals the owner approved, not yet in the milestone
         self.adopted = []  # (proposal, milestone) for each taken in
         self.rerun_refusals = []  # errors the next re-runs raise, one each
+        self.agent_prs_ = []  # the open PRs the agent app opened
+        self.arrange_refusals = []  # errors the next merges arranged raise, one each
+
+    def agent_prs(self):
+        return list(self.agent_prs_)
 
     def rerun_failed(self, run):
         if self.rerun_refusals:
@@ -88,6 +93,8 @@ class FakeGitHub:
         return self.prs[number]
 
     def arrange_merge(self, pr):
+        if self.arrange_refusals:
+            raise GitHubError(self.arrange_refusals.pop(0))
         self.arranged.append(pr)
 
     def has_open_pr(self, issue):
