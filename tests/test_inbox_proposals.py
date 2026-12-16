@@ -56,19 +56,6 @@ def test_a_proposals_page_shows_it_escaped_with_its_comments_and_a_way_back():
     assert "<h2>the-agent[bot]</h2>\n<pre>Evidence: &lt;three&gt; PRs.</pre>" in page.body
 
 
-def test_a_proposals_page_offers_approve_decline_and_a_comment_each_with_the_token():
-    body = inbox(Proposals()).get(ISSUE).body
-
-    token = f'<input type="hidden" name="token" value="{TOKEN}">'
-    form = f'<form method="post" action="{ISSUE}">\n{token}'
-    assert (
-        f'{form}\n<button name="action" value="approve">Approve: the loop builds it</button>'
-        in (body)
-    )
-    assert f'{form}\n<button name="action" value="decline">Decline: close it</button>' in body
-    assert f'{form}\n<textarea name="comment"' in body
-
-
 @pytest.mark.parametrize(
     ("form", "accepted", "declined", "said"),
     [
@@ -94,24 +81,6 @@ def test_a_proposal_post_without_the_token_does_nothing():
 
     assert inbox(github).post(ISSUE, {"token": "old", "action": "approve"}).status == 403
     assert github.accepted == []
-
-
-@pytest.mark.parametrize(
-    ("proposal", "note"),
-    [
-        (Proposal("T", URL, "b", state="closed"), "<p>This proposal is closed.</p>"),
-        (
-            Proposal("T", URL, "b", approved=True),
-            "<p>You approved it.</p>",
-        ),
-    ],
-)
-def test_a_decided_proposal_says_so_and_offers_no_buttons(proposal, note):
-    body = inbox(Proposals(proposal)).get(ISSUE).body
-
-    assert note in body
-    assert 'value="approve"' not in body and 'value="decline"' not in body
-    assert '<textarea name="comment"' in body
 
 
 def test_a_pr_proposed_is_sent_to_its_pr_page():
@@ -173,7 +142,7 @@ HEAD = (
         (Proposal("T", URL, "b", state="closed"), "<p>This proposal is closed.</p>"),
         (
             Proposal("T", URL, "b", approved=True),
-            "<p>You approved it.</p>",
+            "<p>It is labelled plan-approved. The loop takes it only if you added that.</p>",
         ),
     ],
     ids=["open", "closed", "approved"],
@@ -190,8 +159,9 @@ def test_a_proposals_whole_page(proposal, middle):
 def test_a_post_with_neither_an_action_nor_text_does_nothing():
     github = Proposals()
 
-    inbox(github).post(ISSUE, {"token": TOKEN})
+    answer = inbox(github).post(ISSUE, {"token": TOKEN})
 
+    assert answer.status == 303
     assert (github.accepted, github.declined, github.issue_comments) == ([], [], [])
 
 
@@ -215,3 +185,23 @@ def test_an_unknown_page_says_where_pages_are():
         "and a proposal&#x27;s /&lt;owner&gt;/&lt;repo&gt;/issues/&lt;n&gt;."
     )
     assert f"<p>{text}</p>" in answer.body
+
+
+@pytest.mark.parametrize("form", [{"action": "decline"}, {"action": "decline", "comment": ""}])
+def test_a_post_to_a_prs_page_never_reaches_the_issue_actions(form):
+    github = Proposals()
+
+    answer = inbox(github).post("/owner/repo/pull/40", {"token": TOKEN, **form})
+
+    assert answer.status == 303
+    assert (github.accepted, github.declined, github.issue_comments) == ([], [], [])
+
+
+def test_a_post_to_a_proposed_prs_issue_page_goes_to_its_pr_page_and_acts_on_nothing():
+    github = Proposals(Proposal("T", URL, "b", is_pull=True))
+
+    answer = inbox(github).post(ISSUE, {"token": TOKEN, "action": "decline"})
+
+    assert (answer.status, answer.location) == (303, "/owner/repo/pull/65")
+    assert (github.accepted, github.declined, github.issue_comments) == ([], [], [])
+    assert github.asked == [65]

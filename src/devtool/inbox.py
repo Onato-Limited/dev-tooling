@@ -130,11 +130,15 @@ class Inbox:
                 return message(403, STALE)
             text = form.get("comment", "").strip()
             action = form.get("action")
-            if kind == "pull" and action == "approve":
-                github.approve(number)
-            elif kind == "pull" and text:
-                github.comment(number, text)
-            elif action == "approve":
+            if kind == "pull":
+                if action == "approve":
+                    github.approve(number)
+                elif text:
+                    github.comment(number, text)
+                return Response(303, location=path)
+            if github.proposal(number).is_pull:
+                return Response(303, location=path.replace("/issues/", "/pull/"))
+            if action == "approve":
                 github.accept(number)
             elif action == "decline":
                 github.decline(number)
@@ -242,7 +246,9 @@ class Inbox:
         if proposal.state != "open":
             parts.append("<p>This proposal is closed.</p>")
         elif proposal.approved:
-            parts.append("<p>You approved it.</p>")
+            parts.append(
+                "<p>It is labelled plan-approved. The loop takes it only if you added that.</p>"
+            )
         else:
             parts += [
                 f'{form}\n<button name="action" value="approve">'
