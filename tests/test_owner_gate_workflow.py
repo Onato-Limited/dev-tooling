@@ -1,6 +1,9 @@
+import os
+import subprocess
 import textwrap
 from pathlib import Path
 
+import pytest
 import yaml
 
 WORKFLOW = yaml.safe_load(Path(".github/workflows/owner-gate.yml").read_text())
@@ -102,3 +105,38 @@ def test_the_apps_secrets_are_not_declared_so_the_environments_are_read():
     # even with the job's environment holding one of the same name.
     assert list(WORKFLOW[True]["workflow_call"]["secrets"]) == ["CLAUDE_CODE_OAUTH_TOKEN"]
     assert JOB["environment"] == "owner-gate"
+
+
+def guard_run(app_id, app_key):
+    return subprocess.run(
+        ["bash", "-c", step("Refuse an empty app secret")["run"]],
+        env={"PATH": os.environ["PATH"], "APP_ID": app_id, "APP_KEY": app_key},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_app_secrets_are_checked_just_before_the_token_is_made():
+    names = [s.get("name") for s in STEPS]
+    guard = step("Refuse an empty app secret")
+
+    assert names.index(guard["name"]) == names.index("Make the owner-gate app's token") - 1
+    assert guard["env"] == {
+        "APP_ID": "${{ secrets.OWNER_GATE_APP_ID }}",
+        "APP_KEY": "${{ secrets.OWNER_GATE_APP_KEY }}",
+    }
+    assert guard_run("1", "key").returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("app_id", "app_key", "empty"),
+    [("", "key", "OWNER_GATE_APP_ID"), ("1", "", "OWNER_GATE_APP_KEY")],
+)
+def test_an_empty_app_secret_fails_naming_it(app_id, app_key, empty):
+    run = guard_run(app_id, app_key)
+
+    assert run.returncode == 1
+    assert run.stdout == (
+        f"::error::{empty} reads as empty in this job. Either it isn't set in the repository's "
+        "`owner-gate` environment, or that environment's secrets don't reach this workflow.\n"
+    )
