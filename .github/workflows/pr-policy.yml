@@ -26,6 +26,10 @@ on:
         description: Gitignore-style patterns, one per line, limiting where the pattern applies
         type: string
         default: ""
+      max-title-length:
+        description: The longest PR title `pr-shape` passes, in characters; 0 for no limit
+        type: number
+        default: 0
       approval-checks:
         description: Run size and codeowners here; false when the caller runs pr-approval.yml
         type: boolean
@@ -255,6 +259,7 @@ jobs:
           PATHS: ${{ inputs.concurrency-paths }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
           APPROVER: ${{ inputs.approver }}
+          MAX_TITLE_LENGTH: ${{ inputs.max-title-length }}
         run: |
           printf '%s' "$BODY" > "$RUNNER_TEMP/body.md"
           git --attr-source="origin/$BASE_REF" -c core.quotePath=false diff -U0 "origin/$BASE_REF...HEAD" \
@@ -262,7 +267,7 @@ jobs:
               --title "$TITLE" --body-file "$RUNNER_TEMP/body.md" \
               --concurrency-pattern "$PATTERN" --concurrency-paths "$PATHS" \
               --author "$AUTHOR" --approver "$APPROVER" \
-              --labels-file "$RUNNER_TEMP/labels.txt"
+              --labels-file "$RUNNER_TEMP/labels.txt" --max-title-length "$MAX_TITLE_LENGTH"
   secrets:
     runs-on: ubuntu-latest
     permissions:

@@ -2348,3 +2348,13 @@ def test_every_failed_checks_log_is_kept_beside_the_others(caller, tmp_path):
     kept = tmp_path / "logs" / "7"
     assert (kept / "build.log").read_text() == "b\n"
     assert (kept / "lint.log").read_text() == "l\n"
+
+
+def test_pr_shape_holds_the_title_to_the_callers_max_title_length(caller, tmp_path, capsys):
+    forge = caller(policy("pr-shape", "      max-title-length: 10\n"), **WELL_SHAPED)
+
+    run_local_ci(forge, tmp_path)
+
+    assert "call / pr-shape: fail\n" in capsys.readouterr().out
+    log = (tmp_path / "logs" / "7" / "call-pr-shape.log").read_text()
+    assert "title is 14 characters; the limit is 10" in log
