@@ -1146,7 +1146,10 @@ session's last message must end with a `PR: #<number>` line once it has a PR, an
 
 `.ralph/IMPROVE.md` is the improver's prompt, with `{prs}` filled in (`PRs #60, #61`). It
 ends with a `PR: #<number>` line for each PR it opens and a `PROPOSED: #<number>` line for
-each issue it proposes; you're told about each proposal. devtool adds its own instructions to
+each issue it proposes. The loop labels each proposal `proposal`, and its message to you links to
+the proposal's page in [`devtool inbox`](#the-inbox), or to the issue if `inbox_url` isn't set.
+Once you approve it there (your `plan-approved`, which nobody has taken off since), the loop's next
+pass makes it a sub-issue of the milestone, takes off `proposal`, and moves it to Todo. devtool adds its own instructions to
 the end: the improver stays with each PR it opens through its checks and review, fixing findings
 and resolving threads as an issue session does, and asks for your review when only `size` or
 `codeowners` fails.
@@ -1193,6 +1196,13 @@ A PR's page, `/<owner>/<repo>/pull/<n>`, shows the PR's [brief](#the-brief) as p
 checks' states, each linked to its run, an **Approve** button and a text field. Approve posts your approving review; the field posts a PR comment, which the
 [Ralph loop](#ralph-loop) hands to a resumed session. Both go through `gh`, so they are yours,
 exactly as if made on GitHub, and the page holds nothing itself: every view is read from GitHub.
+Each page links back to the list.
+
+Below the PRs, the list shows each open issue labelled `proposal` that you haven't approved yet:
+an issue the improver proposed. Its page, `/<owner>/<repo>/issues/<n>`, shows the issue and its
+comments, with **Approve**, **Decline** and a text field. Approve adds `plan-approved` as you.
+Decline closes it as not planned. The
+field posts an issue comment. A proposed PR's number goes to its PR page.
 It reads each repo's app slug from that checkout's `.ralph/config`, since only the app's bot's
 comment, or yours, counts as the brief.
 
