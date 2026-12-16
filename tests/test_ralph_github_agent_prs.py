@@ -142,3 +142,22 @@ def test_an_event_whose_actor_is_gone_isnt_the_owners():
     (found,) = agent_prs(pr)
 
     assert found.owner_turned_off is False
+
+
+@pytest.mark.parametrize(
+    ("disabled_by", "unlabelled", "mode", "turned_off"),
+    [
+        (None, [], "auto", False),
+        ("someone-else", [], "auto", True),
+        (None, [("someone-else", GREEN)], "label", True),
+        (None, [("someone-else", "bug")], "label", False),
+    ],
+)
+def test_a_merge_turned_off_by_anyone_was_arranged_before(
+    disabled_by, unlabelled, mode, turned_off
+):
+    pr = node(60, auto_merge=False, disabled_by=disabled_by, unlabelled=unlabelled)
+
+    (found,) = agent_prs(pr, merge_mode=mode)
+
+    assert found.turned_off is turned_off

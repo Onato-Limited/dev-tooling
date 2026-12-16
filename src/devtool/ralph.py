@@ -96,6 +96,7 @@ class AgentPR:
     head: str
     state: str  # CLEAN, BLOCKED, DIRTY, …
     merge_arranged: bool = False  # auto-merge on, or the merge label in label mode
+    turned_off: bool = False  # its merge was arranged once, and then turned off
     owner_turned_off: bool = False  # the owner turned its auto-merge off last
     pending: bool = False
     failed: bool = False
@@ -571,8 +572,10 @@ class _Loop:
         self.agent_reran[pr.number] = (pr.head, pr.cancelled_runs)
 
     def rearm_merge(self, pr: AgentPR) -> None:
-        """A ready PR whose auto-merge is off gets it back, unless the owner turned it off."""
-        if pr.state != "CLEAN" or pr.merge_arranged:
+        """A ready PR whose auto-merge was turned off gets it back, unless the owner turned it off.
+        One whose merge was never arranged is left alone: the loop hands some to the owner on
+        purpose, and arranging their merge could merge them before the owner answers."""
+        if pr.state != "CLEAN" or pr.merge_arranged or not pr.turned_off:
             return
         if pr.owner_turned_off:
             self.tell_once(

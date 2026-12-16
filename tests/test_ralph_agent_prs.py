@@ -47,9 +47,13 @@ def test_a_blocked_agent_pr_has_its_cancelled_runs_rerun_once_per_head():
     ],
 )
 def test_only_a_blocked_pr_whose_checks_finished_and_none_failed_is_rerun(unsettled):
-    github, *_ = passes([replace(BLOCKED, **unsettled)])
+    pr = replace(BLOCKED, **unsettled)
+
+    github, _, notes, said = passes([pr], [pr])
 
     assert github.reran == []
+    assert notes == []
+    assert not any("PR #60" in line for line in said)
 
 
 def test_a_pr_still_blocked_after_its_reruns_is_told_to_the_owner_once():
@@ -65,7 +69,7 @@ def test_a_pr_still_blocked_after_its_reruns_is_told_to_the_owner_once():
 
 
 def test_a_clean_pr_with_auto_merge_off_gets_it_turned_back_on():
-    clean = AgentPR(60, head="a", state="CLEAN")
+    clean = AgentPR(60, head="a", state="CLEAN", turned_off=True)
 
     github, _, notes, said = passes([clean], [replace(clean, merge_arranged=True)])
 
@@ -75,7 +79,9 @@ def test_a_clean_pr_with_auto_merge_off_gets_it_turned_back_on():
 
 
 def test_a_clean_pr_whose_auto_merge_the_owner_turned_off_is_told_to_them_once():
-    github, _, notes, _ = passes([AgentPR(60, head="a", state="CLEAN", owner_turned_off=True)])
+    owners = AgentPR(60, head="a", state="CLEAN", turned_off=True, owner_turned_off=True)
+
+    github, _, notes, _ = passes([owners])
 
     assert github.arranged == []
     assert notes == [
@@ -93,10 +99,20 @@ def test_a_rerun_github_refuses_is_said_and_tried_again_next_pass():
 
 
 def test_a_merge_github_refuses_to_arrange_is_said_and_tried_again_next_pass():
-    clean = AgentPR(60, head="a", state="CLEAN")
+    clean = AgentPR(60, head="a", state="CLEAN", turned_off=True)
 
     github, session, _, said = passes([clean], issues=2, arrange_refusals=["not allowed"])
 
     assert session.worked == [7, 8]
     assert github.arranged == [60]
     assert "PR #60: its auto-merge can't be turned back on yet: not allowed" in said
+
+
+def test_a_clean_pr_whose_merge_was_never_arranged_is_left_alone():
+    # Such as a loop issue's PR handed to the owner with a question: arranging its merge could
+    # merge it before they answer.
+    github, _, notes, said = passes([AgentPR(60, head="a", state="CLEAN")])
+
+    assert github.arranged == []
+    assert notes == []
+    assert not any("PR #60" in line for line in said)
