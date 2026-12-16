@@ -16,6 +16,8 @@ def node(
     disabled_by=None,
     unlabelled=(),
     runs=(),
+    branch="someone/feature",
+    threads=(),
 ):
     events = [{"actor": {"login": disabled_by}}] if disabled_by else []
     events += [{"actor": {"login": by}, "label": {"name": name}} for by, name in unlabelled]
@@ -23,6 +25,8 @@ def node(
         "number": number,
         "author": {"__typename": kind, "login": login},
         "headRefOid": f"{number}abc",
+        "headRefName": branch,
+        "reviewThreads": {"nodes": [{"isResolved": resolved} for resolved in threads]},
         "mergeStateStatus": state,
         "autoMergeRequest": {"enabledAt": "2026-12-17T08:00:00Z"} if auto_merge else None,
         "labels": {"nodes": [{"name": name} for name in labels]},
@@ -161,3 +165,17 @@ def test_a_merge_turned_off_by_anyone_was_arranged_before(
     (found,) = agent_prs(pr, merge_mode=mode)
 
     assert found.turned_off is turned_off
+
+
+def test_an_agent_pr_reads_its_unresolved_threads_and_the_issue_whose_branch_it_is_on():
+    found = agent_prs(
+        node(60, branch="someone/12-ralph", threads=(True, False, False)),
+        node(61, branch="someone/12-ralph-2"),
+        node(62, branch="other/12-ralph"),
+    )
+
+    assert [(pr.number, pr.issue, pr.unresolved_threads) for pr in found] == [
+        (60, 12, 2),
+        (61, None, 0),
+        (62, None, 0),
+    ]

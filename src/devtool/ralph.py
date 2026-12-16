@@ -101,6 +101,8 @@ class AgentPR:
     pending: bool = False
     failed: bool = False
     cancelled_runs: tuple[int, ...] = ()  # the workflow runs of its required checks' cancelled runs
+    issue: int | None = None  # the loop issue whose branch it is on
+    unresolved_threads: int = 0
 
 
 @dataclass(frozen=True)
@@ -280,6 +282,20 @@ def needs_session(pr: PullRequest, local: bool) -> str | None:
 
 def is_approval_check(name: str) -> bool:
     return name.rpartition("/")[2].strip() in APPROVAL_CHECKS
+
+
+def trouble(pr: AgentPR) -> str | None:
+    """What only a session or the owner can fix on an agent PR."""
+    found = [
+        why
+        for why, holds in (
+            ("conflicts with its base", pr.state == "DIRTY"),
+            ("has a failed check", pr.failed),
+            ("has unresolved review threads", pr.unresolved_threads > 0),
+        )
+        if holds
+    ]
+    return " and ".join(found) or None
 
 
 def not_green(pr: PullRequest) -> bool:
@@ -541,11 +557,17 @@ class _Loop:
         return None
 
     def look_after_agent_prs(self) -> None:
-        """Before a new issue, every open PR the agent app opened: its cancelled runs re-run and
-        its auto-merge back on, or the owner told once why the loop can't."""
+        """Before a new issue, every open PR the agent app opened: its cancelled runs re-run, its
+        auto-merge back on, and what only the owner can fix told to them once. One the loop holds
+        (it waits on it, its issue waits In review, or its issue is resumed next) is the loop's to
+        send back; a `-ralph` branch alone doesn't hold it, as an earlier run's PR is on one."""
+        held = {*self.pending, *self.answers.candidates()}
         for pr in self.github.agent_prs():
             self.rerun_cancelled(pr)
             self.rearm_merge(pr)
+            mine = pr.number in held or pr.issue in self.resuming
+            if not mine and (why := trouble(pr)):
+                self.tell_once(f"PR #{pr.number} {why}, and no loop issue holds it; it needs you")
 
     def rerun_cancelled(self, pr: AgentPR) -> None:
         """A PR GitHub blocks with every check finished and none failed: a cancelled run beside
