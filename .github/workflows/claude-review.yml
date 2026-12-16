@@ -79,7 +79,9 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           EVENT_TITLE: ${{ github.event.pull_request.title }}
           EVENT_BODY: ${{ github.event.pull_request.body }}
+        # `started` sets a superseded run's deadline, from about the job's start.
         run: |
+          echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
           uv run --quiet --frozen --no-dev --project .devtool devtool review-newest \
             --base "origin/$BASE_REF" --pr "$PR" --head "$HEAD" >> "$GITHUB_OUTPUT"
       - name: Copy the rules from the base branch and build the prompt
@@ -263,6 +265,10 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           EVENT_TITLE: ${{ github.event.pull_request.title }}
           EVENT_BODY: ${{ github.event.pull_request.body }}
+          STARTED: ${{ steps.newest.outputs.started }}
+        # Gives up 50 minutes in, before the job's timeout would end this run cancelled, even
+        # when it stood down only after its own review.
         run: |
           uv run --quiet --frozen --no-dev --project .devtool devtool review-newest \
-            --base "origin/$BASE_REF" --pr "$PR" --head "$HEAD" --wait
+            --base "origin/$BASE_REF" --pr "$PR" --head "$HEAD" --wait \
+            --deadline "$((STARTED + 3000))"

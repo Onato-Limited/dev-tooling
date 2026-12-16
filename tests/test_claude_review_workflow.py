@@ -390,7 +390,9 @@ def test_each_check_asks_review_newest_about_the_prs_head(tmp_path, step_id):
     )
     assert expr(checked["env"]["EVENT_TITLE"]).strip() == "github.event.pull_request.title"
     assert expr(checked["env"]["EVENT_BODY"]).strip() == "github.event.pull_request.body"
-    assert output.read_text() == "superseded=true\n"
+    # The first check notes when the job got going, for the wait's deadline.
+    started = r"started=[0-9]{10}\n" if step_id == "newest" else ""
+    assert re.fullmatch(started + "superseded=true\n", output.read_text())
     assert expr(checked["env"]["HEAD"]).strip() == "github.event.pull_request.head.sha"
     assert checked["env"]["GH_TOKEN"] == "${{ github.token }}"
 
@@ -439,14 +441,16 @@ def test_the_newest_verdict_is_waited_for_on_the_prs_head(tmp_path):
     stub.write_text('#!/bin/sh\necho "$*" > "$RUNNER_TEMP/args"\n')
     stub.chmod(0o755)
     env = {"RUNNER_TEMP": str(tmp_path), "PATH": f"{tmp_path}:/bin"}
-    env |= {"PR": "7", "HEAD": "a" * 40, "BASE_REF": "main"}
+    env |= {"PR": "7", "HEAD": "a" * 40, "BASE_REF": "main", "STARTED": "1000"}
 
     subprocess.run(["bash", "-c", mirror["run"]], env=env, check=True)
 
+    # 50 minutes from the job's start: inside its 60-minute timeout, which would cancel the run.
     assert (tmp_path / "args").read_text() == (
         "run --quiet --frozen --no-dev --project .devtool devtool review-newest "
-        f"--base origin/main --pr 7 --head {'a' * 40} --wait\n"
+        f"--base origin/main --pr 7 --head {'a' * 40} --wait --deadline 4000\n"
     )
+    assert expr(mirror["env"]["STARTED"]).strip() == "steps.newest.outputs.started"
     assert expr(mirror["env"]["HEAD"]).strip() == "github.event.pull_request.head.sha"
     assert expr(mirror["env"]["BASE_REF"]).strip() == "github.base_ref"
     assert expr(mirror["env"]["PR"]).strip() == "github.event.pull_request.number"
