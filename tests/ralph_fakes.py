@@ -5,9 +5,11 @@ from dataclasses import replace
 from devtool.brief import NOTHING_YET
 from devtool.gh import GitHubError
 from devtool.ralph import (
+    NO_STATUS,
     REQUIRED_WORKFLOWS,
     REVERT_NOTE,
     Improvement,
+    Issue,
     PullRequest,
     Unreadable,
 )
@@ -54,6 +56,9 @@ class FakeGitHub:
         self.live_checks = []  # issues whose live state was asked, in order
         self.explain_fails = {}  # PR → why writing its brief's why failed
         self.reran = []  # workflow runs whose failed jobs were re-run, in order
+        self.proposed = []  # improver proposals labelled for the owner, in order
+        self.approved_proposals_ = []  # proposals the owner approved, not yet in the milestone
+        self.adopted = []  # (proposal, milestone) for each taken in
         self.rerun_refusals = []  # errors the next re-runs raise, one each
 
     def rerun_failed(self, run):
@@ -109,6 +114,18 @@ class FakeGitHub:
 
     def main_never_started(self):
         return self.main_unstarted
+
+    def propose(self, issue):
+        self.proposed.append(issue)
+        return f"https://inbox.test/o/r/issues/{issue}"
+
+    def approved_proposals(self):
+        return list(self.approved_proposals_)
+
+    def adopt(self, issue, milestone):
+        self.approved_proposals_.remove(issue)
+        self.adopted.append((issue, milestone))
+        self.issues[issue] = Issue(issue, NO_STATUS)
 
     def plan_approved(self, parent):
         assert parent == 2

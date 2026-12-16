@@ -158,6 +158,9 @@ class GitHub(ReadsBoard, Protocol):
 
     def comment(self, issue: int, body: str) -> str: ...  # the comment's URL
     def plan_approved(self, parent: int) -> bool: ...  # the owner added plan-approved last
+    def propose(self, issue: int) -> str: ...  # labels it for the owner; where they decide it
+    def approved_proposals(self) -> list[int]: ...  # proposals the owner approved
+    def adopt(self, issue: int, milestone: int) -> None: ...  # a sub-issue, no longer proposed
     def approved(self, pr: int) -> bool: ...  # the owner's latest deciding review approves
     def rerun_failed(self, run: int) -> None: ...  # a workflow run's failed and cancelled jobs
     def undraft(self, issue: int) -> None: ...
@@ -415,6 +418,11 @@ class _Loop:
 
     def read_board(self) -> tuple[list[Issue], Issue | None]:
         """The milestone's issues, with the board brought in line, and the next one to take."""
+        for proposal in self.github.approved_proposals():
+            self.github.adopt(proposal, self.milestone)
+            self.say(
+                f"#{proposal}: you approved the improver's proposal; it joins #{self.milestone}"
+            )
         issues = self.reopen_reverted(self.github.milestone_issues(self.milestone))
         self.move_closed_to_done(issues)
         issues = self.take_up_unplaced(self.release_in_review(issues))
@@ -542,7 +550,8 @@ class _Loop:
             if not self.github.pull_request(number).merged:
                 self.wait_on(number, None)
         for proposal in improvement.proposals:
-            self.tell(f"the improver proposes #{proposal}; it needs your decision")
+            url = self.github.propose(proposal)
+            self.tell(f"the improver proposes #{proposal}; it needs your decision: {url}")
         if improvement.needs_human:
             self.tell(f"the improver needs you: {improvement.needs_human}")
 
