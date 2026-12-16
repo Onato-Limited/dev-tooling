@@ -8,6 +8,8 @@ on:
 permissions: {}
 jobs:
   report:
+    # The caller's `if:` should say this too; here it holds for one that copies only failure().
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: read

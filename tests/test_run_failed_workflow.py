@@ -18,6 +18,7 @@ def test_it_reports_with_the_runs_own_token_so_a_failed_app_token_cant_stop_it()
     step = JOB["steps"][-1]
 
     assert JOB["permissions"] == {"contents": "read", "issues": "write"}
+    assert JOB["if"] == "github.event_name == 'schedule'"
     assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert step["env"]["WORKFLOW"] == "${{ github.workflow }}"
     assert step["env"]["RUN_URL"] == (
