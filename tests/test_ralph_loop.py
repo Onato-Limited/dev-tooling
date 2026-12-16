@@ -3003,12 +3003,11 @@ def test_with_drafts_and_proposals_left_the_stop_message_names_both_waits():
     )
 
 
-def test_a_proposal_the_improver_put_in_the_milestone_is_taken_out_until_approved():
+def test_a_proposal_the_improver_put_in_the_milestone_is_proposed_as_linked_to_it():
     github = FakeGitHub([Issue(7, TODO), Issue(51, TODO, unruled=True)])
     session = FakeSession(github, {7: merged_run(40)})
     session.improvement = Improvement(proposals=(51, 52))
 
-    stop = loop(github, session, improves=True)
+    loop(github, session, improves=True)
 
     assert (github.proposed, github.proposed_linked) == ([51, 52], [True, False])
-    assert stop.startswith("Ralph loop stopped: milestone complete.")

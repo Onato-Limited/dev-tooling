@@ -1517,7 +1517,9 @@ LABEL += ["--description", "An improver proposal, waiting for the owner's decisi
     ],
     ids=["inbox", "no inbox"],
 )
-def test_propose_labels_the_issue_as_the_app_and_gives_where_to_decide_it(inbox_url, url):
+def test_propose_clears_the_milestone_then_labels_as_the_app_and_gives_where_to_decide_it(
+    inbox_url, url
+):
     app = FakeGh("", "")
 
     gh = FakeGh("")
@@ -1535,7 +1537,9 @@ def test_propose_labels_the_issue_as_the_app_and_gives_where_to_decide_it(inbox_
 def test_propose_takes_a_proposal_the_improver_linked_out_of_the_milestone_first():
     gh, app = FakeGh("123\n", "{}", ""), FakeGh("", "")
 
-    adapter(gh, publish=app).propose(65, 2, linked=True)
+    url = adapter(gh, publish=app, inbox_url=None).propose(65, 2, linked=True)
+
+    assert url == "https://github.com/owner/repo/issues/65"
 
     assert gh.calls == [
         (["api", "repos/owner/repo/issues/65", "--jq", ".id"], None),
