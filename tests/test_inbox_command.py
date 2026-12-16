@@ -7,7 +7,7 @@ from test_ralph_github import FakeGh
 
 from devtool import inbox_command
 from devtool.gh import GitHubError
-from devtool.inbox import Check, Listed, Pull, Response
+from devtool.inbox import Check, Listed, Proposal, Pull, Response
 from devtool.inbox_command import GhGitHub, handler, server
 
 BRIEF = "<!-- devtool:brief -->\n## Why this needs you\nNothing yet.\n"
@@ -610,3 +610,78 @@ def test_its_help_names_the_command_and_says_what_each_argument_is_for(capsys, m
         "another name the page is reached by, such as this machine's name on your private "
         "network; repeat for more",
     } <= helps
+
+
+ISSUE = {
+    "title": "Loosen size",
+    "html_url": "https://github.com/owner/repo/issues/65",
+    "body": "The gate counts uv.lock.",
+    "state": "open",
+    "labels": [{"name": "proposal"}],
+}
+
+
+def test_a_proposal_and_its_comments_are_read_through_gh():
+    gh = FakeGh(json.dumps(ISSUE), said("the-app[bot]", "Evidence."))
+
+    assert github(gh).proposal(65) == Proposal(
+        "Loosen size",
+        "https://github.com/owner/repo/issues/65",
+        "The gate counts uv.lock.",
+        (("the-app[bot]", "Evidence."),),
+    )
+    assert gh.calls == [
+        (["api", "repos/owner/repo/issues/65"], None),
+        (["api", "--paginate", "repos/owner/repo/issues/65/comments", "--jq", ".[]"], None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("changed", "expected"),
+    [
+        ({"state": "closed"}, {"state": "closed"}),
+        ({"labels": [{"name": "plan-approved"}]}, {"approved": True}),
+        ({"pull_request": {"url": "x"}, "body": None}, {"is_pull": True, "body": ""}),
+    ],
+    ids=["closed", "approved", "a PR"],
+)
+def test_a_proposals_state_approval_and_kind_are_read(changed, expected):
+    gh = FakeGh(json.dumps(ISSUE | changed), "")
+
+    read = github(gh).proposal(65)
+
+    assert {key: getattr(read, key) for key in expected} == expected
+
+
+def test_open_proposals_are_the_labelled_issues_not_yet_approved():
+    listed = [
+        {"number": 65, "title": "Loosen size", "labels": [{"name": "proposal"}]},
+        {"number": 66, "title": "Done", "labels": [{"name": "plan-approved"}]},
+        {"number": 67, "title": "A PR", "labels": [], "pull_request": {}},
+    ]
+    gh = FakeGh("".join(json.dumps(item) + "\n" for item in listed))
+
+    assert github(gh).open_proposals() == [(65, "Loosen size")]
+    path = "repos/owner/repo/issues?labels=proposal&state=open&per_page=100"
+    assert gh.calls == [(["api", "--paginate", path, "--jq", ".[]"], None)]
+
+
+def test_accept_decline_and_a_comment_go_through_gh_as_the_owner():
+    gh = FakeGh("", "", "")
+
+    github(gh).accept(65)
+    github(gh).decline(66)
+    github(gh).comment_issue(65, "Why now?")
+
+    assert gh.calls == [
+        (["issue", "edit", "65", "-R", "owner/repo", "--add-label", "plan-approved"], None),
+        (["issue", "close", "66", "-R", "owner/repo", "--reason", "not planned"], None),
+        (["issue", "comment", "65", "-R", "owner/repo", "--body-file", "-"], "Why now?"),
+    ]
+
+
+def test_a_comment_by_a_deleted_account_is_shown_as_ghost():
+    deleted = json.dumps({"id": 2, "body": "Old.", "user": None}) + "\n"
+    gh = FakeGh(json.dumps(ISSUE), deleted)
+
+    assert github(gh).proposal(65).comments == (("ghost", "Old."),)
