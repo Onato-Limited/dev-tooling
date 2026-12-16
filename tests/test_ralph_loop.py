@@ -1185,6 +1185,20 @@ def test_an_approved_green_pr_behind_main_is_brought_up_to_date_then_merged():
     assert session.worked == [7]
 
 
+def test_an_approved_green_pr_behind_main_is_merged_without_an_update_when_main_doesnt_require_it():
+    github = FakeGitHub([Issue(7, TODO)])
+    github.up_to_date_required = False
+    session = FakeSession(github, {7: approval_stop(12)})
+    clock = Clock()
+    clock.on_sleep = approved_then(github, 12, {"checks": CHECKS_PASSED, "behind": True})
+
+    loop(github, session, clock=clock)
+
+    assert github.updates == []
+    assert github.arranged == [12]
+    assert session.worked == [7]
+
+
 @pytest.mark.parametrize(
     "states",
     [
