@@ -111,6 +111,17 @@ jobs:
           | uv run --no-config --quiet --frozen --no-dev --project .devtool devtool codeowners
           --codeowners "$RUNNER_TEMP/CODEOWNERS" --reviews "$RUNNER_TEMP/reviews.json"
           --author "$AUTHOR" --base "origin/$BASE_REF" --head "$SHA" --verdict "$RUNNER_TEMP/verdict.json"
+      - name: Refuse an empty app secret
+        env:
+          APP_ID: ${{ secrets.OWNER_GATE_APP_ID }}
+          APP_KEY: ${{ secrets.OWNER_GATE_APP_KEY }}
+        run: |
+          refuse() {
+            echo "::error::$1 reads as empty in this job. Either it isn't set in the repository's \`owner-gate\` environment, or that environment's secrets don't reach this workflow."
+            exit 1
+          }
+          [ -n "$APP_ID" ] || refuse OWNER_GATE_APP_ID
+          [ -n "$APP_KEY" ] || refuse OWNER_GATE_APP_KEY
       - name: Make the owner-gate app's token
         id: app
         uses: actions/create-github-app-token@v3.4.0
