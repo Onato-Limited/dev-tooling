@@ -658,16 +658,22 @@ class GitHubAdapter:
         ]
         return trailing_failures([FAILURE if f else SUCCESS for f in failed])
 
-    def red_checks(self) -> list[RedCheck]:
-        """main's required checks whose newest completed run on its latest commits failed. A
-        repo without .github/required-checks requires none."""
+    def required_checks(self) -> list[str] | None:
+        """The checks .github/required-checks names on main; None for a repo without one."""
         path = f"repos/{self._repo()}/contents/.github/required-checks"
         try:
             listed = self.run(["api", path, "-H", "Accept: application/vnd.github.raw"], None)
         except GitHubError as error:
             if "HTTP 404" in str(error):
-                return []
+                return None
             raise
+        return load_patterns(listed)
+
+    def red_checks(self) -> list[RedCheck]:
+        """main's required checks whose newest completed run on its latest commits failed. A
+        repo without .github/required-checks requires none."""
+        if (required := self.required_checks()) is None:
+            return []
         data = self._graphql(MAIN_AUDIT_QUERY, owner=self.owner, repo=self.repo)
         commits = data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]
         deciding: list[dict[str, dict]] = []  # each commit's newest completed run, by check
@@ -684,7 +690,7 @@ class GitHubAdapter:
             for run in done:
                 deciding[-1].setdefault(run["name"], run)
         red = []
-        for name in load_patterns(listed):
+        for name in required:
             newest = next((runs[name] for runs in deciding if name in runs), None)
             # A run Actions refused before any step means it no longer checks main (under
             # --local-ci each PR is checked locally), so an older red run doesn't hold.
@@ -731,16 +737,17 @@ class GitHubAdapter:
     def agent_prs(self) -> list[AgentPR]:
         """The open PRs the agent app opened. GraphQL names a bot without REST's `[bot]`, so a
         user can hold the same login: only a Bot's count."""
+        required = self.required_checks() or []
         data = self._graphql(AGENT_PRS_QUERY, owner=self.owner, repo=self.repo)
         nodes = data["repository"]["pullRequests"]["nodes"]
         mine = (self.bot, self.bot.removesuffix("[bot]"))
         return [
-            self._agent_pr(pr)
+            self._agent_pr(pr, required)
             for pr in nodes
             if pr["author"]["__typename"] == "Bot" and pr["author"]["login"] in mine
         ]
 
-    def _agent_pr(self, pr: dict) -> AgentPR:
+    def _agent_pr(self, pr: dict, required: list[str]) -> AgentPR:
         runs = newest_runs(pr["commits"]["nodes"][-1]["commit"]).values()
         branch = re.fullmatch(rf"{re.escape(self.branch_prefix)}/(\d+)-ralph", pr["headRefName"])
         disabled = pr["timelineItems"]["nodes"]
@@ -762,7 +769,9 @@ class GitHubAdapter:
                 sorted(
                     run["checkSuite"]["workflowRun"]["databaseId"]
                     for run in runs
-                    if run["conclusion"] == "CANCELLED" and run["checkSuite"]["workflowRun"]
+                    if run["conclusion"] == "CANCELLED"
+                    and run["name"] in required
+                    and run["checkSuite"]["workflowRun"]
                 )
             ),
             unresolved_threads=sum(not t["isResolved"] for t in pr["reviewThreads"]["nodes"]),

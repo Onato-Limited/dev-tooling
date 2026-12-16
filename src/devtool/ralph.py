@@ -559,10 +559,12 @@ class _Loop:
         """Before a new issue, every open PR the agent app opened: its cancelled runs re-run, its
         auto-merge back on, and what only the owner can fix told to them once. One a loop issue
         or a wait of the loop's holds gets only the re-runs and the auto-merge."""
+        held = {*self.pending, *self.answers.candidates()}
         for pr in self.github.agent_prs():
             self.rerun_cancelled(pr)
             self.rearm_merge(pr)
-            if pr.issue is None and pr.number not in self.pending and (why := trouble(pr)):
+            mine = pr.number in held or pr.issue in self.resuming
+            if not mine and (why := trouble(pr)):
                 self.tell_once(f"PR #{pr.number} {why}, and no loop issue holds it; it needs you")
 
     def rerun_cancelled(self, pr: AgentPR) -> None:
@@ -599,7 +601,11 @@ class _Loop:
                 "or turn auto-merge back on"
             )
             return
-        self.github.arrange_merge(pr.number)
+        try:
+            self.github.arrange_merge(pr.number)
+        except GitHubError as error:  # e.g. it changed since it was read: tried again next pass
+            self.say(f"PR #{pr.number}: its auto-merge can't be turned back on yet: {error}")
+            return
         self.say(
             f"PR #{pr.number} was ready to merge with auto-merge off; the loop turned it back on"
         )

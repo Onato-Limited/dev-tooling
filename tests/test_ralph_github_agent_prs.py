@@ -1,6 +1,7 @@
 import pytest
 from test_ralph_github import FakeGh, adapter, run, runs_commit, sent_query, sent_variables
 
+from devtool.gh import GitHubError
 from devtool.ralph import AgentPR
 from devtool.ralph_github import AGENT_PRS_QUERY
 
@@ -32,10 +33,14 @@ def node(
 
 
 def agent_prs(*nodes, merge_mode="auto"):
-    gh = FakeGh({"repository": {"pullRequests": {"nodes": list(nodes)}}})
+    gh = FakeGh(
+        "ci\n# a comment\nreview\nstatus\n", {"repository": {"pullRequests": {"nodes": [*nodes]}}}
+    )
     found = adapter(gh, merge_mode=merge_mode).agent_prs()
-    assert sent_query(gh.calls[0]) == f"query={AGENT_PRS_QUERY}"
-    assert sent_variables(gh.calls[0]) == ["owner=owner", "repo=repo"]
+    path = "repos/owner/repo/contents/.github/required-checks"
+    assert gh.calls[0] == (["api", path, "-H", "Accept: application/vnd.github.raw"], None)
+    assert sent_query(gh.calls[1]) == f"query={AGENT_PRS_QUERY}"
+    assert sent_variables(gh.calls[1]) == ["owner=owner", "repo=repo"]
     return found
 
 
@@ -82,7 +87,7 @@ def test_an_agent_pr_reads_its_state_head_threads_and_the_issue_whose_branch_it_
                 run("review", "CANCELLED", "2026-12-17T08:00:00Z", run_id=9),
                 run("review", "SUCCESS", "2026-12-17T07:00:00Z", run_id=8),
                 run("ci", "CANCELLED", "2026-12-17T08:00:00Z", run_id=3),
-                run("lint", "SUCCESS", "2026-12-17T08:00:00Z", run_id=4),
+                run("lint", "CANCELLED", "2026-12-17T08:00:00Z", run_id=4),
                 run("status", "CANCELLED", "2026-12-17T08:00:00Z", run_id=None),
             ),
             False,
@@ -111,3 +116,15 @@ def test_in_label_mode_a_merge_is_arranged_by_the_label(labels, arranged):
     (found,) = agent_prs(node(60, labels=labels, disabled_by="the-owner"), merge_mode="label")
 
     assert (found.merge_arranged, found.owner_turned_off) == (arranged, False)
+
+
+def test_a_repo_without_required_checks_has_no_cancelled_run_to_rerun():
+    cancelled = node(60, runs=(run("ci", "CANCELLED", "2026-12-17T08:00:00Z", run_id=3),))
+    gh = FakeGh(
+        GitHubError("gh: Not Found (HTTP 404)"),
+        {"repository": {"pullRequests": {"nodes": [cancelled]}}},
+    )
+
+    (found,) = adapter(gh).agent_prs()
+
+    assert found.cancelled_runs == ()
