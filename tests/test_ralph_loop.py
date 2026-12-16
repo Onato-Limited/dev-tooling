@@ -687,7 +687,11 @@ def test_a_green_pr_held_by_threads_goes_back_to_its_session_then_to_the_owner_i
     )
     assert session.worked == [7, 7, 8]
     assert (7, IN_REVIEW) in github.moves
-    assert github.comments == [(7, f"Moved to In review by the Ralph loop: {reason}.")]
+    back = "PR #40 has 2 unresolved review threads; a resumed session fixes it"
+    assert github.comments == [
+        (7, f"Moved back to Todo by the Ralph loop: {back}."),
+        (7, f"Moved to In review by the Ralph loop: {reason}."),
+    ]
     assert f"- #7: {reason}" in stop.splitlines()
     assert sum(clock.sleeps) == MERGE_TIMEOUT  # for the owner's answer, not the merge
     assert github.review_requested == [40]
@@ -2777,6 +2781,11 @@ def test_a_waited_on_pr_that_needs_its_session_is_resumed_before_a_new_issue(stu
     assert session.worked == [18, 18, 19]
     assert f"{why}; resuming #18" in said
     assert f"#18 → Todo ({why}; a resumed session fixes it)" in said
+    # The resumed session reads the issue's comments to learn why it was resumed.
+    assert github.comments[0] == (
+        18,
+        f"Moved back to Todo by the Ralph loop: {why}; a resumed session fixes it.",
+    )
 
 
 @pytest.mark.parametrize(
@@ -2807,9 +2816,10 @@ def test_a_pr_its_resumed_session_left_as_it_was_goes_to_the_owner():
 
     assert session.worked == [18, 18, 19]
     assert (18, IN_REVIEW) in github.moves
-    assert any(
-        "PR #130 conflicts with main, and the session it was sent back to pushed nothing new" in c
-        for _, c in github.comments
+    assert github.comments[-1] == (
+        18,
+        "Moved to In review by the Ralph loop: PR #130 conflicts with main, "
+        "and the session it was sent back to pushed nothing new.",
     )
 
 
@@ -2870,3 +2880,23 @@ def test_a_waited_on_pr_failing_only_what_an_approval_passes_tells_the_owner_onc
     ]
     assert github.explained[-1] == (130, reason, True)
     assert session.worked == [18, 19]
+
+
+def test_a_waited_on_pr_left_to_its_checks_is_said_once_a_head():
+    pr = PullRequest(130, head="a" * 40, checks=CHECKS_PENDING)
+    github, session = left_waiting(pr)
+    clock = Clock()
+
+    def new_head():
+        if github.prs[130].head == "a" * 40 and len(clock.sleeps) == 3:
+            github.prs[130] = replace(pr, head="b" * 40)
+
+    clock.on_sleep = new_head
+    said = []
+
+    loop(github, session, clock=clock, said=said)
+
+    assert [line for line in said if "waits on its checks" in line] == [
+        "PR #130 waits on its checks at aaaaaaa; left to them",
+        "PR #130 waits on its checks at bbbbbbb; left to them",
+    ]

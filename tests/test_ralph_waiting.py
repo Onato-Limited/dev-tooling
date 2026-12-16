@@ -270,5 +270,28 @@ def test_a_pr_sent_to_the_owner_does_not_stop_the_next_being_sent_back():
     assert loop.send_back_stuck() is True
 
     assert github.moves[-2:] == [(17, "In review"), (18, "Todo")]
-    assert github.comments[-1][0] == 17
-    assert "pushed nothing new" in github.comments[-1][1]
+    assert github.comments[-2:] == [
+        (
+            17,
+            "Moved to In review by the Ralph loop: PR #129 conflicts with main, "
+            "and the session it was sent back to pushed nothing new.",
+        ),
+        (
+            18,
+            "Moved back to Todo by the Ralph loop: PR #130 conflicts with main; "
+            "a resumed session fixes it.",
+        ),
+    ]
+
+
+def test_a_merged_pr_does_not_stop_the_next_being_sent_back():
+    github = FakeGitHub([Issue(17, "In progress"), Issue(18, "In progress")])
+    github.prs[129] = PullRequest(129, merged=True)
+    github.prs[130] = PullRequest(130, head="a" * 40, conflicted=True)
+    loop = a_loop(github)
+    loop.wait_on(129, 17)
+    loop.wait_on(130, 18)
+
+    assert loop.send_back_stuck() is True
+
+    assert github.moves[-1] == (18, "Todo")

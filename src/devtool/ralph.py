@@ -378,6 +378,7 @@ class _Loop:
     unstarted_reruns: Counter[int] = field(default_factory=Counter)  # by workflow run
     sent_back: dict[int, str] = field(default_factory=dict)  # PR → the head it was sent back at
     approval_asked: set[int] = field(default_factory=set)  # waited-on PRs the owner was told of
+    left_to_checks: dict[int, str] = field(default_factory=dict)  # PR → the head said to wait
     waiting_since: float | None = None
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
@@ -704,7 +705,10 @@ class _Loop:
         for pr in map(self.github.pull_request, held):
             if not pr.merged and only_approval_fails(pr):
                 self.ask_approval_once(pr)
-            if pr.merged or (why := needs_session(pr, self.local_ci is not None)) is None:
+            if pr.merged:
+                continue
+            if (why := needs_session(pr, self.local_ci is not None)) is None:
+                self.say_left_to_checks(pr)
                 continue
             sent = True
             issue = self.pending.pop(pr.number)
@@ -714,8 +718,17 @@ class _Loop:
                 continue
             self.sent_back[pr.number] = pr.head
             self.say(f"{why}; resuming #{issue}")
-            self.move(issue, TODO, f"{why}; a resumed session fixes it")
+            why = f"{why}; a resumed session fixes it"
+            self.move(issue, TODO, why)
+            # A resumed session reads the issue's comments to learn why.
+            self.github.comment(issue, f"Moved back to Todo by the Ralph loop: {why}.")
         return sent
+
+    def say_left_to_checks(self, pr: PullRequest) -> None:
+        """Says once a head that a waited-on PR is left to its running checks."""
+        if pr.checks == CHECKS_PENDING and self.left_to_checks.get(pr.number) != pr.head:
+            self.left_to_checks[pr.number] = pr.head
+            self.say(f"PR #{pr.number} waits on its checks at {pr.head[:7]}; left to them")
 
     def ask_approval_once(self, pr: PullRequest) -> None:
         """A waited-on PR whose session ended with its checks running, which then failed only
