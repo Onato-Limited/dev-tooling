@@ -8,6 +8,7 @@ from devtool.ralph import (
     RERUN_GRACE,
     TODO,
     Issue,
+    Outcome,
     PullRequest,
     Stop,
     Unstarted,
@@ -295,3 +296,17 @@ def test_a_merged_pr_does_not_stop_the_next_being_sent_back():
     assert loop.send_back_stuck() is True
 
     assert github.moves[-1] == (18, "Todo")
+
+
+def test_a_sent_back_issue_comes_first_only_until_its_session_runs():
+    github = FakeGitHub([Issue(16, TODO), Issue(18, "In progress")])
+    github.prs[130] = PullRequest(130, head="a" * 40, conflicted=True)
+    loop = a_loop(github)
+    loop.session.runs[18] = (Outcome(pr=131), PullRequest(131), True)  # left open
+    loop.wait_on(130, 18)
+    loop.send_back_stuck()
+    both = [Issue(16, TODO), Issue(18, TODO)]
+
+    assert loop.next_open(both).number == 18
+    loop.work(Issue(18, TODO))
+    assert loop.next_open(both).number == 16

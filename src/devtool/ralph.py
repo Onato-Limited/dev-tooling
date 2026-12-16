@@ -379,6 +379,7 @@ class _Loop:
     sent_back: dict[int, str] = field(default_factory=dict)  # PR → the head it was sent back at
     approval_asked: set[int] = field(default_factory=set)  # waited-on PRs the owner was told of
     left_to_checks: dict[int, str] = field(default_factory=dict)  # PR → the head said to wait
+    resuming: set[int] = field(default_factory=set)  # issues sent back, taken before any other
     waiting_since: float | None = None
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
@@ -718,6 +719,7 @@ class _Loop:
                 continue
             self.sent_back[pr.number] = pr.head
             self.say(f"{why}; resuming #{issue}")
+            self.resuming.add(issue)
             why = f"{why}; a resumed session fixes it"
             self.move(issue, TODO, why)
             # A resumed session reads the issue's comments to learn why.
@@ -1070,8 +1072,12 @@ class _Loop:
 
     def next_open(self, issues: list[Issue]) -> Issue | None:
         """The next issue to take, asked live: the milestone read can show an issue just closed
-        as still open, and a session on a closed issue is wasted."""
-        while (issue := next_issue(issues)) and not self.github.is_open(issue.number):
+        as still open, and a session on a closed issue is wasted. One sent back to its session
+        comes first, so its PR is fixed before a new issue starts."""
+        while (
+            issue := next_issue([i for i in issues if i.number in self.resuming])
+            or next_issue(issues)
+        ) and not self.github.is_open(issue.number):
             issues = [self.done(i) if i == issue else i for i in issues]
         return issue
 
@@ -1135,6 +1141,7 @@ class _Loop:
         self.approvals.forget_issue(issue.number)
         self.answers.forget_issue(issue.number)
         self.iterations += 1
+        self.resuming.discard(issue.number)
         self.started_at[issue.number] = self.clock()
         self.move(issue.number, IN_PROGRESS)
         outcome = self.session.work(issue, self.update_behind_pending)

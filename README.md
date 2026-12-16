@@ -853,8 +853,8 @@ so everything that needs you is in your review requests.
 Before it takes a new issue, the loop looks at each PR it waits on whose session has ended. One
 that only its session can move on goes back to it. That covers a PR that conflicts with `main`, a
 failed check other than `size`, `codeowners` or `owner-gate`, and an open review thread once its
-checks have settled. Its issue moves to Todo, and as the lowest-numbered one it is taken next, so the
-resumed session fixes the PR before any new issue starts. The loop logs this as `PR #130
+checks have settled. Its issue moves to Todo, with a comment saying why, and is taken ahead of any other, so
+the resumed session fixes the PR before any new issue starts. The loop logs this as `PR #130
 conflicts with main; resuming #18`. If the PR's head is unchanged after that session, the issue
 goes to In review for you. A PR waiting only on CI is left to wait. One failing only what your
 approval passes waits too, and the first time the loop sees it, it requests your review, writes

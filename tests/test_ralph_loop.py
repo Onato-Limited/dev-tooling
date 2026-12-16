@@ -2900,3 +2900,19 @@ def test_a_waited_on_pr_left_to_its_checks_is_said_once_a_head():
         "PR #130 waits on its checks at aaaaaaa; left to them",
         "PR #130 waits on its checks at bbbbbbb; left to them",
     ]
+
+
+def test_a_sent_back_issue_is_taken_before_a_lower_one_that_became_ready_since():
+    pr = PullRequest(130, head="a" * 40, conflicted=True)
+    github, session = left_waiting(pr, then=PullRequest(130, head="b" * 40))
+    github.issues[16] = Issue(16, "Backlog")
+    session.runs[16] = merged_run(116)
+
+    def sixteen_is_ready():
+        github.issues[16] = replace(github.issues[16], status=TODO)
+
+    session.while_running[18] = sixteen_is_ready
+
+    loop(github, session)
+
+    assert session.worked == [18, 18, 16, 19]
