@@ -123,9 +123,13 @@ def test_waiting_ends_with_the_review_of_the_pr_as_it_is_now(
 
 
 def test_waiting_ends_at_once_when_the_pr_moved_to_a_new_head(tmp_path, monkeypatch, capsys):
-    code, out, err = newest(tmp_path, monkeypatch, capsys, PR(view(head="b" * 40)), "--wait")
+    pr = PR(view(head="b" * 40))
+
+    code, out, err = newest(tmp_path, monkeypatch, capsys, pr, "--wait")
 
     assert (code, out) == (0, "")
+    assert pr.slept == []
+    assert sum(c[0] == "gh" for c in pr.calls) == 1
     assert err == (
         f"Review: the PR's head is now {'b' * 40}, so this run's commit won't merge and its check "
         "doesn't matter.\n"
