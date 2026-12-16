@@ -365,3 +365,9 @@ def test_a_repo_whose_waiting_prs_all_have_running_checks_has_no_section():
 
     assert "<h2>owner/repo</h2>" not in body
     assert '<h2>owner/other</h2>\n<ul>\n<li><a href="/owner/other/pull/7">' in body
+
+
+def test_a_prs_page_links_back_to_the_list_first():
+    body = inbox().get(PATH).body
+
+    assert '<body>\n<p><a href="/">← What needs you</a></p>\n<h1>' in body

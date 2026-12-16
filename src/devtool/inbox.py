@@ -154,6 +154,7 @@ class Inbox:
     def _page(self, github: GitHub, path: str, number: int) -> str:
         pull = github.pull(number)
         parts = [
+            '<p><a href="/">← What needs you</a></p>',
             f"<h1>{escape(pull.title)}</h1>",
             f'<p><a href="{escape(pull.url)}">PR #{number} on GitHub</a></p>',
             self._checks(pull.checks),
