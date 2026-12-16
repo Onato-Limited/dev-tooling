@@ -178,7 +178,9 @@ class GitHub(ReadsBoard, Protocol):
 
     def comment(self, issue: int, body: str) -> str: ...  # the comment's URL
     def plan_approved(self, parent: int) -> bool: ...  # the owner added plan-approved last
-    def propose(self, issue: int) -> str: ...  # labels it for the owner; where they decide it
+    # Out of the milestone (`linked`: it is a sub-issue) and labelled for the owner; where
+    # they decide it.
+    def propose(self, issue: int, milestone: int, linked: bool) -> str: ...
     def approved_proposals(self) -> list[int]: ...  # proposals the owner approved
     # A sub-issue, unless `linked` says it is one already, and no longer proposed.
     def adopt(self, issue: int, milestone: int, linked: bool) -> None: ...
@@ -660,8 +662,10 @@ class _Loop:
                 self.set_aside(unread[number])
             elif not pr.merged:
                 self.wait_on(number, None)
+        if improvement.proposals:
+            linked = {i.number for i in self.github.milestone_issues(self.milestone)}
         for proposal in improvement.proposals:
-            url = self.github.propose(proposal)
+            url = self.github.propose(proposal, self.milestone, proposal in linked)
             self.tell(f"the improver proposes #{proposal}; it needs your decision: {url}")
         if improvement.needs_human:
             self.tell(f"the improver needs you: {improvement.needs_human}")

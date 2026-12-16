@@ -1520,11 +1520,42 @@ LABEL += ["--description", "An improver proposal, waiting for the owner's decisi
 def test_propose_labels_the_issue_as_the_app_and_gives_where_to_decide_it(inbox_url, url):
     app = FakeGh("", "")
 
-    assert adapter(FakeGh(), inbox_url=inbox_url, publish=app).propose(65) == url
+    gh = FakeGh("")
+
+    assert adapter(gh, inbox_url=inbox_url, publish=app).propose(65, 2, linked=False) == url
+    assert gh.calls == [
+        (["issue", "edit", "65", "-R", "owner/repo", "--remove-milestone"], None),
+    ]
     assert app.calls == [
         (LABEL, None),
         (["issue", "edit", "65", "-R", "owner/repo", "--add-label", "proposal"], None),
     ]
+
+
+def test_propose_takes_a_proposal_the_improver_linked_out_of_the_milestone_first():
+    gh, app = FakeGh("123\n", "{}", ""), FakeGh("", "")
+
+    adapter(gh, publish=app).propose(65, 2, linked=True)
+
+    assert gh.calls == [
+        (["api", "repos/owner/repo/issues/65", "--jq", ".id"], None),
+        (
+            [
+                "api",
+                "-X",
+                "DELETE",
+                "repos/owner/repo/issues/2/sub_issue",
+                "-F",
+                "sub_issue_id=123",
+            ],
+            None,
+        ),
+        (["issue", "edit", "65", "-R", "owner/repo", "--remove-milestone"], None),
+    ]
+    assert app.calls[-1] == (
+        ["issue", "edit", "65", "-R", "owner/repo", "--add-label", "proposal"],
+        None,
+    )
 
 
 def test_only_proposals_the_owner_approved_are_approved():
@@ -1548,8 +1579,11 @@ def test_only_proposals_the_owner_approved_are_approved():
     ]
 
 
-def test_adopt_makes_the_proposal_a_sub_issue_of_the_milestone_and_unlabels_it():
-    gh = FakeGh("123\n", "{}", "")
+MILESTONE_OF_PARENT = ["api", "repos/owner/repo/issues/2", "--jq", ".milestone.number // empty"]
+
+
+def test_adopt_makes_the_proposal_a_sub_issue_in_the_parents_milestone_and_unlabels_it():
+    gh = FakeGh("123\n", "{}", "8\n", "{}", "")
 
     adapter(gh).adopt(65, 2, linked=False)
 
@@ -1559,15 +1593,18 @@ def test_adopt_makes_the_proposal_a_sub_issue_of_the_milestone_and_unlabels_it()
             ["api", "-X", "POST", "repos/owner/repo/issues/2/sub_issues", "-F", "sub_issue_id=123"],
             None,
         ),
+        (MILESTONE_OF_PARENT, None),
+        (["api", "-X", "PATCH", "repos/owner/repo/issues/65", "-F", "milestone=8"], None),
         (["issue", "edit", "65", "-R", "owner/repo", "--remove-label", "proposal"], None),
     ]
 
 
-def test_adopt_of_a_proposal_already_a_sub_issue_only_unlabels_it():
-    gh = FakeGh("")
+def test_adopt_of_a_linked_proposal_under_a_parent_with_no_milestone_only_unlabels_it():
+    gh = FakeGh("\n", "")
 
     adapter(gh).adopt(65, 2, linked=True)
 
     assert gh.calls == [
-        (["issue", "edit", "65", "-R", "owner/repo", "--remove-label", "proposal"], None)
+        (MILESTONE_OF_PARENT, None),
+        (["issue", "edit", "65", "-R", "owner/repo", "--remove-label", "proposal"], None),
     ]
