@@ -1155,8 +1155,7 @@ the end: the improver stays with each PR it opens through its checks and review,
 and resolving threads as an issue session does, and asks for your review when only `size` or
 `codeowners` fails.
 
-Each session's output is in `.ralph/logs/`. [`devtool inbox`](#the-inbox) follows it as it is
-written.
+Each session's output is in `.ralph/logs/`.
 
 ## Opening a PR as the project's app
 
@@ -1209,13 +1208,11 @@ field posts an issue comment. A proposed PR's number goes to its PR page.
 It reads each repo's app slug from that checkout's `.ralph/config`, since only the app's bot's
 comment, or yours, counts as the brief.
 
-**Running loops.** Last, the list shows each Ralph loop running from the checkouts it serves, with
-its latest session and when that last wrote. A loop's page, `/<owner>/<repo>/loop/<milestone>`,
-follows the session: Claude's text and its tool calls, from the last 200 lines of the log on, with
-new ones added every 2 seconds. When the loop starts its next session, the page moves to that log.
-It is read from `.ralph/logs/` in the checkout, where a running loop holds a lock on
-`loop-<milestone>.lock`; a loop started before devtool did that isn't listed until it restarts.
-Two loops run from one checkout share its logs, so both pages show the newest.
+**Running loops.** Last, the list shows each Ralph loop running from the checkouts it serves. A
+loop's page, `/<owner>/<repo>/loop/<milestone>`, follows its latest session: Claude's text and tool
+calls, from the last 200 lines of its log in `.ralph/logs/` on, then the next session's. A running
+loop holds a lock on `loop-<milestone>.lock` there. Two loops run from one checkout share its logs,
+so both pages show the newest.
 
 **Who can reach it.** It listens on `127.0.0.1` only, and has no login of its own: whoever can
 reach the page can approve as you, and read what your loops' sessions say and run. It answers only under a name it knows, which stops another

@@ -167,8 +167,7 @@ class Inbox:
         offset = asked.get("offset", "0")
         if not OFFSET.fullmatch(offset):
             return message(400, "The offset isn't a number of bytes. Open the loop's page again.")
-        log = asked.get("log", "")
-        found = inbox_loops.said(self.runs[repo], milestone, log, int(offset))
+        found = inbox_loops.said(self.runs[repo], milestone, asked.get("log", ""), int(offset))
         return Response(200, found, kind="application/json")
 
     def _answer(self, path: str, act) -> Response:

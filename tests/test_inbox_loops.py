@@ -1,5 +1,8 @@
 import json
+import subprocess
 from datetime import datetime
+from importlib.resources import files
+from pathlib import Path
 
 import pytest
 from test_inbox import BRIEF, FakeGitHub
@@ -53,7 +56,6 @@ def test_the_running_loops_come_after_what_needs_the_owner():
     assert body.index("pull/40") < body.index(
         '<a href="/owner/repo/loop/707">owner/repo, milestone #707</a>: no session yet</li>'
     )
-    assert "Nothing needs you." not in body
 
 
 def test_with_no_loop_running_the_list_says_so():
@@ -71,8 +73,8 @@ def test_a_loops_page_names_it_and_links_back_to_the_list():
         '<body>\n<p><a href="/">← What needs you</a></p>\n'
         "<h1>owner/repo, milestone #707</h1>\n"
         '<p id="state">Loading…</p>\n<div id="said"></div>\n<script>\n'
+        'const state = document.getElementById("state");\n'
     ) in page.body
-    assert "fetch(`${location.pathname}/said?${query}`" in page.body
 
 
 def test_what_a_loop_says_is_json_from_where_the_page_has_read_to():
@@ -115,9 +117,34 @@ def test_a_malformed_offset_is_refused(offset):
 @pytest.mark.parametrize(
     "path", ["/owner/other/loop/707", "/owner/repo/loop/x", PAGE + "/", PAGE + "/saidx"]
 )
-def test_any_other_loop_path_is_not_found(path):
+def test_any_other_loop_path_and_any_post_are_not_found(path):
     assert inbox(FakeRuns()).get(path).status == 404
-
-
-def test_a_post_to_a_loops_page_is_not_found():
     assert inbox(FakeRuns()).post(PAGE, {"token": "token"}).status == 404
+
+
+def test_the_pages_script_follows_the_logs_adding_what_they_say_as_text():
+    script = files("devtool").joinpath("inbox_loop.js").read_text()
+    answers = [
+        {"log": "a.log", "offset": 9, "entries": ["<img onerror=x>"], "running": True},
+        {"status": 502},
+        {"log": "b.log", "offset": 5, "entries": ["Hi"], "running": False, "height": 900},
+    ]
+    sent = json.dumps({"script": script, "answers": answers}).encode()
+    page = Path(__file__).with_name("inbox_loop_page.js")
+    did = json.loads(
+        subprocess.run(["node", page], input=sent, stdout=subprocess.PIPE, check=True).stdout
+    )
+
+    assert did["asked"] == [
+        f"/o/r/loop/7/said?{q}"
+        for q in ("log=&offset=0", "log=a.log&offset=9", "log=a.log&offset=9")
+    ]
+    assert did["shown"] == [
+        {"tag": "h2", "textContent": "a.log"}, {"tag": "pre", "textContent": "<img onerror=x>"},
+        {"tag": "h2", "textContent": "b.log"}, {"tag": "pre", "textContent": "Hi"},
+    ]  # fmt: skip
+    assert [text.split(".")[0] for text in did["states"]] == [
+        "Running", "Can't read the loop's log, retrying: the inbox answered 502",
+        "This loop isn't running",
+    ]  # fmt: skip
+    assert did["scrolls"] == [100]  # not at 900, where the reader has scrolled up

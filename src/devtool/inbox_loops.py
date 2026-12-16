@@ -3,6 +3,7 @@ follows one loop's output."""
 
 import json
 from collections.abc import Mapping
+from dataclasses import asdict
 from datetime import datetime
 from html import escape
 from importlib.resources import files
@@ -54,5 +55,4 @@ def said(runs: Runs, milestone: int, log: str, offset: int) -> str:
     """What the page's script polls for, as JSON."""
     read = runs.said(log, offset)
     running = any(loop.milestone == milestone for loop in runs.loops())
-    answer = {"log": read.log, "offset": read.offset, "entries": read.entries, "running": running}
-    return json.dumps(answer)
+    return json.dumps({**asdict(read), "running": running})
