@@ -50,6 +50,9 @@ class FakeGitHub:
     def comment(self, number, text):
         self.comments.append((number, text))
 
+    def open_proposals(self):
+        return []
+
 
 def inbox(github=None):
     return Inbox({"owner/repo": github or FakeGitHub()}, TOKEN)
@@ -95,7 +98,7 @@ def test_a_briefs_problems_are_listed():
 def test_a_pr_without_a_brief_says_so_and_still_offers_the_text_field():
     body = inbox(FakeGitHub(body=None)).get(PATH).body
 
-    assert "This PR has no brief." in body
+    assert "\n<p>This PR has no brief.</p>\n" in body
     assert "<h2>" not in body
     assert '<textarea name="comment"' in body
 
@@ -371,3 +374,22 @@ def test_a_prs_page_links_back_to_the_list_first():
     body = inbox().get(PATH).body
 
     assert '<body>\n<p><a href="/">← What needs you</a></p>\n<h1>' in body
+
+
+def test_a_prs_comment_form_is_whole():
+    body = inbox().get(PATH).body
+
+    assert (
+        f'<form method="post" action="{PATH}">\n'
+        f'<input type="hidden" name="token" value="{TOKEN}">\n'
+        '<textarea name="comment" rows="5" placeholder="Ask or answer"></textarea>\n'
+        "<button>Send</button>\n</form>\n</body>"
+    ) in body
+
+
+def test_a_post_with_no_token_field_is_refused_whatever_the_pages_token():
+    github = FakeGitHub()
+
+    answer = Inbox({"owner/repo": github}, "XXXX").post(PATH, {"action": "approve"})
+
+    assert answer.status == 403 and github.approved == []

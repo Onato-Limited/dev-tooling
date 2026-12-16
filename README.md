@@ -1151,6 +1151,13 @@ A PR's page, `/<owner>/<repo>/pull/<n>`, shows the PR's [brief](#the-brief) as p
 checks' states, each linked to its run, an **Approve** button and a text field. Approve posts your approving review; the field posts a PR comment, which the
 [Ralph loop](#ralph-loop) hands to a resumed session. Both go through `gh`, so they are yours,
 exactly as if made on GitHub, and the page holds nothing itself: every view is read from GitHub.
+Each page links back to the list.
+
+Below the PRs, the list shows each open issue labelled `proposal` that you haven't approved yet:
+an issue the improver proposed. Its page, `/<owner>/<repo>/issues/<n>`, shows the issue and its
+comments, with **Approve**, **Decline** and a text field. Approve adds `plan-approved` as you.
+Decline closes it as not planned. The
+field posts an issue comment. A proposed PR's number goes to its PR page.
 It reads each repo's app slug from that checkout's `.ralph/config`, since only the app's bot's
 comment, or yours, counts as the brief.
 
