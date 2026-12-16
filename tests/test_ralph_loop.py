@@ -2976,3 +2976,28 @@ def test_an_approved_proposal_already_a_sub_issue_is_only_unlabelled():
 
     assert github.adopted == [(65, 2, True)]
     assert session.worked == [65]
+
+
+def test_a_proposal_waits_for_its_own_plan_approved():
+    github = FakeGitHub([Issue(7, TODO, unruled=True), Issue(8, TODO)])
+    session = FakeSession(github, {8: merged_run(48)})
+
+    stop = loop(github, session)
+
+    assert session.worked == [8]
+    assert stop == (
+        "Ralph loop stopped: proposals wait for the owner's plan-approved label on each.\n"
+        "Open:\n"
+        "- #7 Todo, proposal"
+    )
+
+
+def test_with_drafts_and_proposals_left_the_stop_message_names_both_waits():
+    github = FakeGitHub([Issue(7, TODO, draft=True), Issue(8, TODO, unruled=True)])
+
+    stop = loop(github, FakeSession(github, {}))
+
+    assert stop.splitlines()[0] == (
+        "Ralph loop stopped: drafts wait for the owner's plan-approved label on #2, and "
+        "proposals on each."
+    )
