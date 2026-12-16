@@ -267,7 +267,7 @@ For each repo:
    dev-tooling. A repo elsewhere, a personal account's among them, that uses it fails to start
    (`startup_failure`, with no job run and no check posted), so pass the token by name. The app's
    ID and key aren't passed: the job reads them from the `owner-gate` environment, which only
-   main's runs can reach.
+   the default branch's runs can reach.
 
    The `workflow_run` trigger judges the PR again after each review, through
    [approval-rerun](#re-running-them-after-an-approval), so add that workflow too. Add
