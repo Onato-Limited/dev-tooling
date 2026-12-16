@@ -1,0 +1,41 @@
+name: run-failed
+# Opens an issue when the caller's scheduled run fails, or comments on the one already open, so a
+# nightly job that keeps failing gets seen. The caller runs it as a job of its own, `needs:` the
+# job that may fail and `if: failure() && github.event_name == 'schedule'`, granting
+# `issues: write` there: a reusable workflow can't ask for more than its caller gives.
+on:
+  workflow_call: {}
+permissions: {}
+jobs:
+  report:
+    # The caller's `if:` should say this too; here it holds for one that copies only failure().
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Find this workflow's commit
+        env:
+          REPOSITORY: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          echo "devtool from $REPOSITORY@$SHA"
+          test -n "$REPOSITORY" && test -n "$SHA"
+      - name: Check out devtool at this workflow's commit
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .devtool
+      - uses: astral-sh/setup-uv@v10.3.3
+      # GITHUB_TOKEN, not an app's: a failed app token is one of the failures this reports.
+      - name: Open or update the failed run's issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          uv run --quiet --frozen --no-dev --project .devtool \
+            devtool run-failed --repo "$REPO" --workflow "$WORKFLOW" --run-url "$RUN_URL"

@@ -27,6 +27,7 @@ from devtool import (
     review_skip,
     review_threads,
     review_verdict,
+    run_failed,
     secrets_report,
 )
 
@@ -56,6 +57,7 @@ COMMANDS = {
     "mutation-test": mutation_test,
     "owner-gate-post": owner_gate_post,
     "owner-gate-setup": owner_gate_setup,
+    "run-failed": run_failed,
 }
 
 
