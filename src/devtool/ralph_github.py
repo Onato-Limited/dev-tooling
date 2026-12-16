@@ -16,6 +16,7 @@ from devtool.ralph import (
     CHECKS_PENDING,
     NO_STATUS,
     REVERT_NOTE,
+    AgentPR,
     Issue,
     PullRequest,
     RedCheck,
@@ -202,6 +203,30 @@ query($owner: String!, $repo: String!, $number: Int!, $branch: String!) {
       }
     }
     pullRequests(headRefName: $branch, states: OPEN, first: 20) { nodes { number } }
+  }
+}
+"""
+
+# The last check runs of each open PR's head: the newest per check is all that counts.
+AGENT_PRS_QUERY = """
+query($owner: String!, $repo: String!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
+      nodes {
+      number headRefOid mergeStateStatus
+      author { __typename login }
+      autoMergeRequest { enabledAt }
+      labels(first: 20) { nodes { name } }
+      timelineItems(last: 20, itemTypes: [AUTO_MERGE_DISABLED_EVENT, UNLABELED_EVENT]) {
+        nodes {
+          ... on AutoMergeDisabledEvent { actor { login } }
+          ... on UnlabeledEvent { actor { login } label { name } }
+        }
+      }
+      commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+        ... on CheckRun { name conclusion startedAt checkSuite { workflowRun { databaseId } } }
+      } } } } } }
+    } }
   }
 }
 """
@@ -636,16 +661,22 @@ class GitHubAdapter:
         ]
         return trailing_failures([FAILURE if f else SUCCESS for f in failed])
 
+    def required_checks(self) -> list[str] | None:
+        """The checks .github/required-checks names on main; None for a repo without one."""
+        path = f"repos/{self._repo()}/contents/.github/required-checks"
+        try:
+            listed = self.run(["api", path, "-H", "Accept: application/vnd.github.raw"])
+        except GitHubError as error:
+            if "HTTP 404" in str(error):
+                return None
+            raise
+        return load_patterns(listed)
+
     def red_checks(self) -> list[RedCheck]:
         """main's required checks whose newest completed run on its latest commits failed. A
         repo without .github/required-checks requires none."""
-        path = f"repos/{self._repo()}/contents/.github/required-checks"
-        try:
-            listed = self.run(["api", path, "-H", "Accept: application/vnd.github.raw"], None)
-        except GitHubError as error:
-            if "HTTP 404" in str(error):
-                return []
-            raise
+        if (required := self.required_checks()) is None:
+            return []
         data = self._graphql(MAIN_AUDIT_QUERY, owner=self.owner, repo=self.repo)
         commits = data["repository"]["defaultBranchRef"]["target"]["history"]["nodes"]
         deciding: list[dict[str, dict]] = []  # each commit's newest completed run, by check
@@ -662,7 +693,7 @@ class GitHubAdapter:
             for run in done:
                 deciding[-1].setdefault(run["name"], run)
         red = []
-        for name in load_patterns(listed):
+        for name in required:
             newest = next((runs[name] for runs in deciding if name in runs), None)
             # A run Actions refused before any step means it no longer checks main (under
             # --local-ci each PR is checked locally), so an older red run doesn't hold.
@@ -705,6 +736,56 @@ class GitHubAdapter:
         args = ["issue", "list", "-R", self._repo(), "--label", main_audit.LABEL]
         args += ["--state", "open", "--json", "number", "--jq", ".[].number"]
         return [int(n) for n in self.run(args, None).split()]
+
+    def agent_prs(self) -> list[AgentPR]:
+        """The open PRs the agent app opened. GraphQL names a bot without REST's `[bot]`, so a
+        user can hold the same login: only a Bot's count."""
+        required = self.required_checks() or []
+        data = self._graphql(AGENT_PRS_QUERY, owner=self.owner, repo=self.repo)
+        nodes = data["repository"]["pullRequests"]["nodes"]
+        mine = (self.bot, self.bot.removesuffix("[bot]"))
+        # A deleted account's PR has no author.
+        bots = ((pr, pr["author"] or {}) for pr in nodes)
+        return [
+            self._agent_pr(pr, required)
+            for pr, author in bots
+            if author.get("__typename") == "Bot" and author.get("login") in mine
+        ]
+
+    def _agent_pr(self, pr: dict, required: list[str]) -> AgentPR:
+        runs = newest_runs(pr["commits"]["nodes"][-1]["commit"]).values()
+        # How the merge mode turns a merge off: auto-merge disabled, or the label removed.
+        label = MERGE_WHEN_GREEN if self.merge_mode == "label" else None
+        disabled = [
+            event
+            for event in pr["timelineItems"]["nodes"]
+            if (event["label"]["name"] if "label" in event else None) == label
+        ]
+        labelled = any(label["name"] == MERGE_WHEN_GREEN for label in pr["labels"]["nodes"])
+        return AgentPR(
+            pr["number"],
+            head=pr["headRefOid"],
+            state=pr["mergeStateStatus"],
+            merge_arranged=(
+                labelled if self.merge_mode == "label" else pr["autoMergeRequest"] is not None
+            ),
+            owner_turned_off=bool(disabled)
+            and (disabled[-1]["actor"] or {}).get("login") == self.approver,
+            pending=not runs or any(run["conclusion"] is None for run in runs),
+            failed=any(run["conclusion"] in RED for run in runs),
+            # A set: several required checks are often jobs of one workflow run.
+            cancelled_runs=tuple(
+                sorted(
+                    {
+                        run["checkSuite"]["workflowRun"]["databaseId"]
+                        for run in runs
+                        if run["conclusion"] == "CANCELLED"
+                        and run["name"] in required
+                        and run["checkSuite"]["workflowRun"]
+                    }
+                )
+            ),
+        )
 
     def _repo(self) -> str:
         return f"{self.owner}/{self.repo}"

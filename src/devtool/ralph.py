@@ -88,6 +88,21 @@ class PullRequest:
 
 
 @dataclass(frozen=True)
+class AgentPR:
+    """An open PR the agent app opened, as GitHub's mergeStateStatus and its head's newest check
+    runs show it."""
+
+    number: int
+    head: str
+    state: str  # CLEAN, BLOCKED, DIRTY, …
+    merge_arranged: bool = False  # auto-merge on, or the merge label in label mode
+    owner_turned_off: bool = False  # the owner turned its auto-merge off last
+    pending: bool = False
+    failed: bool = False
+    cancelled_runs: tuple[int, ...] = ()  # the workflow runs of its required checks' cancelled runs
+
+
+@dataclass(frozen=True)
 class Outcome:
     pr: int | None
     needs_human: str | None = None
@@ -182,6 +197,7 @@ class GitHub(ReadsBoard, Protocol):
     def main_never_started(self) -> tuple[Unstarted, ...]: ...  # main's head, the same
     def unaudited_merges(self) -> list[str]: ...  # those Actions refused, oldest first
     def policy_violations(self) -> list[int]: ...  # the open policy-violation issues
+    def agent_prs(self) -> list[AgentPR]: ...  # the open PRs the agent app opened
 
 
 class Session(Protocol):
