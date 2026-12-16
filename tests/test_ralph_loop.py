@@ -2916,3 +2916,16 @@ def test_a_sent_back_issue_is_taken_before_a_lower_one_that_became_ready_since()
     loop(github, session)
 
     assert session.worked == [18, 18, 16, 19]
+
+
+def test_a_behind_pr_is_left_alone_when_main_doesnt_require_up_to_date_branches():
+    github = FakeGitHub([Issue(18, TODO)])
+    github.up_to_date_required = False
+    github.prs[127] = PullRequest(number=127, behind=True)
+    session = FakeSession(github, {18: (Outcome(pr=130, also=(127,)), PullRequest(130), False)})
+    clock = Clock()
+    clock.on_sleep = lambda: github.prs.update({127: PullRequest(number=127, merged=True)})
+
+    loop(github, session, clock=clock)
+
+    assert github.updates == []
