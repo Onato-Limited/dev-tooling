@@ -60,6 +60,10 @@ class FakeGitHub:
         self.approved_proposals_ = []  # proposals the owner approved, not yet in the milestone
         self.adopted = []  # (proposal, milestone) for each taken in
         self.rerun_refusals = []  # errors the next re-runs raise, one each
+        self.agent_prs_ = []  # the open PRs the agent app opened
+
+    def agent_prs(self):
+        return list(self.agent_prs_)
 
     def rerun_failed(self, run):
         if self.rerun_refusals:

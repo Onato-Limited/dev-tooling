@@ -16,6 +16,7 @@ from devtool.ralph import (
     CHECKS_PENDING,
     NO_STATUS,
     REVERT_NOTE,
+    AgentPR,
     Issue,
     PullRequest,
     RedCheck,
@@ -202,6 +203,27 @@ query($owner: String!, $repo: String!, $number: Int!, $branch: String!) {
       }
     }
     pullRequests(headRefName: $branch, states: OPEN, first: 20) { nodes { number } }
+  }
+}
+"""
+
+# The last check runs of each open PR's head: the newest per check is all that counts.
+AGENT_PRS_QUERY = """
+query($owner: String!, $repo: String!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(states: OPEN, first: 50) { nodes {
+      number headRefName headRefOid mergeStateStatus
+      author { __typename login }
+      autoMergeRequest { enabledAt }
+      labels(first: 20) { nodes { name } }
+      reviewThreads(first: 100) { nodes { isResolved } }
+      timelineItems(last: 1, itemTypes: [AUTO_MERGE_DISABLED_EVENT]) {
+        nodes { ... on AutoMergeDisabledEvent { actor { login } } }
+      }
+      commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+        ... on CheckRun { name conclusion startedAt checkSuite { workflowRun { databaseId } } }
+      } } } } } }
+    } }
   }
 }
 """
@@ -705,6 +727,46 @@ class GitHubAdapter:
         args = ["issue", "list", "-R", self._repo(), "--label", main_audit.LABEL]
         args += ["--state", "open", "--json", "number", "--jq", ".[].number"]
         return [int(n) for n in self.run(args, None).split()]
+
+    def agent_prs(self) -> list[AgentPR]:
+        """The open PRs the agent app opened. GraphQL names a bot without REST's `[bot]`, so a
+        user can hold the same login: only a Bot's count."""
+        data = self._graphql(AGENT_PRS_QUERY, owner=self.owner, repo=self.repo)
+        nodes = data["repository"]["pullRequests"]["nodes"]
+        mine = (self.bot, self.bot.removesuffix("[bot]"))
+        return [
+            self._agent_pr(pr)
+            for pr in nodes
+            if pr["author"]["__typename"] == "Bot" and pr["author"]["login"] in mine
+        ]
+
+    def _agent_pr(self, pr: dict) -> AgentPR:
+        runs = newest_runs(pr["commits"]["nodes"][-1]["commit"]).values()
+        branch = re.fullmatch(rf"{re.escape(self.branch_prefix)}/(\d+)-ralph", pr["headRefName"])
+        disabled = pr["timelineItems"]["nodes"]
+        labelled = any(label["name"] == MERGE_WHEN_GREEN for label in pr["labels"]["nodes"])
+        return AgentPR(
+            pr["number"],
+            head=pr["headRefOid"],
+            state=pr["mergeStateStatus"],
+            issue=int(branch[1]) if branch else None,
+            merge_arranged=(
+                labelled if self.merge_mode == "label" else pr["autoMergeRequest"] is not None
+            ),
+            owner_turned_off=self.merge_mode != "label"
+            and bool(disabled)
+            and disabled[-1]["actor"]["login"] == self.approver,
+            pending=not runs or any(run["conclusion"] is None for run in runs),
+            failed=any(run["conclusion"] in RED for run in runs),
+            cancelled_runs=tuple(
+                sorted(
+                    run["checkSuite"]["workflowRun"]["databaseId"]
+                    for run in runs
+                    if run["conclusion"] == "CANCELLED" and run["checkSuite"]["workflowRun"]
+                )
+            ),
+            unresolved_threads=sum(not t["isResolved"] for t in pr["reviewThreads"]["nodes"]),
+        )
 
     def _repo(self) -> str:
         return f"{self.owner}/{self.repo}"

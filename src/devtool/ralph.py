@@ -88,6 +88,23 @@ class PullRequest:
 
 
 @dataclass(frozen=True)
+class AgentPR:
+    """An open PR the agent app opened, as GitHub's mergeStateStatus and its head's newest check
+    runs show it; `issue` is the loop issue whose branch it is on."""
+
+    number: int
+    head: str
+    state: str  # CLEAN, BLOCKED, DIRTY, …
+    issue: int | None = None
+    merge_arranged: bool = False  # auto-merge on, or the merge label in label mode
+    owner_turned_off: bool = False  # the owner turned its auto-merge off last
+    pending: bool = False
+    failed: bool = False
+    cancelled_runs: tuple[int, ...] = ()  # the workflow runs of its cancelled check runs
+    unresolved_threads: int = 0
+
+
+@dataclass(frozen=True)
 class Outcome:
     pr: int | None
     needs_human: str | None = None
@@ -182,6 +199,7 @@ class GitHub(ReadsBoard, Protocol):
     def main_never_started(self) -> tuple[Unstarted, ...]: ...  # main's head, the same
     def unaudited_merges(self) -> list[str]: ...  # those Actions refused, oldest first
     def policy_violations(self) -> list[int]: ...  # the open policy-violation issues
+    def agent_prs(self) -> list[AgentPR]: ...  # the open PRs the agent app opened
 
 
 class Session(Protocol):
@@ -269,6 +287,20 @@ def not_green(pr: PullRequest) -> bool:
     """Red checks, or green ones GitHub still blocks on: the approving review's own passing run
     of a check hides that check's earlier failed run, which keeps blocking the merge."""
     return pr.checks == CHECKS_FAILED or pr.blocked_with_checks_passing
+
+
+def trouble(pr: AgentPR) -> str | None:
+    """What only a session or the owner can fix on an agent PR."""
+    found = [
+        why
+        for why, holds in (
+            ("conflicts with its base", pr.state == "DIRTY"),
+            ("has a failed check", pr.failed),
+            ("has unresolved review threads", pr.unresolved_threads > 0),
+        )
+        if holds
+    ]
+    return " and ".join(found) or None
 
 
 def describe(issue: Issue) -> str:
@@ -394,6 +426,9 @@ class _Loop:
     started_at: dict[int, float] = field(default_factory=dict)  # issue → its session's start
     red: RedMain = field(default_factory=RedMain)
     closes_checked: dict[int, str] = field(default_factory=dict)  # issue → close it was checked at
+    # Agent PR → the head its cancelled runs were re-run at, and those runs.
+    agent_reran: dict[int, tuple[str, tuple[int, ...]]] = field(default_factory=dict)
+    agent_told: set[str] = field(default_factory=set)  # what the owner was told of agent PRs
 
     def run(self) -> str:
         if off := workflows_off(self.github):
@@ -516,8 +551,63 @@ class _Loop:
         if self.improves and len(self.merged) >= IMPROVE_AFTER:
             self.improve()
             return None
+        self.look_after_agent_prs()
         self.work(self.retried(issue))
         return None
+
+    def look_after_agent_prs(self) -> None:
+        """Before a new issue, every open PR the agent app opened: its cancelled runs re-run, its
+        auto-merge back on, and what only the owner can fix told to them once. One a loop issue
+        or a wait of the loop's holds gets only the re-runs and the auto-merge."""
+        for pr in self.github.agent_prs():
+            self.rerun_cancelled(pr)
+            self.rearm_merge(pr)
+            if pr.issue is None and pr.number not in self.pending and (why := trouble(pr)):
+                self.tell_once(f"PR #{pr.number} {why}, and no loop issue holds it; it needs you")
+
+    def rerun_cancelled(self, pr: AgentPR) -> None:
+        """A PR GitHub blocks with every check finished and none failed: a cancelled run beside
+        a newer pass can hold it, so its cancelled runs are re-run, once per head."""
+        if pr.state != "BLOCKED" or pr.pending or pr.failed:
+            return
+        done = self.agent_reran.get(pr.number)
+        if done is not None and done[0] == pr.head:
+            self.tell_once(
+                f"PR #{pr.number} is still blocked with no check failed after the loop re-ran "
+                f"its cancelled runs {', '.join(map(str, done[1]))}; it needs you"
+            )
+            return
+        if not pr.cancelled_runs:
+            return
+        named = ", ".join(map(str, pr.cancelled_runs))
+        self.say(f"PR #{pr.number} is blocked by its cancelled runs {named}; re-running them")
+        try:
+            for run in pr.cancelled_runs:
+                self.github.rerun_failed(run)
+        except GitHubError as error:  # e.g. its other jobs still run: tried again next pass
+            self.say(f"PR #{pr.number}: run {run} can't be re-run yet: {error}")
+            return
+        self.agent_reran[pr.number] = (pr.head, pr.cancelled_runs)
+
+    def rearm_merge(self, pr: AgentPR) -> None:
+        """A ready PR whose auto-merge is off gets it back, unless the owner turned it off."""
+        if pr.state != "CLEAN" or pr.merge_arranged:
+            return
+        if pr.owner_turned_off:
+            self.tell_once(
+                f"PR #{pr.number} is ready to merge, but you turned its auto-merge off; merge it "
+                "or turn auto-merge back on"
+            )
+            return
+        self.github.arrange_merge(pr.number)
+        self.say(
+            f"PR #{pr.number} was ready to merge with auto-merge off; the loop turned it back on"
+        )
+
+    def tell_once(self, text: str) -> None:
+        if text not in self.agent_told:
+            self.agent_told.add(text)
+            self.tell(text)
 
     def wind_down(self, halt: str | None) -> Stop | None:
         """No issue is left, or the loop halts: main red is fixed first, then the open PRs need
