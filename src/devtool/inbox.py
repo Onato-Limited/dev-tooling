@@ -3,22 +3,28 @@ field. Everything it shows and posts is on GitHub; the page holds nothing."""
 
 import hmac
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from html import escape
 from typing import Protocol
 
-from devtool import brief
+from devtool import brief, inbox_loops
 from devtool.gh import GitHubError
+from devtool.inbox_loops import Runs
 
+HTML = "text/html; charset=utf-8"
 STYLE = (
     "body{font:16px/1.5 system-ui,sans-serif;max-width:44rem;margin:auto;padding:1rem}"
-    "pre{white-space:pre-wrap;font:inherit;margin:0}"
+    "pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0}"
+    "#state{position:sticky;top:0;margin:0;padding:.5rem 0;background:#fff}"
     "textarea{width:100%;box-sizing:border-box;font:inherit}"
     "button{font:inherit;padding:.5rem 1.5rem;margin:.5rem 0}"
 )
 STALE = "This form is out of date, or wasn't sent from this page. Open the page again and retry."
 # [0-9]: \d takes non-ASCII digits too.
 PAGE = re.compile("/([^/]+/[^/]+)/(pull|issues)/([0-9]{1,10})")
+LOOP = re.compile("/([^/]+/[^/]+)/loop/([0-9]{1,10})(/said)?")
+OFFSET = re.compile("[0-9]{1,15}")
 PASSED = ("success", "skipped", "neutral")
 BACK = '<p><a href="/">← What needs you</a></p>'
 # Nothing can be decided on a PR whose checks are still going: the loop rewrites its brief once
@@ -69,6 +75,7 @@ class Response:
     status: int
     body: str = ""
     location: str | None = None
+    kind: str = HTML
 
 
 class GitHub(Protocol):
@@ -98,19 +105,24 @@ def message(status: int, text: str) -> Response:
 
 
 class Inbox:
-    """Answers the page's requests for each repo in `githubs`, `owner/name` → its GitHub. `token`
-    goes out in each form and must come back with a post, so another site can't post through
-    the owner's browser."""
+    """Answers the page's requests for each repo in `githubs`, `owner/name` → its GitHub, and
+    for the loops of each in `runs`. `token` goes out in each form and must come back with a
+    post, so another site can't post through the owner's browser."""
 
-    def __init__(self, githubs: dict[str, GitHub], token: str):
+    def __init__(
+        self, githubs: dict[str, GitHub], token: str, runs: Mapping[str, Runs] | None = None
+    ):
         if not token:
             raise ValueError("the page's token is empty: a post with no token would then pass")
         self.githubs = githubs
         self.token = token
+        self.runs = runs or {}
 
-    def get(self, path: str) -> Response:
+    def get(self, path: str, query: Mapping[str, str] | None = None) -> Response:
         if path == "/":
             return Response(200, self._list())
+        if (loop := LOOP.fullmatch(path)) and loop[1] in self.runs:
+            return self._loop(loop[1], int(loop[2]), query or {} if loop[3] else None)
 
         def show(github: GitHub, repo: str, kind: str, number: int) -> Response:
             if kind == "pull":
@@ -147,14 +159,27 @@ class Inbox:
 
         return self._answer(path, act)
 
+    def _loop(self, repo: str, milestone: int, asked: Mapping[str, str] | None) -> Response:
+        """A loop's page or, when it is asked what the loop says, the JSON that page polls."""
+        if asked is None:
+            content = f"{BACK}\n{inbox_loops.page(repo, milestone)}"
+            return Response(200, document(inbox_loops.title(repo, milestone), content))
+        offset = asked.get("offset", "0")
+        if not OFFSET.fullmatch(offset):
+            return message(400, "The offset isn't a number of bytes. Open the loop's page again.")
+        log = asked.get("log", "")
+        found = inbox_loops.said(self.runs[repo], milestone, log, int(offset))
+        return Response(200, found, kind="application/json")
+
     def _answer(self, path: str, act) -> Response:
         found = PAGE.fullmatch(path)
         github = found and self.githubs.get(found[1])
         if not github:
             return message(
                 404,
-                "There is no page here. A PR's page is /<owner>/<repo>/pull/<n>, and a "
-                "proposal's /<owner>/<repo>/issues/<n>.",
+                "There is no page here. A PR's page is /<owner>/<repo>/pull/<n>, a "
+                "proposal's /<owner>/<repo>/issues/<n>, and a loop's "
+                "/<owner>/<repo>/loop/<milestone>.",
             )
         return self._shown(lambda: act(github, found[1], found[2], int(found[3])))
 
@@ -169,6 +194,7 @@ class Inbox:
         sections = [self._section(repo, github) for repo, github in self.githubs.items()]
         sections = [section for section in sections if section]
         content = "\n".join(sections) if sections else "<p>Nothing needs you.</p>"
+        content += f"\n{inbox_loops.section(self.runs)}"
         return document("What needs you", f"<h1>What needs you</h1>\n{content}")
 
     @staticmethod
