@@ -352,3 +352,106 @@ def test_the_comment_and_verdict_get_the_first_run_only_when_the_fallback_ran():
         assert first_execution(name, "failure") == "/tmp/first.json", name
         assert first_execution(name, "skipped") == "", name
         assert '--first-execution "$FIRST_EXECUTION"' in step(name)["run"], name
+
+
+def superseded(start="false", end="false"):
+    ran = {"execution_file": "/a"}
+    given = context("claude-opus-5-5", ran, {**ran, "structured_output": VERDICT})
+    given["steps"]["newest"] = {"outputs": {"superseded": start}}
+    given["steps"]["newest_end"] = {"outputs": {"superseded": end}}
+    given["steps"]["unchanged"] = {"outputs": {"skip": "false"}}
+    return given
+
+
+def test_no_run_is_cancelled_for_a_newer_one():
+    job = workflow()["jobs"]["review"]
+
+    assert "concurrency" not in job
+    # Callers grant the job's permissions; one more would stop every caller's review starting.
+    assert set(job["permissions"]) == {"contents", "pull-requests", "issues", "id-token"}
+    assert job["timeout-minutes"] == 60
+
+
+@pytest.mark.parametrize("step_id", ["newest", "newest_end"])
+def test_each_check_asks_review_newest_about_the_prs_head(tmp_path, step_id):
+    checked = step(step_id)
+    stub = tmp_path / "uv"
+    stub.write_text('#!/bin/sh\necho "$*" > "$RUNNER_TEMP/args"\necho superseded=true\n')
+    stub.chmod(0o755)
+    output = tmp_path / "output"
+    env = {"RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(output), "PATH": f"{tmp_path}:/bin"}
+    env |= {"PR": "7", "HEAD": "a" * 40, "BASE_REF": "main"}
+
+    subprocess.run(["bash", "-c", checked["run"]], env=env, check=True)
+
+    assert (tmp_path / "args").read_text() == (
+        "run --quiet --frozen --no-dev --project .devtool devtool review-newest "
+        f"--base origin/main --pr 7 --head {'a' * 40}\n"
+    )
+    assert expr(checked["env"]["EVENT_TITLE"]).strip() == "github.event.pull_request.title"
+    assert expr(checked["env"]["EVENT_BODY"]).strip() == "github.event.pull_request.body"
+    # The first check notes when the job got going, for the wait's deadline.
+    started = r"started=[0-9]{10}\n" if step_id == "newest" else ""
+    assert re.fullmatch(started + "superseded=true\n", output.read_text())
+    assert expr(checked["env"]["HEAD"]).strip() == "github.event.pull_request.head.sha"
+    assert checked["env"]["GH_TOKEN"] == "${{ github.token }}"
+
+
+def test_the_checks_come_before_the_review_and_before_the_comment():
+    steps = [s.get("id") or s.get("name") for s in workflow()["jobs"]["review"]["steps"]]
+
+    assert steps.index("newest") < steps.index("prompt") < steps.index("review")
+    assert steps.index("fallback") < steps.index("newest_end")
+    assert steps.index("newest_end") < steps.index("Post the review comment")
+    assert steps[-1] == "Take the newest run's verdict"
+
+
+@pytest.mark.parametrize("step_id", ["review", "fallback"])
+def test_a_run_superseded_before_it_reviews_doesnt_review(step_id):
+    assert not runs(step_id, superseded(start="true"))
+    assert runs(step_id, superseded())
+
+
+@pytest.mark.parametrize("step_id", ["Post the review comment", "Fail unless the review approves"])
+def test_a_superseded_run_posts_no_verdict(step_id):
+    assert not runs(step_id, superseded(start="true"))
+    assert not runs(step_id, superseded(end="true"))
+    assert runs(step_id, superseded())
+
+
+def test_a_superseded_run_ends_as_the_newest_did():
+    mirror = step("Take the newest run's verdict")
+
+    assert runs(mirror["name"], superseded(start="true"))
+    assert runs(mirror["name"], superseded(end="true"))
+    assert not runs(mirror["name"], superseded())
+    # It reads the rules the prompt step copied, to know the review of the PR as it is now.
+    assert not runs(
+        mirror["name"],
+        {
+            **superseded(start="true"),
+            "steps": {**superseded(start="true")["steps"], "prompt": {"outcome": "failure"}},
+        },
+    )
+
+
+def test_the_newest_verdict_is_waited_for_on_the_prs_head(tmp_path):
+    mirror = step("Take the newest run's verdict")
+    stub = tmp_path / "uv"
+    stub.write_text('#!/bin/sh\necho "$*" > "$RUNNER_TEMP/args"\n')
+    stub.chmod(0o755)
+    env = {"RUNNER_TEMP": str(tmp_path), "PATH": f"{tmp_path}:/bin"}
+    env |= {"PR": "7", "HEAD": "a" * 40, "BASE_REF": "main", "STARTED": "1000"}
+
+    subprocess.run(["bash", "-c", mirror["run"]], env=env, check=True)
+
+    # 50 minutes from the job's start: inside its 60-minute timeout, which would cancel the run.
+    assert (tmp_path / "args").read_text() == (
+        "run --quiet --frozen --no-dev --project .devtool devtool review-newest "
+        f"--base origin/main --pr 7 --head {'a' * 40} --wait --deadline 4000\n"
+    )
+    assert expr(mirror["env"]["STARTED"]).strip() == "steps.newest.outputs.started"
+    assert expr(mirror["env"]["HEAD"]).strip() == "github.event.pull_request.head.sha"
+    assert expr(mirror["env"]["BASE_REF"]).strip() == "github.base_ref"
+    assert expr(mirror["env"]["PR"]).strip() == "github.event.pull_request.number"
+    assert mirror["env"]["GH_TOKEN"] == "${{ github.token }}"
