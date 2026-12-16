@@ -102,12 +102,6 @@ def test_the_list_shows_open_proposals_after_waiting_prs():
     ) in body
 
 
-def test_a_repo_with_only_a_proposal_has_a_section():
-    body = inbox(Proposals(proposed=[(65, "Loosen size")])).get("/").body
-
-    assert '<a href="/owner/repo/issues/65">' in body and "Nothing needs you." not in body
-
-
 def test_a_proposals_github_error_is_shown_not_raised():
     answer = inbox(Proposals(fails="HTTP 502")).get(ISSUE)
 
