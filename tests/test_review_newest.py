@@ -123,9 +123,13 @@ def test_waiting_ends_with_the_review_of_the_pr_as_it_is_now(
 
 
 def test_waiting_ends_at_once_when_the_pr_moved_to_a_new_head(tmp_path, monkeypatch, capsys):
-    code, out, err = newest(tmp_path, monkeypatch, capsys, PR(view(head="b" * 40)), "--wait")
+    pr = PR(view(head="b" * 40))
+
+    code, out, err = newest(tmp_path, monkeypatch, capsys, pr, "--wait")
 
     assert (code, out) == (0, "")
+    assert pr.slept == []
+    assert sum(c[0] == "gh" for c in pr.calls) == 1
     assert err == (
         f"Review: the PR's head is now {'b' * 40}, so this run's commit won't merge and its check "
         "doesn't matter.\n"
@@ -140,7 +144,7 @@ def test_help_names_the_command_and_each_argument(capsys):
     out = capsys.readouterr().out
     assert " ".join(out.split()).startswith(
         "usage: devtool review-newest [-h] --base BASE --pr PR --head HEAD [--wait] "
-        "[--wait-minutes WAIT_MINUTES] "
+        "[--deadline DEADLINE] "
     )
     # argparse wraps the text, so whitespace is left out of the comparison.
     assert " ".join(out.split()).endswith(
@@ -148,7 +152,8 @@ def test_help_names_the_command_and_each_argument(capsys):
         "and exit --base BASE the PR's base ref, e.g. origin/main --pr PR the PR number "
         "--head HEAD the head commit this run's event carried "
         "--wait end with the newest run's verdict "
-        "--wait-minutes WAIT_MINUTES how long --wait waits (default 45)"
+        "--deadline DEADLINE when --wait gives up, in seconds since the epoch (default 45 "
+        "minutes from now)"
     )
 
 
@@ -171,13 +176,14 @@ def test_the_pr_is_a_number(capsys):
 def test_waiting_gives_up_before_the_jobs_timeout_would_cancel_it(tmp_path, monkeypatch, capsys):
     pr = PR(view(body="Closes #1, and more", comments=[review("APPROVE")]))
 
-    code, out, err = newest(tmp_path, monkeypatch, capsys, pr, "--wait", "--wait-minutes", "1")
+    code, out, err = newest(tmp_path, monkeypatch, capsys, pr, "--wait", "--deadline", "1060")
 
     assert (code, out) == (1, "")
     assert pr.slept == [20, 20, 20]
     assert err == (
-        "Review: in 1 minutes the newest run posted no review of this PR as it is now, so this "
-        "run has no verdict to take. Once the newest run has posted one, re-run this run.\n"
+        "Review: the newest run posted no review of this PR as it is now by this run's deadline, "
+        "so this run has no verdict to take. Once the newest run has posted one, re-run this "
+        "run.\n"
     )
 
 

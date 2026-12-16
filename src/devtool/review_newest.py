@@ -50,14 +50,13 @@ def verdict(base: str, pr: int, head: str, run) -> int | None:
     return 0 if last[0] == "APPROVE" else 1
 
 
-def wait(base: str, pr: int, head: str, minutes: int, run, sleep, clock) -> int:
-    """Gives up before the job's timeout, which would leave this run cancelled."""
-    start = clock()
+def wait(base: str, pr: int, head: str, deadline: float, run, sleep, clock) -> int:
+    """Gives up at the deadline, set before the job's timeout, which would leave it cancelled."""
     while (code := verdict(base, pr, head, run)) is None:
-        if clock() - start >= minutes * 60:
+        if clock() >= deadline:
             print(
-                f"Review: in {minutes} minutes the newest run posted no review of this PR as it is "
-                "now, so this run has no verdict to take. Once the newest run has posted one, "
+                "Review: the newest run posted no review of this PR as it is now by this run's "
+                "deadline, so this run has no verdict to take. Once the newest run has posted one, "
                 "re-run this run.",
                 file=sys.stderr,
             )
@@ -71,7 +70,7 @@ def main(
     stdin: TextIO = sys.stdin,
     run=subprocess.run,
     sleep=time.sleep,
-    clock=time.monotonic,
+    clock=time.time,
 ) -> int:
     parser = argparse.ArgumentParser(prog="devtool review-newest", description=__doc__)
     parser.add_argument("--base", required=True, help="the PR's base ref, e.g. origin/main")
@@ -79,12 +78,15 @@ def main(
     parser.add_argument("--head", required=True, help="the head commit this run's event carried")
     parser.add_argument("--wait", action="store_true", help="end with the newest run's verdict")
     parser.add_argument(
-        "--wait-minutes", type=int, default=45, help="how long --wait waits (default 45)"
+        "--deadline",
+        type=int,
+        help="when --wait gives up, in seconds since the epoch (default 45 minutes from now)",
     )
     args = parser.parse_args(argv)
 
     if args.wait:
-        return wait(args.base, args.pr, args.head, args.wait_minutes, run, sleep, clock)
+        deadline = clock() + 45 * 60 if args.deadline is None else args.deadline
+        return wait(args.base, args.pr, args.head, deadline, run, sleep, clock)
     try:
         superseded = changed(args.pr, args.head, run)
     except subprocess.CalledProcessError as error:
