@@ -320,6 +320,7 @@ class GitHubAdapter:
                 for line in comment["body"].splitlines()
             ),
             behind=pr["mergeStateStatus"] == "BEHIND",
+            conflicted=pr["mergeStateStatus"] == "DIRTY",
             branch=pr["headRefName"],
             unresolved_threads=sum(
                 not thread["isResolved"] for thread in pr["reviewThreads"]["nodes"]

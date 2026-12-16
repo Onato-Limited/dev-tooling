@@ -75,6 +75,7 @@ class PullRequest:
     ci_failure_streak: int = 0
     has_retro_notes: bool = True
     behind: bool = False
+    conflicted: bool = False  # GitHub can't merge it into its base without a person
     branch: str = ""
     unresolved_threads: int = 0
     blocked_with_checks_passing: bool = False  # every check passed, yet GitHub won't merge it
@@ -240,6 +241,21 @@ def only_approval_fails(pr: PullRequest) -> bool:
     return bool(pr.failed_checks) and all(map(is_approval_check, pr.failed_checks))
 
 
+def needs_session(pr: PullRequest, local: bool) -> str | None:
+    """What only the PR's session can fix: a conflict with main, a failed check other than one
+    an approval passes (not while a never-started run may still pass it), or an open review
+    thread once the checks have settled, as a review still running may add more. In local mode
+    a failed head is sent back by its local run, not by its checks."""
+    if pr.conflicted:
+        return f"PR #{pr.number} conflicts with main"
+    failed = [name for name in pr.failed_checks if not is_approval_check(name)]
+    if failed and not local and not pr.never_started:
+        return f"PR #{pr.number}'s {', '.join(failed)} failed"
+    if (count := pr.unresolved_threads) and pr.checks != CHECKS_PENDING:
+        return f"PR #{pr.number} has {count} unresolved review thread" + "s" * (count != 1)
+    return None
+
+
 def is_approval_check(name: str) -> bool:
     return name.rpartition("/")[2].strip() in APPROVAL_CHECKS
 
@@ -360,6 +376,10 @@ class _Loop:
     improver_prs: set[int] = field(default_factory=set)
     rerun: set[int] = field(default_factory=set)  # workflow runs re-run after an approval
     unstarted_reruns: Counter[int] = field(default_factory=Counter)  # by workflow run
+    sent_back: dict[int, str] = field(default_factory=dict)  # PR → the head it was sent back at
+    approval_asked: set[int] = field(default_factory=set)  # waited-on PRs the owner was told of
+    left_to_checks: dict[int, str] = field(default_factory=dict)  # PR → the head said to wait
+    resuming: set[int] = field(default_factory=set)  # issues sent back, taken before any other
     waiting_since: float | None = None
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
@@ -471,7 +491,7 @@ class _Loop:
 
     def step(self, issue: Issue | None) -> Stop | None:
         taken = self.take_back_answered() | self.take_back_green() | self.take_back_approved()
-        if taken | self.send_back_failed():
+        if taken | self.send_back_failed() | self.send_back_stuck():
             return None  # the issue is Todo again; the next pass reads the board afresh
         self.refresh_pending()
         # With no issue left, main is still read while a merged fix's checks may be running.
@@ -675,6 +695,56 @@ class _Loop:
                 issue, TODO, f"PR #{pr.number}'s local run failed at {at}; a session fixes it"
             )
         return sent
+
+    def send_back_stuck(self) -> bool:
+        """A waited-on PR only its session can move on goes back to it: its issue goes to Todo,
+        and the next pass resumes the session before any new issue, as `next_open` takes a
+        sent-back issue ahead of any other. One sent back before whose head hasn't moved is the
+        owner's. Whether any went back."""
+        sent = False
+        held = [n for n, issue in self.pending.items() if issue is not None]
+        for pr in map(self.github.pull_request, held):
+            if not pr.merged and only_approval_fails(pr):
+                self.ask_approval_once(pr)
+            if pr.merged:
+                continue
+            if (why := needs_session(pr, self.local_ci is not None)) is None:
+                self.say_left_to_checks(pr)
+                continue
+            sent = True
+            issue = self.pending.pop(pr.number)
+            if self.sent_back.get(pr.number) == pr.head:
+                reason = f"{why}, and the session it was sent back to pushed nothing new"
+                self.needs_owner(issue, reason, (pr.number,))
+                continue
+            self.sent_back[pr.number] = pr.head
+            self.say(f"{why}; resuming #{issue}")
+            self.resuming.add(issue)
+            why = f"{why}; a resumed session fixes it"
+            self.move(issue, TODO, why)
+            # A resumed session reads the issue's comments to learn why.
+            self.github.comment(issue, f"Moved back to Todo by the Ralph loop: {why}.")
+        return sent
+
+    def say_left_to_checks(self, pr: PullRequest) -> None:
+        """Says once a head that a waited-on PR is left to its running checks."""
+        if pr.checks == CHECKS_PENDING and self.left_to_checks.get(pr.number) != pr.head:
+            self.left_to_checks[pr.number] = pr.head
+            self.say(f"PR #{pr.number} waits on its checks at {pr.head[:7]}; left to them")
+
+    def ask_approval_once(self, pr: PullRequest) -> None:
+        """A waited-on PR whose session ended with its checks running, which then failed only
+        what an approval passes: it goes on waiting, and the owner is asked once."""
+        if pr.number in self.approval_asked:
+            return
+        self.approval_asked.add(pr.number)
+        reason = (
+            f"PR #{pr.number} fails {', '.join(pr.failed_checks)}, which only your approval passes"
+        )
+        self.ask_for_review((pr.number,))
+        url = self.github.explain(pr.number, reason, overwrite=True)
+        self.say(reason)
+        self.notify(f"Ralph loop: {reason}.\n{url}")
 
     def needs_approval(self, pr: PullRequest) -> bool:
         """An improver PR only the owner's approval can pass, not yet handed over: once approved
@@ -1002,8 +1072,12 @@ class _Loop:
 
     def next_open(self, issues: list[Issue]) -> Issue | None:
         """The next issue to take, asked live: the milestone read can show an issue just closed
-        as still open, and a session on a closed issue is wasted."""
-        while (issue := next_issue(issues)) and not self.github.is_open(issue.number):
+        as still open, and a session on a closed issue is wasted. One sent back to its session
+        comes first, so its PR is fixed before a new issue starts."""
+        while (
+            issue := next_issue([i for i in issues if i.number in self.resuming])
+            or next_issue(issues)
+        ) and not self.github.is_open(issue.number):
             issues = [self.done(i) if i == issue else i for i in issues]
         return issue
 
@@ -1067,6 +1141,7 @@ class _Loop:
         self.approvals.forget_issue(issue.number)
         self.answers.forget_issue(issue.number)
         self.iterations += 1
+        self.resuming.discard(issue.number)
         self.started_at[issue.number] = self.clock()
         self.move(issue.number, IN_PROGRESS)
         outcome = self.session.work(issue, self.update_behind_pending)

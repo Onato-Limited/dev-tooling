@@ -331,6 +331,15 @@ def test_pull_request_says_whether_it_is_behind_main(state, behind):
     assert "mergeStateStatus" in sent_query(gh.calls[0])
 
 
+@pytest.mark.parametrize(
+    ("state", "conflicted"), [("DIRTY", True), ("BEHIND", False), ("CLEAN", False)]
+)
+def test_pull_request_says_whether_it_conflicts_with_its_base(state, conflicted):
+    gh = FakeGh(pr_reply(merge_state=state, commits=[commit()]))
+
+    assert adapter(gh).pull_request(54).conflicted is conflicted
+
+
 def test_pull_request_names_the_checks_that_failed_on_its_head():
     commits = [
         commit(lint="FAILURE"),

@@ -8,6 +8,7 @@ from devtool.ralph import (
     RERUN_GRACE,
     TODO,
     Issue,
+    Outcome,
     PullRequest,
     Stop,
     Unstarted,
@@ -255,3 +256,57 @@ def test_a_run_past_its_cap_is_said_once_naming_its_jobs():
         "PR #50: ci-ios, ci-mac in run 8 was cancelled before any step ran after 5 re-runs; "
         "it counts as failed"
     ]
+
+
+def test_a_pr_sent_to_the_owner_does_not_stop_the_next_being_sent_back():
+    github = FakeGitHub([Issue(17, "In progress"), Issue(18, "In progress")])
+    for number in (129, 130):
+        github.prs[number] = PullRequest(number, head="a" * 40, conflicted=True)
+    loop = a_loop(github)
+    loop.wait_on(129, 17)
+    loop.send_back_stuck()  # its session is resumed, and leaves the head as it was
+    loop.wait_on(129, 17)
+    loop.wait_on(130, 18)
+
+    assert loop.send_back_stuck() is True
+
+    assert github.moves[-2:] == [(17, "In review"), (18, "Todo")]
+    assert github.comments[-2:] == [
+        (
+            17,
+            "Moved to In review by the Ralph loop: PR #129 conflicts with main, "
+            "and the session it was sent back to pushed nothing new.",
+        ),
+        (
+            18,
+            "Moved back to Todo by the Ralph loop: PR #130 conflicts with main; "
+            "a resumed session fixes it.",
+        ),
+    ]
+
+
+def test_a_merged_pr_does_not_stop_the_next_being_sent_back():
+    github = FakeGitHub([Issue(17, "In progress"), Issue(18, "In progress")])
+    github.prs[129] = PullRequest(129, merged=True)
+    github.prs[130] = PullRequest(130, head="a" * 40, conflicted=True)
+    loop = a_loop(github)
+    loop.wait_on(129, 17)
+    loop.wait_on(130, 18)
+
+    assert loop.send_back_stuck() is True
+
+    assert github.moves[-1] == (18, "Todo")
+
+
+def test_a_sent_back_issue_comes_first_only_until_its_session_runs():
+    github = FakeGitHub([Issue(16, TODO), Issue(18, "In progress")])
+    github.prs[130] = PullRequest(130, head="a" * 40, conflicted=True)
+    loop = a_loop(github)
+    loop.session.runs[18] = (Outcome(pr=131), PullRequest(131), True)  # left open
+    loop.wait_on(130, 18)
+    loop.send_back_stuck()
+    both = [Issue(16, TODO), Issue(18, TODO)]
+
+    assert loop.next_open(both).number == 18
+    loop.work(Issue(18, TODO))
+    assert loop.next_open(both).number == 16
