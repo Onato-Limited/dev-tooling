@@ -59,6 +59,11 @@ def test_the_judgement_is_made_in_the_base_before_the_apps_token_exists():
     assert '--head "$SHA" --verdict "$RUNNER_TEMP/verdict.json"' in judge["run"]
     assert '"origin/$BASE_REF...$SHA"' in judge["run"]
     assert "set -o pipefail" in judge["run"]
+    # A composite action's step can't set timeout-minutes, so the assessor is capped here.
+    assert (
+        f"| timeout 25m uv run --no-config --quiet --frozen --no-dev {DEVTOOL} codeowners"
+        in (judge["run"])
+    )
     assert "app-id" not in str(judge) and "app-key" not in str(judge)
 
 
