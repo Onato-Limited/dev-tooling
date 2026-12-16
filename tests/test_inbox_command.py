@@ -9,6 +9,7 @@ from devtool import inbox_command
 from devtool.gh import GitHubError
 from devtool.inbox import Check, Listed, Proposal, Pull, Response
 from devtool.inbox_command import GhGitHub, handler, server
+from devtool.ralph_runs import running
 
 BRIEF = "<!-- devtool:brief -->\n## Why this needs you\nNothing yet.\n"
 URL = "https://github.com/owner/repo/pull/40"
@@ -168,8 +169,8 @@ class FakeInbox:
         self.gets = []
         self.posts = []
 
-    def get(self, path):
-        self.gets.append(path)
+    def get(self, path, query):
+        self.gets.append((path, query))
         return Response(200, "<p>Zażółć</p>")
 
     def post(self, path, form):
@@ -192,7 +193,7 @@ class FakeSocket:
 
 
 def ask(inbox, request, hosts=()):
-    socket = FakeSocket(request.encode())
+    socket = FakeSocket(request.encode(errors="surrogateescape"))
     handler(inbox, hosts)(socket, ("127.0.0.1", 50000), None)
     head, _, body = socket.sent.partition(b"\r\n\r\n")
     return head.decode().split("\r\n"), body.decode()
@@ -205,11 +206,19 @@ def test_a_get_reaches_the_page_and_its_answer_comes_back_as_utf8_html():
         inbox, "GET /owner/repo/pull/40?from=telegram HTTP/1.1\r\nHost: localhost:8377\r\n\r\n"
     )
 
-    assert inbox.gets == ["/owner/repo/pull/40"]
+    assert inbox.gets == [("/owner/repo/pull/40", {"from": "telegram"})]
     assert head[0].endswith(" 200 OK")
     assert "Content-Type: text/html; charset=utf-8" in head
     assert "Content-Length: 17" in head
     assert body == "<p>Zażółć</p>"
+
+
+def test_a_query_is_decoded_and_the_last_of_a_repeated_field_counts():
+    inbox = FakeInbox()
+
+    ask(inbox, "GET /said?log=a&log=%C3%A9+b?&offset= HTTP/1.1\r\nHost: localhost\r\n\r\n")
+
+    assert inbox.gets == [("/said", {"log": "é b?", "offset": ""})]
 
 
 def post(body, host="127.0.0.1:8377", length=None):
@@ -229,6 +238,14 @@ def test_a_form_post_reaches_the_page_and_its_redirect_comes_back():
     assert head[0].endswith(" 303 See Other")
     assert "Location: /owner/repo/pull/40" in head
     assert body == ""
+
+
+def test_only_the_stated_length_of_a_form_is_read_and_bad_utf8_does_not_stop_it():
+    inbox = FakeInbox()
+
+    ask(inbox, post("comment=\udcff!", length=9))
+
+    assert inbox.posts == [("/owner/repo/pull/40", {"comment": "\ufffd"})]
 
 
 def test_a_form_field_is_decoded_as_utf8():
@@ -347,6 +364,29 @@ def test_the_command_serves_the_repos_page_through_gh_and_says_where(repo, capsy
     out = capsys.readouterr().out
     assert "devtool inbox: a PR's page is http://127.0.0.1:" in out
     assert out.rstrip().endswith("/owner/repo/pull/<number>")
+
+
+def test_each_checkouts_running_loop_is_served_as_json_from_its_own_logs(tmp_path):
+    first, second = checkout(tmp_path, "a", "the-app"), checkout(tmp_path, "b", "other-app")
+    ghs = {first: FakeGh("owner/repo\n", "the-owner\n"), second: FakeGh("owner/other\n")}
+    event = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Hi"}]}}
+    answers = []
+
+    def one_request(serving):
+        socket = FakeSocket(b"GET /owner/other/loop/7/said HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        serving.RequestHandlerClass(socket, ("127.0.0.1", 50000), serving)
+        answers.append(socket.sent.decode().partition("\r\n\r\n"))
+
+    with running(second, 7):
+        log = second / ".ralph" / "logs" / "20261216-160434-715.log"
+        log.write_text(json.dumps(event) + "\n")
+        argv = ["--port", "0", str(first), str(second)]
+        assert inbox_command.main(argv, gh_at=ghs.get, serve=one_request) == 0
+
+    [(head, _, body)] = answers
+    assert "Content-Type: application/json\r\n" in head
+    answer = json.loads(body)
+    assert (answer["log"], answer["entries"], answer["running"]) == (log.name, ["💬 Hi"], True)
 
 
 ANSWERED = BRIEF.replace("Nothing", "A")

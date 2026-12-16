@@ -176,7 +176,8 @@ def test_an_unknown_page_says_where_pages_are():
     assert answer.status == 404
     text = (
         "There is no page here. A PR&#x27;s page is /&lt;owner&gt;/&lt;repo&gt;/pull/&lt;n&gt;, "
-        "and a proposal&#x27;s /&lt;owner&gt;/&lt;repo&gt;/issues/&lt;n&gt;."
+        "a proposal&#x27;s /&lt;owner&gt;/&lt;repo&gt;/issues/&lt;n&gt;, "
+        "and a loop&#x27;s /&lt;owner&gt;/&lt;repo&gt;/loop/&lt;milestone&gt;."
     )
     assert f"<p>{text}</p>" in answer.body
 

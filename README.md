@@ -1196,7 +1196,8 @@ updated open PRs, and each one's first 100 comments.
 A PR's page, `/<owner>/<repo>/pull/<n>`, shows the PR's [brief](#the-brief) as plain text, its
 checks' states, each linked to its run, an **Approve** button and a text field. Approve posts your approving review; the field posts a PR comment, which the
 [Ralph loop](#ralph-loop) hands to a resumed session. Both go through `gh`, so they are yours,
-exactly as if made on GitHub, and the page holds nothing itself: every view is read from GitHub.
+exactly as if made on GitHub, and the page holds nothing itself: every view but a loop's is read
+from GitHub.
 Each page links back to the list.
 
 Below the PRs, the list shows each open issue labelled `proposal` that you haven't approved yet:
@@ -1207,8 +1208,14 @@ field posts an issue comment. A proposed PR's number goes to its PR page.
 It reads each repo's app slug from that checkout's `.ralph/config`, since only the app's bot's
 comment, or yours, counts as the brief.
 
+**Running loops.** Last, the list shows each Ralph loop running from the checkouts it serves. A
+loop's page, `/<owner>/<repo>/loop/<milestone>`, follows its latest session: Claude's text and tool
+calls, from the last 200 lines of its log in `.ralph/logs/` on, then the next session's. A running
+loop holds a lock on `loop-<milestone>.lock` there. Two loops run from one checkout share its logs,
+so both pages show the newest.
+
 **Who can reach it.** It listens on `127.0.0.1` only, and has no login of its own: whoever can
-reach the page can approve as you. It answers only under a name it knows, which stops another
+reach the page can approve as you, and read what your loops' sessions say and run. It answers only under a name it knows, which stops another
 site from reaching it through your browser: `localhost`, `127.0.0.1`, and each name you pass
 with `--host`.
 

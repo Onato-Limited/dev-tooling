@@ -21,6 +21,7 @@ from devtool.inbox import Check, Inbox, Listed, Proposal, Pull, Response, messag
 from devtool.pr_create import app_settings, repo_root
 from devtool.ralph_config import ConfigError
 from devtool.ralph_github import PLAN_APPROVED, PROPOSAL
+from devtool.ralph_runs import Runs
 from devtool.ralph_wiring import approver
 
 WHO = "devtool inbox"
@@ -162,6 +163,11 @@ def labels(issue: dict) -> set[str]:
     return {label["name"] for label in issue["labels"]}
 
 
+def fields(text: str) -> dict[str, str]:
+    """A form's or a query's fields, each with the last value it was given."""
+    return {name: values[-1] for name, values in parse_qs(text, keep_blank_values=True).items()}
+
+
 def host_name(host: str) -> str:
     return re.sub(":[0-9]*$", "", host).casefold()
 
@@ -173,27 +179,26 @@ def handler(inbox: Inbox, hosts: Iterable[str]) -> type[BaseHTTPRequestHandler]:
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            self._answer(inbox.get)
+            self._answer(lambda path: inbox.get(path, fields(self.path.partition("?")[2])))
 
         def do_POST(self) -> None:
             def post(path: str) -> Response:
-                length = self.headers.get("Content-Length", "")
+                length = self.headers.get("Content-Length", "")  # pragma: no mutate  (in any case)
                 if not re.fullmatch("[0-9]{1,6}", length) or int(length) > MAX_FORM:
                     return message(413, TOO_LONG)
-                sent = self.rfile.read(int(length)).decode("utf-8", "replace")
-                fields = parse_qs(sent, keep_blank_values=True)
-                return inbox.post(path, {name: values[-1] for name, values in fields.items()})
+                sent = self.rfile.read(int(length)).decode(errors="replace")
+                return inbox.post(path, fields(sent))
 
             self._answer(post)
 
         def _answer(self, act: Callable[[str], Response]) -> None:
-            name = host_name(self.headers.get("Host", ""))
+            name = host_name(self.headers.get("Host", ""))  # pragma: no mutate  (in any case)
             answer = act(self.path.partition("?")[0]) if name in names else message(403, WRONG_HOST)
             body = answer.body.encode()
             self.send_response(answer.status)
             if answer.location:
                 self.send_header("Location", answer.location)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", answer.kind)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -247,12 +252,14 @@ def main(
     gh_at = gh_at or (lambda checkout: runner(functools.partial(subprocess.run, cwd=checkout)))
     try:
         named = {}  # repo → its gh, and its app's bot
+        runs = {}  # repo → its checkout's loops
         for checkout in args.checkouts or [root or repo_root(WHO)]:
             settings = app_settings(checkout / ".ralph" / "config", WHO)
             gh = gh_at(checkout)  # `gh repo view` names the repo of the directory it runs in
             view = ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]
             repo = gh(view, None)  # pragma: no mutate  (a runner's stdin is None unless given)
             named[repo.strip()] = (gh, f"{settings['app_slug']}[bot]")
+            runs[repo.strip()] = Runs(checkout)
         owner = approver(next(iter(named.values()))[0])
         githubs = {
             repo: GhGitHub(repo, gh, bot=bot, owner=owner) for repo, (gh, bot) in named.items()
@@ -265,7 +272,7 @@ def main(
         return 1
     try:
         token = secrets.token_urlsafe(32)  # pragma: no mutate  (None is 32 bytes too)
-        serving = server(Inbox(githubs, token), args.port, args.host)
+        serving = server(Inbox(githubs, token, runs), args.port, args.host)
     except OSError as error:
         print(f"{WHO} can't start: port {args.port} can't be used ({error}). Pass --port <other>.")
         return 1

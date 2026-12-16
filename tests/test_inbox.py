@@ -274,7 +274,7 @@ def test_a_github_error_is_shown_not_raised():
 
 
 def test_an_inbox_is_not_built_with_an_empty_token():
-    with pytest.raises(ValueError, match="the page's token is empty"):
+    with pytest.raises(ValueError, match="^the page's token is empty: .* pass$"):
         Inbox({"owner/repo": FakeGitHub()}, "")
 
 
