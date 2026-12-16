@@ -665,6 +665,7 @@ from the copy on the default branch, so it does nothing until it's merged.
 `blame-ignore-revs.yml` keeps `.git-blame-ignore-revs` listing the squash commits on the default
 branch whose title starts with `prefix` (`Structural:` by default), so `git blame` skips them.
 Run it on a schedule, not as a check: a merge never waits on the list.
+Give it the app's `client-id`. `app-id` still works in its place; give one, not both.
 
 ```yaml
 on:
@@ -675,7 +676,7 @@ jobs:
   blame-ignore-revs:
     uses: Onato-Limited/dev-tooling/.github/workflows/blame-ignore-revs.yml@v2
     with:
-      app-id: "123456"
+      client-id: Iv23liEXAMPLE
     secrets:
       app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
 ```
@@ -703,7 +704,7 @@ jobs:
   blame-ignore-revs:
     uses: Onato-Limited/dev-tooling/.github/workflows/blame-ignore-revs.yml@v2
     with:
-      app-id: "123456"
+      client-id: Iv23liEXAMPLE
     secrets:
       app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
   run-failed:
