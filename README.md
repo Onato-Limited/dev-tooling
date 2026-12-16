@@ -852,11 +852,13 @@ so everything that needs you is in your review requests.
 
 Before it takes a new issue, the loop looks at each PR it waits on whose session has ended. One
 that only its session can move on goes back to it. That covers a PR that conflicts with `main`, a
-failed check other than `size` or `codeowners`, and an open review thread once its checks have
-settled. Its issue moves to Todo, and as the lowest-numbered one it is taken next, so the
+failed check other than `size`, `codeowners` or `owner-gate`, and an open review thread once its
+checks have settled. Its issue moves to Todo, and as the lowest-numbered one it is taken next, so the
 resumed session fixes the PR before any new issue starts. The loop logs this as `PR #130
 conflicts with main; resuming #18`. If the PR's head is unchanged after that session, the issue
-goes to In review for you. A PR waiting only on CI, or only on your approval, is left to wait. After 5 merged PRs, and before it
+goes to In review for you. A PR waiting only on CI is left to wait. One failing only what your
+approval passes waits too, and the first time the loop sees it, it requests your review, writes
+why in the brief and tells you. After 5 merged PRs, and before it
 stops, an improver session reviews them if the project has `.ralph/IMPROVE.md`. The loop
 arranges the merge of each PR the improver opens and waits for it. When an improver PR fails
 only `size` or `codeowners`, which pass only on your approval, the loop watches it for your

@@ -262,11 +262,13 @@ def test_a_pr_sent_to_the_owner_does_not_stop_the_next_being_sent_back():
     for number in (129, 130):
         github.prs[number] = PullRequest(number, head="a" * 40, conflicted=True)
     loop = a_loop(github)
-    loop.pending.update({129: 17, 130: 18})
-    loop.sent_back[129] = "a" * 40
+    loop.wait_on(129, 17)
+    loop.send_back_stuck()  # its session is resumed, and leaves the head as it was
+    loop.wait_on(129, 17)
+    loop.wait_on(130, 18)
 
     assert loop.send_back_stuck() is True
 
-    assert (17, "In review") in github.moves
-    assert (18, "Todo") in github.moves
-    assert loop.pending == {}
+    assert github.moves[-2:] == [(17, "In review"), (18, "Todo")]
+    assert github.comments[-1][0] == 17
+    assert "pushed nothing new" in github.comments[-1][1]

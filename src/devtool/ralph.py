@@ -377,6 +377,7 @@ class _Loop:
     rerun: set[int] = field(default_factory=set)  # workflow runs re-run after an approval
     unstarted_reruns: Counter[int] = field(default_factory=Counter)  # by workflow run
     sent_back: dict[int, str] = field(default_factory=dict)  # PR → the head it was sent back at
+    approval_asked: set[int] = field(default_factory=set)  # waited-on PRs the owner was told of
     waiting_since: float | None = None
     # `local-ci --merge` on a PR, in-process: (PR, merge step only). None outside local mode.
     local_ci: Callable[[int, bool], None] | None = None
@@ -701,6 +702,8 @@ class _Loop:
         sent = False
         held = [n for n, issue in self.pending.items() if issue is not None]
         for pr in map(self.github.pull_request, held):
+            if not pr.merged and only_approval_fails(pr):
+                self.ask_approval_once(pr)
             if pr.merged or (why := needs_session(pr, self.local_ci is not None)) is None:
                 continue
             sent = True
@@ -713,6 +716,20 @@ class _Loop:
             self.say(f"{why}; resuming #{issue}")
             self.move(issue, TODO, f"{why}; a resumed session fixes it")
         return sent
+
+    def ask_approval_once(self, pr: PullRequest) -> None:
+        """A waited-on PR whose session ended with its checks running, which then failed only
+        what an approval passes: it goes on waiting, and the owner is asked once."""
+        if pr.number in self.approval_asked:
+            return
+        self.approval_asked.add(pr.number)
+        reason = (
+            f"PR #{pr.number} fails {', '.join(pr.failed_checks)}, which only your approval passes"
+        )
+        self.ask_for_review((pr.number,))
+        url = self.github.explain(pr.number, reason, overwrite=True)
+        self.say(reason)
+        self.notify(f"Ralph loop: {reason}.\n{url}")
 
     def needs_approval(self, pr: PullRequest) -> bool:
         """An improver PR only the owner's approval can pass, not yet handed over: once approved

@@ -2853,3 +2853,20 @@ def test_in_local_mode_a_waited_on_pr_is_not_sent_back_for_its_ci_checks():
 
     assert session.worked == [18, 19]
     assert not any("resuming" in line for line in said)
+
+
+def test_a_waited_on_pr_failing_only_what_an_approval_passes_tells_the_owner_once():
+    failed = ("policy / codeowners", "policy / size")
+    pr = PullRequest(130, head="a" * 40, checks=CHECKS_FAILED, failed_checks=failed)
+    github, session = left_waiting(pr)
+    notes, said = [], []
+
+    loop(github, session, notes=notes, said=said)
+
+    reason = "PR #130 fails policy / codeowners, policy / size, which only your approval passes"
+    assert github.review_requested == [130]
+    assert [note.splitlines()[0] for note in notes if "approval" in note] == [
+        f"Ralph loop: {reason}."
+    ]
+    assert github.explained[-1] == (130, reason, True)
+    assert session.worked == [18, 19]
