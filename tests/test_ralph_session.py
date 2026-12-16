@@ -728,7 +728,7 @@ def test_the_improver_reviews_the_merged_prs_in_a_detached_worktree_of_main_then
         ["git", "-C", str(repo), "worktree", "add", str(worktree), "--detach", "origin/main"],
     ]
     args, kwargs = processes.claude()
-    assert args[2] == "Review PRs #60, #61, #62.\n"
+    assert args[2] == "Review PRs #60, #61, #62.\n" + IMPROVER_TAIL
     assert kwargs["cwd"] == worktree
     assert (repo / ".ralph" / "logs" / "20261123-010203-improve.log").exists()
     assert processes.calls[-1][0] == ["git", "-C", str(repo), "worktree", "remove", str(worktree)]
@@ -1332,3 +1332,28 @@ def test_a_fallback_session_cut_off_by_a_limit_message_waits_for_that_reset(tmp_
     outcome = claude.work(Issue(7, "In progress"), nothing)
 
     assert outcome.pr is None and outcome.limit_resets is not None
+
+
+def test_the_improvers_prompt_ends_with_how_to_see_its_prs_through_review(tmp_path):
+    processes = FakeProcesses(result("Done.\nPR: #63\n"))
+    _, claude = session(tmp_path, processes)
+
+    claude.improve((60,), nothing)
+
+    assert processes.claude()[0][2] == "Review PRs #60.\n" + IMPROVER_TAIL
+
+
+IMPROVER_TAIL = """
+## Your PRs
+
+Stay with each PR you open until it merges or needs the owner; nobody else answers its review.
+Wait for its checks and the review (`gh pr checks <n> --watch`). Fix what they report with new
+commits, never force pushes, and give a PR up after three failed rounds. Fix every hard finding,
+reply on its thread saying what changed, then resolve it. Fix a judgement finding when that's
+cheap; otherwise reply that you won't and why, then resolve it. After resolving threads, re-run
+the PR's latest `review-threads` run (`gh run rerun <run-id>`), as resolving a thread starts no
+run. When only `size` or `codeowners` fails, request the owner's review
+(`gh pr edit <n> --add-reviewer the-owner`) and leave the PR to them. A PR you give up on or
+leave to the owner goes in `NEEDS_HUMAN:` with why. End with a `PR: #<n>` line for each PR you
+opened, merged or not.
+"""
