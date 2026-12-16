@@ -5,10 +5,14 @@ name: blame-ignore-revs
 on:
   workflow_call:
     inputs:
-      app-id:
-        description: ID of the GitHub App that pushes the list and opens its PR
+      client-id:
+        description: Client ID of the GitHub App that pushes the list and opens its PR
         type: string
-        required: true
+        default: ""
+      app-id:
+        description: The app's ID, in place of client-id; deprecated by create-github-app-token
+        type: string
+        default: ""
       prefix:
         description: The commit titles to list
         type: string
@@ -26,13 +30,26 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Refuse anything but one app input
+        env:
+          CLIENT_ID: ${{ inputs.client-id }}
+          APP_ID: ${{ inputs.app-id }}
+        run: |
+          refuse() {
+            echo "::error::Give blame-ignore-revs.yml exactly one of \`client-id\` and \`app-id\`; $1. Prefer \`client-id\`: create-github-app-token deprecates \`app-id\`."
+            exit 1
+          }
+          if [ -z "$CLIENT_ID" ] && [ -z "$APP_ID" ]; then refuse "neither is set"; fi
+          if [ -n "$CLIENT_ID" ] && [ -n "$APP_ID" ]; then refuse "both are set"; fi
       # The app's token, not GITHUB_TOKEN: a push or PR made with GITHUB_TOKEN starts no
-      # workflows, so the listing PR's checks would never run and it could never merge.
+      # workflows, so the listing PR's checks would never run and it could never merge. A JWT's
+      # issuer may be the app's client ID or its app ID, so either goes in as client-id, and the
+      # deprecated app-id input is never passed.
       - name: Get the app's token
         id: token
         uses: actions/create-github-app-token@v3.4.0
         with:
-          app-id: ${{ inputs.app-id }}
+          client-id: ${{ inputs.client-id || inputs.app-id }}
           private-key: ${{ secrets.app-private-key }}
       - name: Check out the default branch
         uses: actions/checkout@v7
