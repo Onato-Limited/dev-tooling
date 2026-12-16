@@ -213,7 +213,8 @@ query($owner: String!, $repo: String!) {
   repository(owner: $owner, name: $repo) {
     pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
       nodes {
-      number headRefOid mergeStateStatus
+      number headRefName headRefOid mergeStateStatus
+      reviewThreads(first: 100) { nodes { isResolved } }
       author { __typename login }
       autoMergeRequest { enabledAt }
       labels(first: 20) { nodes { name } }
@@ -762,9 +763,12 @@ class GitHubAdapter:
             if (event["label"]["name"] if "label" in event else None) == label
         ]
         labelled = any(label["name"] == MERGE_WHEN_GREEN for label in pr["labels"]["nodes"])
+        branch = re.fullmatch(rf"{re.escape(self.branch_prefix)}/(\d+)-ralph", pr["headRefName"])
         return AgentPR(
             pr["number"],
             head=pr["headRefOid"],
+            issue=int(branch[1]) if branch else None,
+            unresolved_threads=sum(not t["isResolved"] for t in pr["reviewThreads"]["nodes"]),
             state=pr["mergeStateStatus"],
             merge_arranged=(
                 labelled if self.merge_mode == "label" else pr["autoMergeRequest"] is not None

@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import pytest
 from ralph_fakes import FakeGitHub, FakeSession
+from test_ralph_approval import a_loop
 from test_ralph_loop import loop, merged_run
 
 from devtool.ralph import TODO, AgentPR, Issue
@@ -52,8 +53,8 @@ def test_only_a_blocked_pr_whose_checks_finished_and_none_failed_is_rerun(unsett
     github, _, notes, said = passes([pr], [pr])
 
     assert github.reran == []
-    assert notes == []
-    assert not any("PR #60" in line for line in said)
+    assert not any("re-ran" in note for note in notes)
+    assert not any("re-run" in line for line in said)
 
 
 def test_a_pr_still_blocked_after_its_reruns_is_told_to_the_owner_once():
@@ -116,3 +117,44 @@ def test_a_clean_pr_whose_merge_was_never_arranged_is_left_alone():
     assert github.arranged == []
     assert notes == []
     assert not any("PR #60" in line for line in said)
+
+
+@pytest.mark.parametrize(
+    ("trouble", "why"),
+    [
+        ({"state": "DIRTY"}, "conflicts with its base"),
+        ({"failed": True}, "has a failed check"),
+        ({"unresolved_threads": 1}, "has unresolved review threads"),
+        ({"state": "DIRTY", "failed": True}, "conflicts with its base and has a failed check"),
+    ],
+)
+def test_a_troubled_pr_no_loop_issue_holds_is_told_to_the_owner_once(trouble, why):
+    pr = AgentPR(60, **{"head": "a", "state": "BLOCKED", "merge_arranged": True, **trouble})
+
+    _, _, notes, _ = passes([pr])
+
+    assert notes == [f"Ralph loop: PR #60 {why}, and no loop issue holds it; it needs you."]
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        lambda loop: setattr(loop, "pending", {48: None}),  # the loop waits on it
+        lambda loop: loop.answers.watch({48: 12}),  # its issue waits In review
+        lambda loop: loop.resuming.add(12),  # its issue's session is resumed next
+    ],
+)
+def test_a_troubled_pr_the_loop_holds_is_left_to_it_and_one_it_doesnt_is_told(held):
+    github = FakeGitHub([])
+    github.agent_prs_ = [AgentPR(48, head="a", state="DIRTY", merge_arranged=True, issue=12)]
+    notes = []
+    looking = a_loop(github)
+    looking.notify = notes.append
+
+    looking.look_after_agent_prs()
+    assert len(notes) == 1  # on a loop issue's branch, but nothing of the loop's holds it
+
+    held(looking)
+    looking.agent_told.clear()
+    looking.look_after_agent_prs()
+    assert len(notes) == 1
