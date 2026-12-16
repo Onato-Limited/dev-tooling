@@ -649,6 +649,34 @@ app needs read and write access to contents, pull requests and issues. Add `allo
 <app_slug>` to your [Claude review](#claude-review) caller, as for any PR the app opens.
 `devtool blame-ignore-revs` without `--publish` only updates the file, to run by hand.
 
+### A failed scheduled run
+
+A scheduled run that fails tells nobody. Add `run-failed.yml` as a job after the one that may
+fail, and a failed scheduled run opens an issue titled `<workflow>: a scheduled run failed` with the
+run's link. While that issue is open, each later failure adds a comment to it. A manual run's
+failure opens nothing.
+
+```yaml
+jobs:
+  blame-ignore-revs:
+    uses: Onato-Limited/dev-tooling/.github/workflows/blame-ignore-revs.yml@v2
+    with:
+      app-id: "123456"
+    secrets:
+      app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
+  run-failed:
+    needs: blame-ignore-revs
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: Onato-Limited/dev-tooling/.github/workflows/run-failed.yml@v2
+```
+
+It posts with the run's own `GITHUB_TOKEN`, so it still reports when the app's token is what
+failed. The permissions go on the caller's job, as a reusable workflow can't ask for more than its
+caller grants. It works after any scheduled job, not only this one.
+
 ## Mutation testing
 
 `mutation-test.yml` runs your project's `make mutation-test`, which checks that the tests would
