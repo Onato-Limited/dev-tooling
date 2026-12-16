@@ -769,6 +769,7 @@ class GitHubAdapter:
             merge_arranged=(
                 labelled if self.merge_mode == "label" else pr["autoMergeRequest"] is not None
             ),
+            turned_off=bool(disabled),
             owner_turned_off=bool(disabled)
             and (disabled[-1]["actor"] or {}).get("login") == self.approver,
             pending=not runs or any(run["conclusion"] is None for run in runs),
