@@ -55,23 +55,29 @@ def content(path) -> str:
         return f"sha256:{hashlib.sha256(data).hexdigest()}"
 
 
-def decide(base: str, pr: int, run) -> tuple[str | None, str | None, str | None]:
-    """The fingerprint, why the review runs, and the commit whose approval stands if it doesn't."""
+def current(base: str, pr: int, run) -> tuple[str, list[str], dict]:
+    """The PR's fingerprint as it is now, the files its diff names, and its title, body and
+    comments. Raises CalledProcessError when git or gh can't say."""
 
     def out(*args: str) -> str:
         return run(list(args), capture_output=True, text=True, check=True).stdout
 
+    # The base's .gitattributes, as the review's own diff reads them, and whole blob ids, so a
+    # binary file's change can't hide behind an abbreviation.
+    git = ["git", f"--attr-source={base}"]
+    diff = out(*git, "diff", "--full-index", f"{base}...HEAD")
+    names = out(*git, "diff", "--name-only", f"{base}...HEAD").splitlines()
+    view = json.loads(out("gh", "pr", "view", str(pr), "--json", "headRefOid,title,body,comments"))
+    return fingerprint(diff, view["title"], view["body"], rules()), names, view
+
+
+def decide(base: str, pr: int, run) -> tuple[str | None, str | None, str | None]:
+    """The fingerprint, why the review runs, and the commit whose approval stands if it doesn't."""
     try:
-        # The base's .gitattributes, as the review's own diff reads them, and whole blob ids, so
-        # a binary file's change can't hide behind an abbreviation.
-        git = ["git", f"--attr-source={base}"]
-        diff = out(*git, "diff", "--full-index", f"{base}...HEAD")
-        names = out(*git, "diff", "--name-only", f"{base}...HEAD").splitlines()
-        view = json.loads(out("gh", "pr", "view", str(pr), "--json", "title,body,comments"))
+        fp, names, view = current(base, pr, run)
     except subprocess.CalledProcessError as error:
         detail = (error.stderr or "").strip() or str(error)
         return None, f"can't tell whether this PR changed since its last review ({detail})", None
-    fp = fingerprint(diff, view["title"], view["body"], rules())
     # A change to the workflows is always reviewed. The marker isn't a defence against a
     # workflow: any workflow a branch here adds, in this PR's history or another's, can post a
     # forged one as github-actions, as it can already post a passing `claude / review` check or
