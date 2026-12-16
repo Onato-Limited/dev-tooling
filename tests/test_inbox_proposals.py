@@ -202,3 +202,13 @@ def test_a_post_to_a_proposed_prs_issue_page_goes_to_its_pr_page_and_acts_on_not
     assert (answer.status, answer.location) == (303, "/owner/repo/pull/65")
     assert (github.accepted, github.declined, github.issue_comments) == ([], [], [])
     assert github.asked == [65]
+
+
+def test_a_pr_proposed_in_a_repo_named_issues_is_sent_to_its_pr_page():
+    pull = Proposal("T", URL, "b", is_pull=True)
+    pages = Inbox({"owner/issues": Proposals(pull)}, TOKEN)
+
+    shown = pages.get("/owner/issues/issues/65")
+    posted = pages.post("/owner/issues/issues/65", {"token": TOKEN, "action": "decline"})
+
+    assert shown.location == posted.location == "/owner/issues/pull/65"

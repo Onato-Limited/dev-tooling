@@ -112,18 +112,18 @@ class Inbox:
         if path == "/":
             return Response(200, self._list())
 
-        def show(github: GitHub, kind: str, number: int) -> Response:
+        def show(github: GitHub, repo: str, kind: str, number: int) -> Response:
             if kind == "pull":
                 return Response(200, self._page(github, path, number))
             proposal = github.proposal(number)
             if proposal.is_pull:
-                return Response(303, location=path.replace("/issues/", "/pull/"))
+                return Response(303, location=f"/{repo}/pull/{number}")
             return Response(200, self._proposal(proposal, path, number))
 
         return self._answer(path, show)
 
     def post(self, path: str, form: dict[str, str]) -> Response:
-        def act(github: GitHub, kind: str, number: int) -> Response:
+        def act(github: GitHub, repo: str, kind: str, number: int) -> Response:
             # As bytes: compare_digest raises on a string that isn't ASCII.
             if not hmac.compare_digest(form.get("token", "").encode(), self.token.encode()):
                 return message(403, STALE)
@@ -136,7 +136,7 @@ class Inbox:
                     github.comment(number, text)
                 return Response(303, location=path)
             if github.proposal(number).is_pull:
-                return Response(303, location=path.replace("/issues/", "/pull/"))
+                return Response(303, location=f"/{repo}/pull/{number}")
             if action == "approve":
                 github.accept(number)
             elif action == "decline":
@@ -156,7 +156,7 @@ class Inbox:
                 "There is no page here. A PR's page is /<owner>/<repo>/pull/<n>, and a "
                 "proposal's /<owner>/<repo>/issues/<n>.",
             )
-        return self._shown(lambda: act(github, found[2], int(found[3])))
+        return self._shown(lambda: act(github, found[1], found[2], int(found[3])))
 
     @staticmethod
     def _shown(act) -> Response:
