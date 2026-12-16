@@ -122,10 +122,10 @@ class FakeGitHub:
     def approved_proposals(self):
         return list(self.approved_proposals_)
 
-    def adopt(self, issue, milestone):
+    def adopt(self, issue, milestone, linked):
         self.approved_proposals_.remove(issue)
-        self.adopted.append((issue, milestone))
-        self.issues[issue] = Issue(issue, NO_STATUS)
+        self.adopted.append((issue, milestone, linked))
+        self.issues.setdefault(issue, Issue(issue, NO_STATUS))
 
     def plan_approved(self, parent):
         assert parent == 2

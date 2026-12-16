@@ -13,6 +13,7 @@ from devtool.ralph import (
     IN_PROGRESS,
     IN_REVIEW,
     MERGE_TIMEOUT,
+    NO_STATUS,
     POLL_SECONDS,
     TODO,
     Improvement,
@@ -2960,15 +2961,18 @@ def test_a_proposal_the_owner_approved_joins_the_milestone_and_is_worked():
 
     assert "#65: you approved the improver's proposal; it joins #2" in said
 
-    assert github.adopted == [(65, 2)]
+    assert github.adopted == [(65, 2, False)]
     assert (65, TODO) in github.moves
     assert session.worked == [65]
 
 
-def test_no_approved_proposal_adopts_nothing():
-    github = FakeGitHub([Issue(7, TODO)])
-    session = FakeSession(github, {7: merged_run(40)})
+def test_an_approved_proposal_already_a_sub_issue_is_only_unlabelled():
+    # A pass that made it a sub-issue, then failed to take off `proposal`, left it listed again.
+    github = FakeGitHub([Issue(65, NO_STATUS)])
+    github.approved_proposals_ = [65]
+    session = FakeSession(github, {65: merged_run(40)})
 
     loop(github, session)
 
-    assert github.adopted == []
+    assert github.adopted == [(65, 2, True)]
+    assert session.worked == [65]

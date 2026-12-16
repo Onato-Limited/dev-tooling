@@ -513,11 +513,13 @@ class GitHubAdapter:
             )
         ]
 
-    def adopt(self, issue: int, milestone: int) -> None:
-        """A sub-issue of the milestone's issue, no longer proposed."""
-        node = self.run(["api", f"repos/{self._repo()}/issues/{issue}", "--jq", ".id"])
-        path = f"repos/{self._repo()}/issues/{milestone}/sub_issues"
-        self.run(["api", "-X", "POST", path, "-F", f"sub_issue_id={node.strip()}"])
+    def adopt(self, issue: int, milestone: int, linked: bool) -> None:
+        """A sub-issue of the milestone's issue, unless `linked` says it is one already, and no
+        longer proposed. The label comes off last, so a failure before it is retried."""
+        if not linked:
+            node = self.run(["api", f"repos/{self._repo()}/issues/{issue}", "--jq", ".id"])
+            path = f"repos/{self._repo()}/issues/{milestone}/sub_issues"
+            self.run(["api", "-X", "POST", path, "-F", f"sub_issue_id={node.strip()}"])
         self.run(["issue", "edit", str(issue), "-R", self._repo(), "--remove-label", PROPOSAL])
 
     def approved(self, pr: int) -> bool:

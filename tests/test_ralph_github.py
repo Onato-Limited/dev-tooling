@@ -1545,7 +1545,7 @@ def test_only_proposals_the_owner_approved_are_approved():
 def test_adopt_makes_the_proposal_a_sub_issue_of_the_milestone_and_unlabels_it():
     gh = FakeGh("123\n", "{}", "")
 
-    adapter(gh).adopt(65, 2)
+    adapter(gh).adopt(65, 2, linked=False)
 
     assert gh.calls == [
         (["api", "repos/owner/repo/issues/65", "--jq", ".id"], None),
@@ -1554,4 +1554,14 @@ def test_adopt_makes_the_proposal_a_sub_issue_of_the_milestone_and_unlabels_it()
             None,
         ),
         (["issue", "edit", "65", "-R", "owner/repo", "--remove-label", "proposal"], None),
+    ]
+
+
+def test_adopt_of_a_proposal_already_a_sub_issue_only_unlabels_it():
+    gh = FakeGh("")
+
+    adapter(gh).adopt(65, 2, linked=True)
+
+    assert gh.calls == [
+        (["issue", "edit", "65", "-R", "owner/repo", "--remove-label", "proposal"], None)
     ]
