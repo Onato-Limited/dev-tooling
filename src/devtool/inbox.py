@@ -17,10 +17,13 @@ STYLE = (
     "button{font:inherit;padding:.5rem 1.5rem;margin:.5rem 0}"
 )
 STALE = "This form is out of date, or wasn't sent from this page. Open the page again and retry."
-PAGE = re.compile("/([^/]+/[^/]+)/pull/([0-9]{1,10})")  # [0-9]: \d takes non-ASCII digits too
+PAGE = re.compile(
+    "/([^/]+/[^/]+)/(pull|issues)/([0-9]{1,10})"
+)  # [0-9]: \d takes non-ASCII digits too
 PASSED = ("success", "skipped", "neutral")
 # Nothing can be decided on a PR whose checks are still going: the loop rewrites its brief once
 # they finish.
+BACK = '<p><a href="/">← What needs you</a></p>'
 RUNNING = ("queued", "in_progress", "pending", "waiting", "requested", "expected")
 
 
@@ -76,6 +79,11 @@ class GitHub(Protocol):
     def open_pulls(self) -> list[Listed]: ...
     def approve(self, number: int) -> None: ...  # the owner's approving review
     def comment(self, number: int, text: str) -> None: ...  # the owner's PR comment
+    def proposal(self, number: int) -> Proposal: ...
+    def open_proposals(self) -> list[tuple[int, str]]: ...  # waiting ones: (number, title)
+    def accept(self, number: int) -> None: ...  # plan-approved, as the owner
+    def decline(self, number: int) -> None: ...  # closed as not planned
+    def comment_issue(self, number: int, text: str) -> None: ...
 
 
 def document(title: str, content: str) -> str:
@@ -104,20 +112,34 @@ class Inbox:
     def get(self, path: str) -> Response:
         if path == "/":
             return Response(200, self._list())
-        return self._answer(
-            path, lambda github, number: Response(200, self._page(github, path, number))
-        )
+
+        def show(github: GitHub, kind: str, number: int) -> Response:
+            if kind == "pull":
+                return Response(200, self._page(github, path, number))
+            proposal = github.proposal(number)
+            if proposal.is_pull:
+                return Response(303, location=path.replace("/issues/", "/pull/"))
+            return Response(200, self._proposal(proposal, path, number))
+
+        return self._answer(path, show)
 
     def post(self, path: str, form: dict[str, str]) -> Response:
-        def act(github: GitHub, number: int) -> Response:
+        def act(github: GitHub, kind: str, number: int) -> Response:
             # As bytes: compare_digest raises on a string that isn't ASCII.
             if not hmac.compare_digest(form.get("token", "").encode(), self.token.encode()):
                 return message(403, STALE)
             text = form.get("comment", "").strip()
-            if form.get("action") == "approve":
+            action = form.get("action")
+            if kind == "pull" and action == "approve":
                 github.approve(number)
-            elif text:
+            elif kind == "pull" and text:
                 github.comment(number, text)
+            elif action == "approve":
+                github.accept(number)
+            elif action == "decline":
+                github.decline(number)
+            elif text:
+                github.comment_issue(number, text)
             return Response(303, location=path)
 
         return self._answer(path, act)
@@ -126,8 +148,12 @@ class Inbox:
         found = PAGE.fullmatch(path)
         github = found and self.githubs.get(found[1])
         if not github:
-            return message(404, "There is no page here. A PR's page is /<owner>/<repo>/pull/<n>.")
-        return self._shown(lambda: act(github, int(found[2])))
+            return message(
+                404,
+                "There is no page here. A PR's page is /<owner>/<repo>/pull/<n>, and a "
+                "proposal's /<owner>/<repo>/issues/<n>.",
+            )
+        return self._shown(lambda: act(github, found[2], int(found[3])))
 
     @staticmethod
     def _shown(act) -> Response:
@@ -144,10 +170,12 @@ class Inbox:
 
     @staticmethod
     def _section(repo: str, github: GitHub) -> str:
-        """A repo's waiting PRs under its name, or what GitHub said; nothing if none wait."""
+        """A repo's waiting PRs and proposals under its name, or what GitHub said; nothing if
+        none wait."""
         heading = f"<h2>{escape(repo)}</h2>"
         try:
             pulls = github.open_pulls()
+            proposed = github.open_proposals()
         except GitHubError as error:
             return f"{heading}\n<p>{escape(f'GitHub said no: {error}')}</p>"
         waiting = [
@@ -162,12 +190,17 @@ class Inbox:
             f"{escape(brief.parse(pull.brief).sections.get(brief.HEADINGS[0], ''))}</li>\n"
             for pull in waiting
         )
-        return f"{heading}\n<ul>\n{items}</ul>" if waiting else ""
+        items += "".join(
+            f'<li><a href="/{escape(repo)}/issues/{number}">{escape(title)}</a>: '
+            "proposed by the improver</li>\n"
+            for number, title in proposed
+        )
+        return f"{heading}\n<ul>\n{items}</ul>" if items else ""
 
     def _page(self, github: GitHub, path: str, number: int) -> str:
         pull = github.pull(number)
         parts = [
-            '<p><a href="/">← What needs you</a></p>',
+            BACK,
             f"<h1>{escape(pull.title)}</h1>",
             f'<p><a href="{escape(pull.url)}">PR #{number} on GitHub</a></p>',
             self._checks(pull.checks),
@@ -187,14 +220,45 @@ class Inbox:
                 f"<h2>{heading}</h2>\n<pre>{escape(text)}</pre>"
                 for heading, text in parsed.sections.items()
             ]
-        token = f'<input type="hidden" name="token" value="{escape(self.token)}">'
-        form = f'<form method="post" action="{escape(path)}">\n{token}'
+        form = self._form(path)
         parts += [
             f'{form}\n<button name="action" value="approve">Approve</button>\n</form>',
             f'{form}\n<textarea name="comment" rows="5" placeholder="Ask or answer"></textarea>\n'
             "<button>Send</button>\n</form>",
         ]
         return document(pull.title, "\n".join(parts))
+
+    def _proposal(self, proposal: Proposal, path: str, number: int) -> str:
+        parts = [
+            BACK,
+            f"<h1>{escape(proposal.title)}</h1>",
+            f'<p><a href="{escape(proposal.url)}">Issue #{number} on GitHub</a></p>',
+            f"<pre>{escape(proposal.body)}</pre>",
+        ]
+        parts += [
+            f"<h2>{escape(who)}</h2>\n<pre>{escape(text)}</pre>" for who, text in proposal.comments
+        ]
+        form = self._form(path)
+        if proposal.state != "open":
+            parts.append("<p>This proposal is closed.</p>")
+        elif proposal.approved:
+            parts.append("<p>You approved it.</p>")
+        else:
+            parts += [
+                f'{form}\n<button name="action" value="approve">'
+                "Approve: the loop builds it</button>\n</form>",
+                f'{form}\n<button name="action" value="decline">'
+                "Decline: close it</button>\n</form>",
+            ]
+        parts.append(
+            f'{form}\n<textarea name="comment" rows="5" placeholder="Ask or answer"></textarea>\n'
+            "<button>Send</button>\n</form>"
+        )
+        return document(proposal.title, "\n".join(parts))
+
+    def _form(self, path: str) -> str:
+        token = f'<input type="hidden" name="token" value="{escape(self.token)}">'
+        return f'<form method="post" action="{escape(path)}">\n{token}'
 
     @staticmethod
     def _checks(checks: tuple[Check, ...]) -> str:
