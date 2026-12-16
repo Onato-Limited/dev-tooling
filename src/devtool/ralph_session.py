@@ -321,6 +321,8 @@ class ClaudeSession:
     def improve(self, prs: tuple[int, ...], while_running: Callable[[], None]) -> Improvement:
         named = "PRs " + ", ".join(f"#{n}" for n in prs)
         prompt = (self.repo / ".ralph" / "IMPROVE.md").read_text().replace("{prs}", named)
+        prompt += files("devtool").joinpath("ralph_improve.md").read_text()
+        prompt = prompt.replace("{approver}", self.approver)
         return self._off_main(prompt, "improve", while_running, "Improver started")
 
     def fix_main(self, check: RedCheck, while_running: Callable[[], None]) -> Improvement:

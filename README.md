@@ -1104,7 +1104,10 @@ session's last message must end with a `PR: #<number>` line once it has a PR, an
 
 `.ralph/IMPROVE.md` is the improver's prompt, with `{prs}` filled in (`PRs #60, #61`). It
 ends with a `PR: #<number>` line for each PR it opens and a `PROPOSED: #<number>` line for
-each issue it proposes; you're told about each proposal.
+each issue it proposes; you're told about each proposal. devtool adds its own instructions to
+the end: the improver stays with each PR it opens through its checks and review, fixing findings
+and resolving threads as an issue session does, and asks for your review when only `size` or
+`codeowners` fails.
 
 Each session's output is in `.ralph/logs/`.
 

@@ -728,7 +728,7 @@ def test_the_improver_reviews_the_merged_prs_in_a_detached_worktree_of_main_then
         ["git", "-C", str(repo), "worktree", "add", str(worktree), "--detach", "origin/main"],
     ]
     args, kwargs = processes.claude()
-    assert args[2] == "Review PRs #60, #61, #62.\n"
+    assert args[2].startswith("Review PRs #60, #61, #62.\n\n## Your PRs\n")
     assert kwargs["cwd"] == worktree
     assert (repo / ".ralph" / "logs" / "20261123-010203-improve.log").exists()
     assert processes.calls[-1][0] == ["git", "-C", str(repo), "worktree", "remove", str(worktree)]
@@ -1332,3 +1332,17 @@ def test_a_fallback_session_cut_off_by_a_limit_message_waits_for_that_reset(tmp_
     outcome = claude.work(Issue(7, "In progress"), nothing)
 
     assert outcome.pr is None and outcome.limit_resets is not None
+
+
+def test_the_improver_is_told_to_see_each_of_its_prs_through_review(tmp_path):
+    processes = FakeProcesses(result("Done.\nPR: #63\n"))
+    _, claude = session(tmp_path, processes)
+
+    claude.improve((60,), nothing)
+
+    prompt = processes.claude()[0][2]
+    tail = prompt.split("## Your PRs\n", 1)[1]
+    assert "`gh pr checks <n> --watch`" in tail
+    assert "resolve" in tail and "review-threads" in tail
+    assert "--add-reviewer the-owner" in tail
+    assert "{" not in tail
