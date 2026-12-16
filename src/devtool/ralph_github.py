@@ -519,9 +519,16 @@ class GitHubAdapter:
         """Only the login running the loop approves: a bot or a collaborator adding it doesn't."""
         return approved_by(self._each(f"issues/{parent}/events"), PLAN_APPROVED, self.approver)
 
-    def propose(self, issue: int) -> str:
-        """Labels the issue for the owner, as the app; gives its page in `devtool inbox` if
-        `inbox_url` is set, else the issue."""
+    def propose(self, issue: int, milestone: int, linked: bool) -> str:
+        """Takes the issue out of the milestone, as a caller's improver may have put it there,
+        and labels it for the owner, as the app; gives its page in `devtool inbox` if `inbox_url`
+        is set, else the issue. It joins the milestone once approved (`adopt`). The label goes on
+        last, so a failure before it is retried."""
+        if linked:
+            node = self.run(["api", f"repos/{self._repo()}/issues/{issue}", "--jq", ".id"])
+            path = f"repos/{self._repo()}/issues/{milestone}/sub_issue"
+            self.run(["api", "-X", "DELETE", path, "-F", f"sub_issue_id={node.strip()}"])
+        self.run(["issue", "edit", str(issue), "-R", self._repo(), "--remove-milestone"])
         label = ["label", "create", PROPOSAL, "-R", self._repo(), "--force", "--color", "5319e7"]
         label += ["--description", "An improver proposal, waiting for the owner's decision"]
         self.publish(label)
@@ -543,12 +550,17 @@ class GitHubAdapter:
         ]
 
     def adopt(self, issue: int, milestone: int, linked: bool) -> None:
-        """A sub-issue of the milestone's issue, unless `linked` says it is one already, and no
-        longer proposed. The label comes off last, so a failure before it is retried."""
+        """A sub-issue of the milestone's issue, unless `linked` says it is one already, in that
+        issue's GitHub milestone if it has one, and no longer proposed. The label comes off last,
+        so a failure before it is retried."""
         if not linked:
             node = self.run(["api", f"repos/{self._repo()}/issues/{issue}", "--jq", ".id"])
             path = f"repos/{self._repo()}/issues/{milestone}/sub_issues"
             self.run(["api", "-X", "POST", path, "-F", f"sub_issue_id={node.strip()}"])
+        parent = f"repos/{self._repo()}/issues/{milestone}"
+        if number := self.run(["api", parent, "--jq", ".milestone.number // empty"]).strip():
+            path = f"repos/{self._repo()}/issues/{issue}"
+            self.run(["api", "-X", "PATCH", path, "-F", f"milestone={number}"])
         self.run(["issue", "edit", str(issue), "-R", self._repo(), "--remove-label", PROPOSAL])
 
     def approved(self, pr: int) -> bool:

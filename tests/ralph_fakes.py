@@ -59,6 +59,7 @@ class FakeGitHub:
         self.proposed = []  # improver proposals labelled for the owner, in order
         self.approved_proposals_ = []  # proposals the owner approved, not yet in the milestone
         self.adopted = []  # (proposal, milestone) for each taken in
+        self.proposed_linked = []  # whether each proposal was in the milestone
         self.rerun_refusals = []  # errors the next re-runs raise, one each
         self.agent_prs_ = []  # the open PRs the agent app opened
         self.arrange_refusals = []  # errors the next merges arranged raise, one each
@@ -122,8 +123,12 @@ class FakeGitHub:
     def main_never_started(self):
         return self.main_unstarted
 
-    def propose(self, issue):
+    def propose(self, issue, milestone, linked):
+        assert milestone == 2
         self.proposed.append(issue)
+        self.proposed_linked.append(linked)
+        if linked:  # out of the milestone until the owner approves it
+            self.issues.pop(issue)
         return f"https://inbox.test/o/r/issues/{issue}"
 
     def approved_proposals(self):
