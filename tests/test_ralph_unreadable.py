@@ -4,7 +4,17 @@ from test_ralph_approval import a_loop
 from test_ralph_loop import loop, merged_run, pending_run
 
 from devtool.gh import GitHubError
-from devtool.ralph import IN_PROGRESS, IN_REVIEW, TODO, Issue, Stop, Unreadable
+from devtool.ralph import (
+    IN_PROGRESS,
+    IN_REVIEW,
+    TODO,
+    Improvement,
+    Issue,
+    Outcome,
+    PullRequest,
+    Stop,
+    Unreadable,
+)
 
 REASON = "PR #40 can't be read: gh api graphql: HTTP 502: Bad Gateway"
 
@@ -134,3 +144,64 @@ def test_any_other_github_error_still_stops_the_loop():
 
     with pytest.raises(GitHubError, match="HTTP 401"):
         loop(github, session)
+
+
+def a_session_with_an_unreadable_pr(unreadable, needs_human=None):
+    """#7's session opens PR 40, and PR 41 besides; GitHub can't read `unreadable`."""
+    github = FakeGitHub([Issue(7, TODO)])
+    github.prs[41] = PullRequest(number=41)
+    outcome = Outcome(pr=40, also=(41,), needs_human=needs_human)
+    session = FakeSession(github, {7: (outcome, PullRequest(number=40), True)})
+    session.while_running = {7: lambda: github.unreadable.add(unreadable)}
+    return github, session
+
+
+def test_a_session_whose_own_pr_cant_be_read_still_has_its_other_pr_waited_on():
+    github, session = a_session_with_an_unreadable_pr(40)
+
+    loop(github, session)
+
+    assert github.arranged[0] == 41
+    assert github.comments[0] == (7, f"Moved to In review by the Ralph loop: {REASON}.")
+
+
+def test_a_session_that_stopped_itself_keeps_its_reason_and_brief_when_its_pr_cant_be_read():
+    github, session = a_session_with_an_unreadable_pr(40, needs_human="pick a licence")
+
+    loop(github, session)
+
+    reason = "needs a human: pick a licence"
+    assert github.comments == [(7, f"Moved to In review by the Ralph loop: {reason}.")]
+    assert github.explained == [(40, reason, False), (41, reason, False)]
+    assert github.review_requested == [40, 41]
+
+
+def test_a_sessions_other_pr_that_cant_be_read_is_told_and_its_own_pr_still_waited_on():
+    github, session = a_session_with_an_unreadable_pr(41)
+    notes = []
+
+    loop(github, session, notes)
+
+    reason = REASON.replace("#40", "#41")
+    assert github.arranged[0] == 40
+    assert notes[0] == f"Ralph loop: {reason}."
+    assert (7, IN_REVIEW) not in github.moves
+
+
+def test_an_improver_pr_that_cant_be_read_leaves_the_rest_of_its_outcome_taken():
+    github = FakeGitHub([Issue(7, TODO)])
+    session = FakeSession(github, {7: merged_run(39)})
+    session.improvement = Improvement(prs=(40, 41), proposals=(52,), needs_human="offline")
+    session.improver_merges = False
+    session.while_running = {"improve": lambda: github.unreadable.add(40)}
+    notes = []
+
+    loop(github, session, notes, improves=True)
+
+    assert 41 in github.arranged
+    assert notes[:3] == [
+        f"Ralph loop: {REASON}.",
+        "Ralph loop: the improver proposes #52; it needs your decision: "
+        "https://inbox.test/o/r/issues/52.",
+        "Ralph loop: the improver needs you: offline.",
+    ]

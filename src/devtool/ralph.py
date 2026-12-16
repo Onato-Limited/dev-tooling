@@ -552,8 +552,11 @@ class _Loop:
         improvement = self.session.improve(prs, self.update_behind_pending)
         self.improvements.append(improvement)
         self.improver_prs.update(improvement.prs)
+        unread: dict[int, Unreadable] = {}
         for number in improvement.prs:
-            if not self.github.pull_request(number).merged:
+            if (pr := self.read(number, unread)) is None:
+                self.set_aside(unread[number])
+            elif not pr.merged:
                 self.wait_on(number, None)
         for proposal in improvement.proposals:
             url = self.github.propose(proposal)
@@ -1171,22 +1174,33 @@ class _Loop:
                 self.done(issue)
                 return
             outcome = self.session.work(issue, self.update_behind_pending)
+        self.take_outcome(issue, outcome)
+
+    def read(self, number: int, unread: dict[int, Unreadable]) -> PullRequest | None:
+        """The PR, or None with why in `unread` when GitHub can't read it, so the rest of an
+        outcome is still taken. One already set aside is raised: the pass ends for it."""
         try:
-            self.take_outcome(issue, outcome)
+            return self.github.pull_request(number)
         except Unreadable as error:
-            if error.pr in self.unreadable:  # the pass ends, and the loop stops for it
+            if error.pr in self.unreadable:
                 raise
-            self.set_aside(error, issue.number)  # In review, not left In progress
+            unread[number] = error
+            return None
 
     def take_outcome(self, issue: Issue, outcome: Outcome) -> None:
-        pr = self.github.pull_request(outcome.pr) if outcome.pr is not None else None
-        if pr is not None:
-            self.say(f"#{issue.number} opened PR #{pr.number}")
-            self.opened.append(pr.number)
+        unread: dict[int, Unreadable] = {}
+        pr = self.read(outcome.pr, unread) if outcome.pr is not None else None
+        if outcome.pr is not None:
+            self.say(f"#{issue.number} opened PR #{outcome.pr}")
+            self.opened.append(outcome.pr)
         self.opened += outcome.also
-        if reason := stuck_reason(outcome, pr):
-            own = (pr.number,) if pr is not None and not pr.merged else ()
-            others = tuple(n for n in outcome.also if not self.github.pull_request(n).merged)
+        also = {n: self.read(n, unread) for n in outcome.also}
+        if outcome.pr in unread and outcome.needs_human is None:
+            self.set_aside(unread.pop(outcome.pr), issue.number)  # In review, not In progress
+        elif reason := stuck_reason(outcome, pr):
+            self.unreadable.update(unread)  # the owner has them all
+            own = (outcome.pr,) if outcome.pr in unread or (pr and not pr.merged) else ()
+            others = tuple(n for n, other in also.items() if other is None or not other.merged)
             # its PRs, and any others, are the owner's
             by_session = outcome.needs_human is not None
             self.needs_owner(
@@ -1200,16 +1214,19 @@ class _Loop:
             self.await_approval(issue.number, outcome)
             return
         merged_others = []
-        for other in outcome.also:
-            if self.github.pull_request(other).merged:
-                merged_others.append(other)
+        for number, other in also.items():
+            if other is None:
+                self.set_aside(unread[number])  # its own PR is still waited on
+            elif other.merged:
+                merged_others.append(number)
             else:
-                self.wait_on(other, None)
-        if pr.merged:  # without a PR, stuck_reason gave a reason
+                self.wait_on(number, None)
+        # No PR here means it was set aside above: with none opened, stuck_reason gave a reason.
+        if pr is not None and pr.merged:
             self.say(f"PR #{pr.number} merged ({self.done_in(issue.number)})")
             self.merged.append(pr.number)
             self.remove_worktree(issue.number)
-        else:
+        elif pr is not None:
             self.wait_on(pr.number, issue.number)
         self.merged += merged_others
 
