@@ -160,7 +160,10 @@ def test_a_title_over_the_limit_fails_with_its_length_and_the_limit(tmp_path, ca
 
     assert shape(tmp_path, title, extra=["--max-title-length", "72"]) == 1
 
-    assert "Title: title is 76 characters; the limit is 72" in capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        "Title: title is 76 characters; the limit is 72\n"
+        "  Shorten it to 72 characters or fewer; renaming the PR re-runs this check.\n"
+    )
 
 
 def test_a_title_at_the_limit_passes(tmp_path):

@@ -42,7 +42,10 @@ def length_problem(title: str, limit: int) -> str | None:
     """A title longer than `limit` characters; 0 sets no limit."""
     if not limit or len(title) <= limit:
         return None
-    return f"Title: title is {len(title)} characters; the limit is {limit}"
+    return (
+        f"Title: title is {len(title)} characters; the limit is {limit}\n"
+        f"  Shorten it to {limit} characters or fewer; renaming the PR re-runs this check."
+    )
 
 
 def body_problem(body: str) -> str | None:
