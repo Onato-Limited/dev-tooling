@@ -269,6 +269,48 @@ For each repo:
    ID and key aren't passed: the job reads them from the `owner-gate` environment, which only
    the default branch's runs can reach.
 
+   That works only in dev-tooling's own organization. A reusable workflow called from a repo
+   another owner holds, a personal account's among them, doesn't get that repo's environment
+   secrets, so the app's ID reads as empty. There, run the gate's steps as an action, from a job
+   of the repo's own that enters the environment and passes its secrets in:
+
+   ```yaml
+   # .github/workflows/owner-gate.yml, in a repo another owner holds
+   name: owner-gate
+   on:
+     pull_request_target:
+       types: [opened, synchronize, reopened, ready_for_review]
+     workflow_run:
+       workflows: [approval-rerun]
+       types: [completed]
+   jobs:
+     gate:
+       if: >-
+         github.event_name == 'pull_request_target' ||
+         (github.event_name == 'workflow_run' &&
+           github.event.workflow_run.event == 'pull_request_review' &&
+           github.event.workflow_run.pull_requests[0] != null)
+       runs-on: ubuntu-latest
+       environment: owner-gate
+       timeout-minutes: 30
+       concurrency:
+         group: owner-gate-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+         cancel-in-progress: false
+       permissions:
+         contents: read
+         pull-requests: read
+       steps:
+         - uses: Onato-Limited/dev-tooling/.github/actions/owner-gate@v2
+           with:
+             app-id: ${{ secrets.OWNER_GATE_APP_ID }}
+             app-key: ${{ secrets.OWNER_GATE_APP_KEY }}
+             claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+   ```
+
+   GitHub blocks `pull_request_target` on a public repo until its Actions policy allows it, and
+   until then each run fails to start. The failed run's annotation links to GitHub's instructions
+   for allowing it.
+
    The `workflow_run` trigger judges the PR again after each review, through
    [approval-rerun](#re-running-them-after-an-approval), so add that workflow too. Add
    `dismissed` to its review types, so a dismissed approval is judged again as well.
@@ -1104,10 +1146,7 @@ session's last message must end with a `PR: #<number>` line once it has a PR, an
 
 `.ralph/IMPROVE.md` is the improver's prompt, with `{prs}` filled in (`PRs #60, #61`). It
 ends with a `PR: #<number>` line for each PR it opens and a `PROPOSED: #<number>` line for
-each issue it proposes. The loop labels each proposal `proposal`, and its message to you links to
-the proposal's page in [`devtool inbox`](#the-inbox), or to the issue if `inbox_url` isn't set.
-Once you approve it there (your `plan-approved`, which nobody has taken off since), the loop's next
-pass makes it a sub-issue of the milestone, takes off `proposal`, and moves it to Todo. devtool adds its own instructions to
+each issue it proposes; you're told about each proposal. devtool adds its own instructions to
 the end: the improver stays with each PR it opens through its checks and review, fixing findings
 and resolving threads as an issue session does, and asks for your review when only `size` or
 `codeowners` fails.
@@ -1154,13 +1193,6 @@ A PR's page, `/<owner>/<repo>/pull/<n>`, shows the PR's [brief](#the-brief) as p
 checks' states, each linked to its run, an **Approve** button and a text field. Approve posts your approving review; the field posts a PR comment, which the
 [Ralph loop](#ralph-loop) hands to a resumed session. Both go through `gh`, so they are yours,
 exactly as if made on GitHub, and the page holds nothing itself: every view is read from GitHub.
-Each page links back to the list.
-
-Below the PRs, the list shows each open issue labelled `proposal` that you haven't approved yet:
-an issue the improver proposed. Its page, `/<owner>/<repo>/issues/<n>`, shows the issue and its
-comments, with **Approve**, **Decline** and a text field. Approve adds `plan-approved` as you.
-Decline closes it as not planned. The
-field posts an issue comment. A proposed PR's number goes to its PR page.
 It reads each repo's app slug from that checkout's `.ralph/config`, since only the app's bot's
 comment, or yours, counts as the brief.
 
