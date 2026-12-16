@@ -90,18 +90,16 @@ class PullRequest:
 @dataclass(frozen=True)
 class AgentPR:
     """An open PR the agent app opened, as GitHub's mergeStateStatus and its head's newest check
-    runs show it; `issue` is the loop issue whose branch it is on."""
+    runs show it."""
 
     number: int
     head: str
     state: str  # CLEAN, BLOCKED, DIRTY, …
-    issue: int | None = None
     merge_arranged: bool = False  # auto-merge on, or the merge label in label mode
     owner_turned_off: bool = False  # the owner turned its auto-merge off last
     pending: bool = False
     failed: bool = False
-    cancelled_runs: tuple[int, ...] = ()  # the workflow runs of its cancelled check runs
-    unresolved_threads: int = 0
+    cancelled_runs: tuple[int, ...] = ()  # the workflow runs of its required checks' cancelled runs
 
 
 @dataclass(frozen=True)
@@ -287,20 +285,6 @@ def not_green(pr: PullRequest) -> bool:
     """Red checks, or green ones GitHub still blocks on: the approving review's own passing run
     of a check hides that check's earlier failed run, which keeps blocking the merge."""
     return pr.checks == CHECKS_FAILED or pr.blocked_with_checks_passing
-
-
-def trouble(pr: AgentPR) -> str | None:
-    """What only a session or the owner can fix on an agent PR."""
-    found = [
-        why
-        for why, holds in (
-            ("conflicts with its base", pr.state == "DIRTY"),
-            ("has a failed check", pr.failed),
-            ("has unresolved review threads", pr.unresolved_threads > 0),
-        )
-        if holds
-    ]
-    return " and ".join(found) or None
 
 
 def describe(issue: Issue) -> str:
@@ -556,16 +540,11 @@ class _Loop:
         return None
 
     def look_after_agent_prs(self) -> None:
-        """Before a new issue, every open PR the agent app opened: its cancelled runs re-run, its
-        auto-merge back on, and what only the owner can fix told to them once. One a loop issue
-        or a wait of the loop's holds gets only the re-runs and the auto-merge."""
-        held = {*self.pending, *self.answers.candidates()}
+        """Before a new issue, every open PR the agent app opened: its cancelled runs re-run and
+        its auto-merge back on, or the owner told once why the loop can't."""
         for pr in self.github.agent_prs():
             self.rerun_cancelled(pr)
             self.rearm_merge(pr)
-            mine = pr.number in held or pr.issue in self.resuming
-            if not mine and (why := trouble(pr)):
-                self.tell_once(f"PR #{pr.number} {why}, and no loop issue holds it; it needs you")
 
     def rerun_cancelled(self, pr: AgentPR) -> None:
         """A PR GitHub blocks with every check finished and none failed: a cancelled run beside

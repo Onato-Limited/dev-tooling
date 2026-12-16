@@ -212,11 +212,10 @@ AGENT_PRS_QUERY = """
 query($owner: String!, $repo: String!) {
   repository(owner: $owner, name: $repo) {
     pullRequests(states: OPEN, first: 50) { nodes {
-      number headRefName headRefOid mergeStateStatus
+      number headRefOid mergeStateStatus
       author { __typename login }
       autoMergeRequest { enabledAt }
       labels(first: 20) { nodes { name } }
-      reviewThreads(first: 100) { nodes { isResolved } }
       timelineItems(last: 1, itemTypes: [AUTO_MERGE_DISABLED_EVENT]) {
         nodes { ... on AutoMergeDisabledEvent { actor { login } } }
       }
@@ -749,14 +748,12 @@ class GitHubAdapter:
 
     def _agent_pr(self, pr: dict, required: list[str]) -> AgentPR:
         runs = newest_runs(pr["commits"]["nodes"][-1]["commit"]).values()
-        branch = re.fullmatch(rf"{re.escape(self.branch_prefix)}/(\d+)-ralph", pr["headRefName"])
         disabled = pr["timelineItems"]["nodes"]
         labelled = any(label["name"] == MERGE_WHEN_GREEN for label in pr["labels"]["nodes"])
         return AgentPR(
             pr["number"],
             head=pr["headRefOid"],
             state=pr["mergeStateStatus"],
-            issue=int(branch[1]) if branch else None,
             merge_arranged=(
                 labelled if self.merge_mode == "label" else pr["autoMergeRequest"] is not None
             ),
@@ -774,7 +771,6 @@ class GitHubAdapter:
                     and run["checkSuite"]["workflowRun"]
                 )
             ),
-            unresolved_threads=sum(not t["isResolved"] for t in pr["reviewThreads"]["nodes"]),
         )
 
     def _repo(self) -> str:

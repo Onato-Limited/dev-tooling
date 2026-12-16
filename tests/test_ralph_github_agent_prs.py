@@ -10,23 +10,19 @@ def node(
     number,
     login="the-app",
     kind="Bot",
-    branch="feature",
     state="BLOCKED",
     auto_merge=True,
     labels=(),
-    threads=(),
     disabled_by=None,
     runs=(),
 ):
     return {
         "number": number,
         "author": {"__typename": kind, "login": login},
-        "headRefName": branch,
         "headRefOid": f"{number}abc",
         "mergeStateStatus": state,
         "autoMergeRequest": {"enabledAt": "2026-12-17T08:00:00Z"} if auto_merge else None,
         "labels": {"nodes": [{"name": name} for name in labels]},
-        "reviewThreads": {"nodes": [{"isResolved": resolved} for resolved in threads]},
         "timelineItems": {"nodes": [{"actor": {"login": disabled_by}}] if disabled_by else []},
         "commits": {"nodes": [runs_commit(*runs)]},
     }
@@ -55,22 +51,11 @@ def test_only_the_open_prs_the_agent_app_opened_are_listed():
     assert [pr.number for pr in found] == [60, 61]
 
 
-def test_an_agent_pr_reads_its_state_head_threads_and_the_issue_whose_branch_it_is_on():
-    found = agent_prs(
-        node(60, branch="someone/12-ralph", state="DIRTY", threads=(True, False, False)),
-        node(61, branch="someone/12-ralph-2"),
-    )
+def test_an_agent_pr_reads_its_head_and_merge_state():
+    found = agent_prs(node(60, state="DIRTY"), node(61))
 
     assert found == [
-        AgentPR(
-            60,
-            head="60abc",
-            state="DIRTY",
-            issue=12,
-            merge_arranged=True,
-            pending=True,
-            unresolved_threads=2,
-        ),
+        AgentPR(60, head="60abc", state="DIRTY", merge_arranged=True, pending=True),
         AgentPR(61, head="61abc", state="BLOCKED", merge_arranged=True, pending=True),
     ]
 

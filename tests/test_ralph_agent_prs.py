@@ -2,7 +2,6 @@ from dataclasses import replace
 
 import pytest
 from ralph_fakes import FakeGitHub, FakeSession
-from test_ralph_approval import a_loop
 from test_ralph_loop import loop, merged_run
 
 from devtool.ralph import TODO, AgentPR, Issue
@@ -41,7 +40,7 @@ def test_a_blocked_agent_pr_has_its_cancelled_runs_rerun_once_per_head():
     "unsettled", [{"pending": True}, {"failed": True}, {"state": "CLEAN"}, {"state": "DIRTY"}]
 )
 def test_only_a_blocked_pr_whose_checks_finished_and_none_failed_is_rerun(unsettled):
-    github, *_ = passes([replace(BLOCKED, issue=9, **unsettled)])
+    github, *_ = passes([replace(BLOCKED, **unsettled)])
 
     assert github.reran == []
 
@@ -59,7 +58,7 @@ def test_a_pr_still_blocked_after_its_reruns_is_told_to_the_owner_once():
 
 
 def test_a_clean_pr_with_auto_merge_off_gets_it_turned_back_on():
-    clean = AgentPR(60, head="a", state="CLEAN", issue=9)
+    clean = AgentPR(60, head="a", state="CLEAN")
 
     github, _, notes, said = passes([clean], [replace(clean, merge_arranged=True)])
 
@@ -76,47 +75,6 @@ def test_a_clean_pr_whose_auto_merge_the_owner_turned_off_is_told_to_them_once()
         "Ralph loop: PR #60 is ready to merge, but you turned its auto-merge off; merge it or "
         "turn auto-merge back on."
     ]
-
-
-@pytest.mark.parametrize(
-    ("trouble", "why"),
-    [
-        ({"state": "DIRTY"}, "conflicts with its base"),
-        ({"failed": True}, "has a failed check"),
-        ({"unresolved_threads": 1}, "has unresolved review threads"),
-        ({"state": "DIRTY", "failed": True}, "conflicts with its base and has a failed check"),
-    ],
-)
-def test_a_troubled_pr_no_loop_issue_holds_is_told_to_the_owner_once(trouble, why):
-    pr = AgentPR(60, **{"head": "a", "state": "BLOCKED", "merge_arranged": True, **trouble})
-
-    _, _, notes, _ = passes([pr])
-
-    assert notes == [f"Ralph loop: PR #60 {why}, and no loop issue holds it; it needs you."]
-
-
-@pytest.mark.parametrize(
-    "held",
-    [
-        lambda loop: setattr(loop, "pending", {48: None}),  # the loop waits on it
-        lambda loop: loop.answers.watch({48: 12}),  # its issue waits In review
-        lambda loop: loop.resuming.add(12),  # its issue's session is resumed next
-    ],
-)
-def test_a_troubled_pr_the_loop_holds_is_left_to_it_and_one_it_doesnt_is_told(held):
-    github = FakeGitHub([])
-    github.agent_prs_ = [AgentPR(48, head="a", state="DIRTY", merge_arranged=True, issue=12)]
-    notes = []
-    looking = a_loop(github)
-    looking.notify = notes.append
-
-    looking.look_after_agent_prs()
-    assert len(notes) == 1  # on a loop issue's branch, but nothing of the loop's holds it
-
-    held(looking)
-    looking.agent_told.clear()
-    looking.look_after_agent_prs()
-    assert len(notes) == 1
 
 
 def test_a_rerun_github_refuses_is_said_and_tried_again_next_pass():
