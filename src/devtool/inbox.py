@@ -17,13 +17,12 @@ STYLE = (
     "button{font:inherit;padding:.5rem 1.5rem;margin:.5rem 0}"
 )
 STALE = "This form is out of date, or wasn't sent from this page. Open the page again and retry."
-PAGE = re.compile(
-    "/([^/]+/[^/]+)/(pull|issues)/([0-9]{1,10})"
-)  # [0-9]: \d takes non-ASCII digits too
+# [0-9]: \d takes non-ASCII digits too.
+PAGE = re.compile("/([^/]+/[^/]+)/(pull|issues)/([0-9]{1,10})")
 PASSED = ("success", "skipped", "neutral")
+BACK = '<p><a href="/">← What needs you</a></p>'
 # Nothing can be decided on a PR whose checks are still going: the loop rewrites its brief once
 # they finish.
-BACK = '<p><a href="/">← What needs you</a></p>'
 RUNNING = ("queued", "in_progress", "pending", "waiting", "requested", "expected")
 
 
