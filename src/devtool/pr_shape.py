@@ -38,6 +38,13 @@ def title_problem(title: str) -> str | None:
     )
 
 
+def length_problem(title: str, limit: int) -> str | None:
+    """A title longer than `limit` characters; 0 sets no limit."""
+    if not limit or len(title) <= limit:
+        return None
+    return f"Title: title is {len(title)} characters; the limit is {limit}"
+
+
 def body_problem(body: str) -> str | None:
     if CLOSES.search(body):
         return None
@@ -129,26 +136,31 @@ def owner_problem(author: str, approver: str, labels: list[str]) -> str | None:
     )
 
 
+PARSER = argparse.ArgumentParser(prog="devtool pr-shape", description=__doc__)
+PARSER.add_argument("--title", required=True)
+PARSER.add_argument("--body-file", type=Path, required=True)
+PARSER.add_argument(
+    "--max-title-length", type=int, default=0, help="the longest title allowed; 0 for any"
+)
+PARSER.add_argument(
+    "--concurrency-pattern",
+    default="",
+    help="a regex; added lines matching it need a `## Concurrency notes` section",
+)
+PARSER.add_argument(
+    "--concurrency-paths",
+    default="",
+    help="gitignore-style patterns, one per line, limiting where the pattern applies",
+)
+PARSER.add_argument("--author", default="", help="the PR's author's login")
+PARSER.add_argument(
+    "--approver", default="", help="the only login whose approval counts; empty for none"
+)
+PARSER.add_argument("--labels-file", type=Path, help="a file of the PR's labels, one per line")
+
+
 def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
-    parser = argparse.ArgumentParser(prog="devtool pr-shape", description=__doc__)
-    parser.add_argument("--title", required=True)
-    parser.add_argument("--body-file", type=Path, required=True)
-    parser.add_argument(
-        "--concurrency-pattern",
-        default="",
-        help="a regex; added lines matching it need a `## Concurrency notes` section",
-    )
-    parser.add_argument(
-        "--concurrency-paths",
-        default="",
-        help="gitignore-style patterns, one per line, limiting where the pattern applies",
-    )
-    parser.add_argument("--author", default="", help="the PR's author's login")
-    parser.add_argument(
-        "--approver", default="", help="the only login whose approval counts; empty for none"
-    )
-    parser.add_argument("--labels-file", type=Path, help="a file of the PR's labels, one per line")
-    args = parser.parse_args(argv)
+    args = PARSER.parse_args(argv)
 
     body = args.body_file.read_text()
     labels = args.labels_file.read_text().splitlines() if args.labels_file else []
@@ -157,6 +169,7 @@ def main(argv: list[str], stdin: TextIO = sys.stdin) -> int:
         problem
         for problem in (
             title_problem(args.title),
+            length_problem(args.title, args.max_title_length),
             body_problem(body),
             concurrency_problem(body, stdin.read(), args.concurrency_pattern, paths),
             owner_problem(args.author, args.approver, labels),

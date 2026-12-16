@@ -41,3 +41,21 @@ def test_labels_are_read_from_the_api_in_a_step_of_their_own():
     assert '--labels-file "$RUNNER_TEMP/labels.txt"' in job["steps"][checking]["run"]
     assert "gh " not in job["steps"][checking]["run"]
     assert "github.event.pull_request.labels" not in str(job)
+
+
+def test_max_title_length_is_an_input_off_by_default_and_passed_to_pr_shape():
+    workflow = yaml.safe_load((WORKFLOWS / "pr-policy.yml").read_text())
+    inputs = workflow[True]["workflow_call"]["inputs"]
+    assert inputs["max-title-length"]["type"] == "number"
+    assert inputs["max-title-length"]["default"] == 0
+
+    job = pr_shape_job()
+    step = job["steps"][step_index(job, "devtool pr-shape")]
+    assert step["env"]["MAX_TITLE_LENGTH"] == "${{ inputs.max-title-length }}"
+    assert '--max-title-length "$MAX_TITLE_LENGTH"' in step["run"]
+
+
+def test_a_renamed_pr_is_checked_again_without_a_push():
+    # pr-shape reads the title from the event, so `edited` re-runs it with the new one.
+    caller = yaml.safe_load((WORKFLOWS / "pr.yml").read_text())
+    assert "edited" in caller[True]["pull_request"]["types"]

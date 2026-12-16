@@ -153,3 +153,20 @@ def test_with_no_approver_nobody_is_held_to_it(tmp_path):
 
 def test_a_label_that_looks_like_an_option_is_just_a_label(tmp_path):
     assert owner_shape(tmp_path, "someone-else", labels="-wip\n--help\n") == 0
+
+
+def test_a_title_over_the_limit_fails_with_its_length_and_the_limit(tmp_path, capsys):
+    title = "feat: " + "x" * 70  # 76 characters
+
+    assert shape(tmp_path, title, extra=["--max-title-length", "72"]) == 1
+
+    assert "Title: title is 76 characters; the limit is 72" in capsys.readouterr().out
+
+
+def test_a_title_at_the_limit_passes(tmp_path):
+    assert shape(tmp_path, "feat: " + "x" * 66, extra=["--max-title-length", "72"]) == 0
+
+
+@pytest.mark.parametrize("extra", [(), ("--max-title-length", "0")])
+def test_with_no_limit_a_long_title_passes(tmp_path, extra):
+    assert shape(tmp_path, "feat: " + "x" * 200, extra=list(extra)) == 0
