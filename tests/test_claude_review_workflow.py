@@ -384,8 +384,10 @@ def test_each_check_asks_review_newest_about_the_prs_head(tmp_path, step_id):
 
     subprocess.run(["bash", "-c", checked["run"]], env=env, check=True)
 
-    args = f"devtool review-newest --base origin/main --pr 7 --head {'a' * 40}\n"
-    assert args in (tmp_path / "args").read_text()
+    assert (tmp_path / "args").read_text() == (
+        "run --quiet --frozen --no-dev --project .devtool devtool review-newest "
+        f"--base origin/main --pr 7 --head {'a' * 40}\n"
+    )
     assert expr(checked["env"]["EVENT_TITLE"]).strip() == "github.event.pull_request.title"
     assert expr(checked["env"]["EVENT_BODY"]).strip() == "github.event.pull_request.body"
     assert output.read_text() == "superseded=true\n"

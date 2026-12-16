@@ -25,43 +25,66 @@ def changed(pr: int, head: str, run) -> bool:
     return (view["headRefOid"], view["title"], view["body"]) != event
 
 
-def wait(base: str, pr: int, head: str, run, sleep) -> int:
-    """A failed read is tried again: ending on one would leave this run's check failed beside the
-    newest verdict. The job's timeout ends a wait for a run that never gives one."""
-    while True:
-        try:
-            fp, _, view = current(base, pr, run)
-        except subprocess.CalledProcessError:
-            sleep(POLL_SECONDS)
-            continue
-        if view["headRefOid"] != head:
+def verdict(base: str, pr: int, head: str, run) -> int | None:
+    """This run's exit code, once the PR says what it is, or None to look again. A failed read is
+    None: ending on one would leave this run's check failed beside the newest verdict."""
+    try:
+        fp, _, view = current(base, pr, run)
+    except subprocess.CalledProcessError:
+        return None
+    if view["headRefOid"] != head:
+        print(
+            f"Review: the PR's head is now {view['headRefOid']}, so this run's commit won't "
+            "merge and its check doesn't matter.",
+            file=sys.stderr,
+        )
+        return 0
+    last = last_review(view["comments"])
+    if last is None or last[1] != fp:
+        return None
+    print(
+        f"Review: the newest review of this PR as it is now says {last[0]}, and this run "
+        "ends as it did. To review again, re-run the newest run, not this one.",
+        file=sys.stderr,
+    )
+    return 0 if last[0] == "APPROVE" else 1
+
+
+def wait(base: str, pr: int, head: str, minutes: int, run, sleep, clock) -> int:
+    """Gives up before the job's timeout, which would leave this run cancelled."""
+    start = clock()
+    while (code := verdict(base, pr, head, run)) is None:
+        if clock() - start >= minutes * 60:
             print(
-                f"Review: the PR's head is now {view['headRefOid']}, so this run's commit won't "
-                "merge and its check doesn't matter.",
+                f"Review: in {minutes} minutes the newest run posted no review of this PR as it is "
+                "now, so this run has no verdict to take. Once the newest run has posted one, "
+                "re-run this run.",
                 file=sys.stderr,
             )
-            return 0
-        last = last_review(view["comments"])
-        if last is not None and last[1] == fp:
-            print(
-                f"Review: the newest review of this PR as it is now says {last[0]}, and this run "
-                "ends as it did. To review again, re-run the newest run, not this one.",
-                file=sys.stderr,
-            )
-            return 0 if last[0] == "APPROVE" else 1
+            return 1
         sleep(POLL_SECONDS)
+    return code
 
 
-def main(argv: list[str], stdin: TextIO = sys.stdin, run=subprocess.run, sleep=time.sleep) -> int:
+def main(
+    argv: list[str],
+    stdin: TextIO = sys.stdin,
+    run=subprocess.run,
+    sleep=time.sleep,
+    clock=time.monotonic,
+) -> int:
     parser = argparse.ArgumentParser(prog="devtool review-newest", description=__doc__)
     parser.add_argument("--base", required=True, help="the PR's base ref, e.g. origin/main")
     parser.add_argument("--pr", type=int, required=True, help="the PR number")
     parser.add_argument("--head", required=True, help="the head commit this run's event carried")
     parser.add_argument("--wait", action="store_true", help="end with the newest run's verdict")
+    parser.add_argument(
+        "--wait-minutes", type=int, default=45, help="how long --wait waits (default 45)"
+    )
     args = parser.parse_args(argv)
 
     if args.wait:
-        return wait(args.base, args.pr, args.head, run, sleep)
+        return wait(args.base, args.pr, args.head, args.wait_minutes, run, sleep, clock)
     try:
         superseded = changed(args.pr, args.head, run)
     except subprocess.CalledProcessError as error:

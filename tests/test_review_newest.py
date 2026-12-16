@@ -54,7 +54,9 @@ def newest(tmp_path, monkeypatch, capsys, pr, *extra):
     monkeypatch.setenv("EVENT_TITLE", "feat: a")
     monkeypatch.setenv("EVENT_BODY", "Closes #1")
     args = ["--base", "origin/main", "--pr", "7", "--head", HEAD, *extra]
-    code = review_newest.main(args, run=pr, sleep=pr.slept.append)
+    code = review_newest.main(
+        args, run=pr, sleep=pr.slept.append, clock=lambda: 1000 + sum(pr.slept)
+    )
     out = capsys.readouterr()
     return code, out.out, out.err
 
@@ -136,15 +138,17 @@ def test_help_names_the_command_and_each_argument(capsys):
 
     assert exit_.value.code == 0
     out = capsys.readouterr().out
-    assert out.startswith(
-        "usage: devtool review-newest [-h] --base BASE --pr PR --head HEAD [--wait]\n"
+    assert " ".join(out.split()).startswith(
+        "usage: devtool review-newest [-h] --base BASE --pr PR --head HEAD [--wait] "
+        "[--wait-minutes WAIT_MINUTES] "
     )
     # argparse wraps the text, so whitespace is left out of the comparison.
     assert " ".join(out.split()).endswith(
         f"{' '.join(review_newest.__doc__.split())} options: -h, --help show this help message "
         "and exit --base BASE the PR's base ref, e.g. origin/main --pr PR the PR number "
         "--head HEAD the head commit this run's event carried "
-        "--wait end with the newest run's verdict"
+        "--wait end with the newest run's verdict "
+        "--wait-minutes WAIT_MINUTES how long --wait waits (default 45)"
     )
 
 
@@ -162,3 +166,23 @@ def test_the_pr_is_a_number(capsys):
         review_newest.main(["--base", "origin/main", "--pr", "seven", "--head", HEAD])
 
     assert capsys.readouterr().err.endswith("error: argument --pr: invalid int value: 'seven'\n")
+
+
+def test_waiting_gives_up_before_the_jobs_timeout_would_cancel_it(tmp_path, monkeypatch, capsys):
+    pr = PR(view(body="Closes #1, and more", comments=[review("APPROVE")]))
+
+    code, out, err = newest(tmp_path, monkeypatch, capsys, pr, "--wait", "--wait-minutes", "1")
+
+    assert (code, out) == (1, "")
+    assert pr.slept == [20, 20, 20]
+    assert err == (
+        "Review: in 1 minutes the newest run posted no review of this PR as it is now, so this "
+        "run has no verdict to take. Once the newest run has posted one, re-run this run.\n"
+    )
+
+
+def test_waiting_gives_up_after_45_minutes_by_default(tmp_path, monkeypatch, capsys):
+    pr = PR(view(body="Closes #1, and more"))
+
+    assert newest(tmp_path, monkeypatch, capsys, pr, "--wait")[0] == 1
+    assert sum(pr.slept) == 45 * 60
