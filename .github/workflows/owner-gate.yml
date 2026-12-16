@@ -9,12 +9,8 @@ on:
       CLAUDE_CODE_OAUTH_TOKEN:
         description: Claude Code's token, for the owner gate's assessor
         required: false
-      OWNER_GATE_APP_ID:
-        description: The owner-gate app's ID, from the `owner-gate` environment
-        required: false
-      OWNER_GATE_APP_KEY:
-        description: The owner-gate app's private key, from the `owner-gate` environment
-        required: false
+    # OWNER_GATE_APP_ID and OWNER_GATE_APP_KEY aren't declared: the job reads them from its
+    # `owner-gate` environment, and a declared one would read as the caller's, empty, instead.
 permissions: {}
 jobs:
   gate:
