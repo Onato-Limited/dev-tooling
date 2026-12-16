@@ -82,6 +82,16 @@ def test_an_agent_pr_reads_its_head_and_merge_state():
             False,
             (3, 9),
         ),
+        # Two required checks, jobs of one workflow run: the run is re-run once.
+        (
+            (
+                run("ci", "CANCELLED", "2026-12-17T08:00:00Z", run_id=3),
+                run("review", "CANCELLED", "2026-12-17T08:00:00Z", run_id=3),
+            ),
+            False,
+            False,
+            (3,),
+        ),
     ],
 )
 def test_an_agent_prs_checks_are_its_head_commits_newest_runs(runs, pending, failed, cancelled):
