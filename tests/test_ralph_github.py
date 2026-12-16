@@ -109,6 +109,9 @@ def test_milestone_issues_come_from_the_parents_sub_issues_with_status_and_open_
                             sub_issue(9, status="Todo", project=5),
                             sub_issue(10, labels=["bug", "draft"]),
                             sub_issue(11, labels=["bug"]),
+                            sub_issue(12, labels=["proposal"]),
+                            sub_issue(13, labels=["retro-proposal"]),
+                            sub_issue(14, labels=["retro-proposal", "plan-approved"]),
                         ]
                     }
                 }
@@ -125,6 +128,9 @@ def test_milestone_issues_come_from_the_parents_sub_issues_with_status_and_open_
         Issue(9, "No status"),
         Issue(10, "Todo", draft=True),
         Issue(11, "Todo"),
+        Issue(12, "Todo", unruled=True),
+        Issue(13, "Todo", unruled=True),
+        Issue(14, "Todo"),
     ]
     args, _ = gh.calls[0]
     assert args[:2] == ["api", "graphql"]

@@ -28,6 +28,7 @@ from devtool.ralph import (
 
 DRAFT, PLAN_APPROVED = "draft", "plan-approved"
 PROPOSAL = "proposal"  # an improver proposal, waiting for the owner in `devtool inbox`
+RETRO_PROPOSAL = "retro-proposal"  # a caller's own retro proposal; also waits for plan-approved
 AGENT_MARKER = "> 🤖 Agent comment — written by Claude Code"
 
 
@@ -286,6 +287,7 @@ class GitHubAdapter:
         return [self._issue(node) for node in data["repository"]["issue"]["subIssues"]["nodes"]]
 
     def _issue(self, node: dict) -> Issue:
+        labels = {label["name"] for label in node["labels"]["nodes"]}
         return Issue(
             number=node["number"],
             status=self._status(node["projectItems"]["nodes"]),
@@ -293,7 +295,8 @@ class GitHubAdapter:
             open_blockers=tuple(
                 b["number"] for b in node["blockedBy"]["nodes"] if b["state"] == "OPEN"
             ),
-            draft=any(label["name"] == DRAFT for label in node["labels"]["nodes"]),
+            draft=DRAFT in labels,
+            unruled=bool(labels & {PROPOSAL, RETRO_PROPOSAL}) and PLAN_APPROVED not in labels,
             title=node["title"],
             closed_at=node["closedAt"] or "",
         )

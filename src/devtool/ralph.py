@@ -53,6 +53,8 @@ class Issue:
     is_open: bool = True
     open_blockers: tuple[int, ...] = ()
     draft: bool = False  # proposed for the milestone; waits for the owner's plan-approved
+    # A proposal no one ruled on: waits for its own plan-approved, not the milestone's.
+    unruled: bool = False
     title: str = ""
     reverted: str = ""  # its latest revert note, for the session that tries it again
     closed_at: str = ""  # when it was last closed, if it was
@@ -226,13 +228,15 @@ def branch_name(prefix: str, issue: int) -> str:
 
 
 def next_issue(issues: list[Issue]) -> Issue | None:
-    """The lowest-numbered open Todo issue with no open blocker that isn't a draft. One with no
-    board status counts as Todo, as the loop moves it there. Only those are taken, so an Attended
-    issue never is."""
+    """The lowest-numbered open Todo issue with no open blocker that isn't a draft or an unruled
+    proposal. One with no board status counts as Todo, as the loop moves it there. Only those are
+    taken, so an Attended issue never is."""
     ready = [
         i
         for i in issues
-        if i.is_open and i.status in (TODO, NO_STATUS) and not i.open_blockers and not i.draft
+        if i.is_open
+        and i.status in (TODO, NO_STATUS)
+        and not (i.open_blockers or i.draft or i.unruled)
     ]
     return min(ready, key=lambda i: i.number, default=None)
 
@@ -306,7 +310,7 @@ def not_green(pr: PullRequest) -> bool:
 
 def describe(issue: Issue) -> str:
     blocked = ", ".join(f"#{b}" for b in issue.open_blockers)
-    draft = ", draft" if issue.draft else ""
+    draft = ", draft" if issue.draft else ", proposal" if issue.unruled else ""
     return f"- #{issue.number} {issue.status}{draft}" + (
         f", blocked by {blocked}" if blocked else ""
     )
@@ -1340,8 +1344,14 @@ class _Loop:
 
     def stop_message(self, headline: str | None) -> str:
         still_open = [i for i in self.github.milestone_issues(self.milestone) if i.is_open]
-        if headline is None and still_open and all(i.draft for i in still_open):
-            headline = f"drafts wait for the owner's plan-approved label on #{self.milestone}"
+        if headline is None and still_open and all(i.draft or i.unruled for i in still_open):
+            drafts = f"drafts wait for the owner's plan-approved label on #{self.milestone}"
+            if not any(i.unruled for i in still_open):
+                headline = drafts
+            elif not any(i.draft for i in still_open):
+                headline = "proposals wait for the owner's plan-approved label on each"
+            else:
+                headline = f"{drafts}, and proposals on each"
         elif headline is None:
             headline = "nothing left to take" if still_open else "milestone complete"
         lines = [f"Ralph loop stopped: {headline}."]
