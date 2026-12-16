@@ -1497,3 +1497,71 @@ def test_requires_up_to_date_raises_on_any_other_protection_error():
 
     with pytest.raises(GitHubError, match="HTTP 500"):
         adapter(gh).requires_up_to_date()
+
+
+LABEL = ["label", "create", "proposal", "-R", "owner/repo", "--force", "--color", "5319e7"]
+LABEL += ["--description", "An improver proposal, waiting for the owner's decision"]
+
+
+@pytest.mark.parametrize(
+    ("inbox_url", "url"),
+    [
+        ("https://inbox.test/", "https://inbox.test/owner/repo/issues/65"),
+        (None, "https://github.com/owner/repo/issues/65"),
+    ],
+    ids=["inbox", "no inbox"],
+)
+def test_propose_labels_the_issue_as_the_app_and_gives_where_to_decide_it(inbox_url, url):
+    app = FakeGh("", "")
+
+    assert adapter(FakeGh(), inbox_url=inbox_url, publish=app).propose(65) == url
+    assert app.calls == [
+        (LABEL, None),
+        (["issue", "edit", "65", "-R", "owner/repo", "--add-label", "proposal"], None),
+    ]
+
+
+def test_only_proposals_the_owner_approved_are_approved():
+    listed = [
+        {"number": 65},
+        {"number": 66},
+        {"number": 67, "pull_request": {}},
+    ]
+    gh = FakeGh(
+        "".join(json.dumps(item) + "\n" for item in listed),
+        events(("labeled", "plan-approved", "the-owner")),
+        events(("labeled", "plan-approved", "some-app[bot]")),
+    )
+
+    assert adapter(gh).approved_proposals() == [65]
+    path = "repos/owner/repo/issues?labels=proposal,plan-approved&state=open&per_page=100"
+    assert [args for args, _ in gh.calls] == [
+        ["api", "--paginate", path, "--jq", ".[]"],
+        ["api", "--paginate", "repos/owner/repo/issues/65/events", "--jq", ".[]"],
+        ["api", "--paginate", "repos/owner/repo/issues/66/events", "--jq", ".[]"],
+    ]
+
+
+def test_adopt_makes_the_proposal_a_sub_issue_of_the_milestone_and_unlabels_it():
+    gh = FakeGh("123\n", "{}", "")
+
+    adapter(gh).adopt(65, 2, linked=False)
+
+    assert gh.calls == [
+        (["api", "repos/owner/repo/issues/65", "--jq", ".id"], None),
+        (
+            ["api", "-X", "POST", "repos/owner/repo/issues/2/sub_issues", "-F", "sub_issue_id=123"],
+            None,
+        ),
+        (["issue", "edit", "65", "-R", "owner/repo", "--remove-label", "proposal"], None),
+    ]
+
+
+def test_adopt_of_a_proposal_already_a_sub_issue_only_unlabels_it():
+    gh = FakeGh("")
+
+    adapter(gh).adopt(65, 2, linked=True)
+
+    assert gh.calls == [
+        (["issue", "edit", "65", "-R", "owner/repo", "--remove-label", "proposal"], None)
+    ]

@@ -13,6 +13,7 @@ from devtool.ralph import (
     IN_PROGRESS,
     IN_REVIEW,
     MERGE_TIMEOUT,
+    NO_STATUS,
     POLL_SECONDS,
     TODO,
     Improvement,
@@ -868,10 +869,13 @@ def test_the_improvers_prs_and_proposals_are_reported_and_each_proposal_messages
 
     assert github.arranged == []  # PR #50 merged at once
     assert notes == [
-        "Ralph loop: the improver proposes #51; it needs your decision.",
-        "Ralph loop: the improver proposes #52; it needs your decision.",
+        "Ralph loop: the improver proposes #51; it needs your decision: "
+        "https://inbox.test/o/r/issues/51.",
+        "Ralph loop: the improver proposes #52; it needs your decision: "
+        "https://inbox.test/o/r/issues/52.",
         stop,
     ]
+    assert github.proposed == [51, 52]
     assert stop == (
         "Ralph loop stopped: milestone complete.\n"
         "Improver PRs: PR #50\n"
@@ -1753,7 +1757,9 @@ def test_the_improvers_proposals_and_needs_are_said():
 
     loop(github, session, improves=True, said=said)
 
-    assert "the improver proposes #51; it needs your decision" in said
+    assert (
+        "the improver proposes #51; it needs your decision: https://inbox.test/o/r/issues/51"
+    ) in said
     assert "the improver needs you: offline" in said
 
 
@@ -2943,3 +2949,30 @@ def test_a_behind_pr_is_left_alone_when_main_doesnt_require_up_to_date_branches(
     loop(github, session, clock=clock)
 
     assert github.updates == []
+
+
+def test_a_proposal_the_owner_approved_joins_the_milestone_and_is_worked():
+    github = FakeGitHub([])
+    github.approved_proposals_ = [65]
+    session = FakeSession(github, {65: merged_run(40)})
+    said = []
+
+    loop(github, session, said=said)
+
+    assert "#65: you approved the improver's proposal; it joins #2" in said
+
+    assert github.adopted == [(65, 2, False)]
+    assert (65, TODO) in github.moves
+    assert session.worked == [65]
+
+
+def test_an_approved_proposal_already_a_sub_issue_is_only_unlabelled():
+    # A pass that made it a sub-issue, then failed to take off `proposal`, left it listed again.
+    github = FakeGitHub([Issue(65, NO_STATUS)])
+    github.approved_proposals_ = [65]
+    session = FakeSession(github, {65: merged_run(40)})
+
+    loop(github, session)
+
+    assert github.adopted == [(65, 2, True)]
+    assert session.worked == [65]

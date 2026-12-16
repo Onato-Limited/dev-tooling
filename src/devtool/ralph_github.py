@@ -490,6 +490,38 @@ class GitHubAdapter:
         """Only the login running the loop approves: a bot or a collaborator adding it doesn't."""
         return approved_by(self._each(f"issues/{parent}/events"), PLAN_APPROVED, self.approver)
 
+    def propose(self, issue: int) -> str:
+        """Labels the issue for the owner, as the app; gives its page in `devtool inbox` if
+        `inbox_url` is set, else the issue."""
+        label = ["label", "create", PROPOSAL, "-R", self._repo(), "--force", "--color", "5319e7"]
+        label += ["--description", "An improver proposal, waiting for the owner's decision"]
+        self.publish(label)
+        self.publish(["issue", "edit", str(issue), "-R", self._repo(), "--add-label", PROPOSAL])
+        if self.inbox_url:
+            return f"{self.inbox_url.removesuffix('/')}/{self._repo()}/issues/{issue}"
+        return f"https://github.com/{self._repo()}/issues/{issue}"
+
+    def approved_proposals(self) -> list[int]:
+        """Open proposals the owner added plan-approved to, and nobody took off since."""
+        listed = self._each(f"issues?labels={PROPOSAL},{PLAN_APPROVED}&state=open&per_page=100")
+        return [
+            issue["number"]
+            for issue in listed
+            if "pull_request" not in issue
+            and approved_by(
+                self._each(f"issues/{issue['number']}/events"), PLAN_APPROVED, self.approver
+            )
+        ]
+
+    def adopt(self, issue: int, milestone: int, linked: bool) -> None:
+        """A sub-issue of the milestone's issue, unless `linked` says it is one already, and no
+        longer proposed. The label comes off last, so a failure before it is retried."""
+        if not linked:
+            node = self.run(["api", f"repos/{self._repo()}/issues/{issue}", "--jq", ".id"])
+            path = f"repos/{self._repo()}/issues/{milestone}/sub_issues"
+            self.run(["api", "-X", "POST", path, "-F", f"sub_issue_id={node.strip()}"])
+        self.run(["issue", "edit", str(issue), "-R", self._repo(), "--remove-label", PROPOSAL])
+
     def approved(self, pr: int) -> bool:
         return approved_by_review(self._each(f"pulls/{pr}/reviews"), self.approver)
 

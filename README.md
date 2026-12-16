@@ -1104,7 +1104,10 @@ session's last message must end with a `PR: #<number>` line once it has a PR, an
 
 `.ralph/IMPROVE.md` is the improver's prompt, with `{prs}` filled in (`PRs #60, #61`). It
 ends with a `PR: #<number>` line for each PR it opens and a `PROPOSED: #<number>` line for
-each issue it proposes; you're told about each proposal. devtool adds its own instructions to
+each issue it proposes. The loop labels each proposal `proposal`, and its message to you links to
+the proposal's page in [`devtool inbox`](#the-inbox), or to the issue if `inbox_url` isn't set.
+Once you approve it there (your `plan-approved`, which nobody has taken off since), the loop's next
+pass makes it a sub-issue of the milestone, takes off `proposal`, and moves it to Todo. devtool adds its own instructions to
 the end: the improver stays with each PR it opens through its checks and review, fixing findings
 and resolving threads as an issue session does, and asks for your review when only `size` or
 `codeowners` fails.
