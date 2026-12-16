@@ -2830,7 +2830,7 @@ def test_needs_session_names_each_failed_check_but_leaves_a_local_head_to_its_lo
     assert needs_session(red, local=True) is None
 
 
-def test_each_waited_on_pr_is_looked_at_even_after_one_left_alone_or_sent_to_the_owner():
+def test_each_waited_on_pr_is_looked_at_even_after_one_left_alone():
     github = FakeGitHub([Issue(17, TODO), Issue(18, TODO), Issue(19, TODO)])
     fine = PullRequest(129, head="a" * 40, checks=CHECKS_PENDING)
     stuck = PullRequest(130, head="b" * 40, conflicted=True)

@@ -698,9 +698,9 @@ class _Loop:
 
     def send_back_stuck(self) -> bool:
         """A waited-on PR only its session can move on goes back to it: its issue goes to Todo,
-        and the next pass resumes the session before any new issue, as the lowest-numbered Todo
-        issue is taken first. One sent back before whose head hasn't moved is the owner's.
-        Whether any went back."""
+        and the next pass resumes the session before any new issue, as `next_open` takes a
+        sent-back issue ahead of any other. One sent back before whose head hasn't moved is the
+        owner's. Whether any went back."""
         sent = False
         held = [n for n, issue in self.pending.items() if issue is not None]
         for pr in map(self.github.pull_request, held):
