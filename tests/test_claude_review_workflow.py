@@ -431,8 +431,23 @@ def test_a_superseded_run_ends_as_the_newest_did():
             "steps": {**superseded(start="true")["steps"], "prompt": {"outcome": "failure"}},
         },
     )
-    command = " ".join(mirror["run"].replace("\\\n", " ").split())
-    assert (
-        'devtool review-newest --base "origin/$BASE_REF" --pr "$PR" --head "$HEAD" --wait'
-        in command
+
+
+def test_the_newest_verdict_is_waited_for_on_the_prs_head(tmp_path):
+    mirror = step("Take the newest run's verdict")
+    stub = tmp_path / "uv"
+    stub.write_text('#!/bin/sh\necho "$*" > "$RUNNER_TEMP/args"\n')
+    stub.chmod(0o755)
+    env = {"RUNNER_TEMP": str(tmp_path), "PATH": f"{tmp_path}:/bin"}
+    env |= {"PR": "7", "HEAD": "a" * 40, "BASE_REF": "main"}
+
+    subprocess.run(["bash", "-c", mirror["run"]], env=env, check=True)
+
+    assert (tmp_path / "args").read_text() == (
+        "run --quiet --frozen --no-dev --project .devtool devtool review-newest "
+        f"--base origin/main --pr 7 --head {'a' * 40} --wait\n"
     )
+    assert expr(mirror["env"]["HEAD"]).strip() == "github.event.pull_request.head.sha"
+    assert expr(mirror["env"]["BASE_REF"]).strip() == "github.base_ref"
+    assert expr(mirror["env"]["PR"]).strip() == "github.event.pull_request.number"
+    assert mirror["env"]["GH_TOKEN"] == "${{ github.token }}"
