@@ -10,11 +10,12 @@ from devtool.ralph import TODO, AgentPR, Issue
 BLOCKED = AgentPR(60, head="a", state="BLOCKED", merge_arranged=True, cancelled_runs=(5, 7))
 
 
-def passes(*states, issues=3, refusals=()):
+def passes(*states, issues=3, refusals=(), arrange_refusals=()):
     """A loop over `issues` merged issues, each taken after the agent PRs are looked after; the
     agent PRs are `states[i]` from the i-th pass on (the last one holds after)."""
     github = FakeGitHub([Issue(n, TODO) for n in range(7, 7 + issues)])
     github.agent_prs_, github.rerun_refusals = list(states[0]), list(refusals)
+    github.arrange_refusals = list(arrange_refusals)
     session = FakeSession(github, {n: merged_run(40 + n) for n in range(7, 7 + issues)})
     for i, state in enumerate(states[1:]):
         session.while_running[7 + i] = lambda state=state: setattr(
@@ -94,27 +95,27 @@ def test_a_troubled_pr_no_loop_issue_holds_is_told_to_the_owner_once(trouble, wh
     assert notes == [f"Ralph loop: PR #60 {why}, and no loop issue holds it; it needs you."]
 
 
-def test_a_troubled_pr_on_a_loop_issues_branch_is_left_to_its_session():
-    held = AgentPR(60, head="a", state="DIRTY", merge_arranged=True, issue=12)
-
-    _, _, notes, _ = passes([held])
-
-    assert notes == []
-
-
-def test_a_troubled_pr_the_loop_waits_on_is_left_to_that_wait():
+@pytest.mark.parametrize(
+    "held",
+    [
+        lambda loop: setattr(loop, "pending", {48: None}),  # the loop waits on it
+        lambda loop: loop.answers.watch({48: 12}),  # its issue waits In review
+        lambda loop: loop.resuming.add(12),  # its issue's session is resumed next
+    ],
+)
+def test_a_troubled_pr_the_loop_holds_is_left_to_it_and_one_it_doesnt_is_told(held):
     github = FakeGitHub([])
-    github.agent_prs_ = [AgentPR(48, head="a", state="DIRTY", merge_arranged=True)]
+    github.agent_prs_ = [AgentPR(48, head="a", state="DIRTY", merge_arranged=True, issue=12)]
     notes = []
-    waiting = a_loop(github)
-    waiting.notify = notes.append
-    waiting.pending = {48: None}
+    looking = a_loop(github)
+    looking.notify = notes.append
 
-    waiting.look_after_agent_prs()
-    assert notes == []
+    looking.look_after_agent_prs()
+    assert len(notes) == 1  # on a loop issue's branch, but nothing of the loop's holds it
 
-    waiting.pending = {}
-    waiting.look_after_agent_prs()
+    held(looking)
+    looking.agent_told.clear()
+    looking.look_after_agent_prs()
     assert len(notes) == 1
 
 
@@ -124,3 +125,13 @@ def test_a_rerun_github_refuses_is_said_and_tried_again_next_pass():
     assert session.worked == [7, 8]
     assert github.reran == [5, 7]
     assert "PR #60: run 5 can't be re-run yet: run 5 is still running" in said
+
+
+def test_a_merge_github_refuses_to_arrange_is_said_and_tried_again_next_pass():
+    clean = AgentPR(60, head="a", state="CLEAN")
+
+    github, session, _, said = passes([clean], issues=2, arrange_refusals=["not allowed"])
+
+    assert session.worked == [7, 8]
+    assert github.arranged == [60]
+    assert "PR #60: its auto-merge can't be turned back on yet: not allowed" in said
