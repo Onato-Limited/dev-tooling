@@ -22,8 +22,11 @@ def test_the_caller_gives_the_app_by_client_id_or_app_id_and_may_change_the_pref
         "type": "string",
         "default": "",
     }
-    assert CALL["inputs"]["app-id"]["default"] == ""
-    assert "deprecated" in CALL["inputs"]["app-id"]["description"]
+    assert CALL["inputs"]["app-id"] == {
+        "description": "The app's ID, in place of client-id; deprecated by create-github-app-token",
+        "type": "string",
+        "default": "",
+    }
     assert CALL["inputs"]["prefix"]["default"] == "Structural:"
     assert CALL["secrets"]["app-private-key"]["required"] is True
 

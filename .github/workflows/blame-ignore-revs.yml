@@ -30,8 +30,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      # The app's token, not GITHUB_TOKEN: a push or PR made with GITHUB_TOKEN starts no
-      # workflows, so the listing PR's checks would never run and it could never merge.
       - name: Refuse anything but one app input
         env:
           CLIENT_ID: ${{ inputs.client-id }}
@@ -43,8 +41,10 @@ jobs:
           }
           if [ -z "$CLIENT_ID" ] && [ -z "$APP_ID" ]; then refuse "neither is set"; fi
           if [ -n "$CLIENT_ID" ] && [ -n "$APP_ID" ]; then refuse "both are set"; fi
-      # A JWT's issuer may be the app's client ID or its app ID, so either goes in as client-id,
-      # and the deprecated app-id input is never passed.
+      # The app's token, not GITHUB_TOKEN: a push or PR made with GITHUB_TOKEN starts no
+      # workflows, so the listing PR's checks would never run and it could never merge. A JWT's
+      # issuer may be the app's client ID or its app ID, so either goes in as client-id, and the
+      # deprecated app-id input is never passed.
       - name: Get the app's token
         id: token
         uses: actions/create-github-app-token@v3.4.0
