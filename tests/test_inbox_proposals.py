@@ -187,14 +187,17 @@ def test_an_unknown_page_says_where_pages_are():
     assert f"<p>{text}</p>" in answer.body
 
 
-@pytest.mark.parametrize("form", [{"action": "decline"}, {"action": "decline", "comment": ""}])
-def test_a_post_to_a_prs_page_never_reaches_the_issue_actions(form):
+@pytest.mark.parametrize(
+    ("form", "approved"), [({"action": "decline"}, []), ({"action": "approve"}, [40])]
+)
+def test_a_post_to_a_prs_page_never_reaches_the_issue_actions(form, approved):
     github = Proposals()
 
     answer = inbox(github).post("/owner/repo/pull/40", {"token": TOKEN, **form})
 
     assert answer.status == 303
     assert (github.accepted, github.declined, github.issue_comments) == ([], [], [])
+    assert github.approved == approved
 
 
 def test_a_post_to_a_proposed_prs_issue_page_goes_to_its_pr_page_and_acts_on_nothing():
