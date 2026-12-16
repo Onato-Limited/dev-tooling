@@ -28,38 +28,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    timeout-minutes: 30
     steps:
-      # The PR's number, its head commit as it is now, and its base branch.
-      - name: Find the PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
-        run: |
-          gh api "repos/$REPO/pulls/$PR" \
-            --jq '"PR=\(.number)\nSHA=\(.head.sha)\nBASE_REF=\(.base.ref)\nAUTHOR=\(.user.login)"' >> "$GITHUB_ENV"
-          cat "$GITHUB_ENV"
-      # A check run belongs to a commit, not a PR. A PR into a branch its author controls could
-      # get a pass judged by that branch's rules, then share its head with a PR into the default
-      # branch. So only a PR into the default branch is judged.
-      - name: Refuse a PR not into the default branch
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then
-            echo "PR #$PR is into $BASE_REF, not $DEFAULT_BRANCH: the owner gate judges only PRs into $DEFAULT_BRANCH, and posts nothing here."
-            exit 1
-          fi
-      # The base branch is what is checked out. The PR's commits are fetched as data only: nothing
-      # from the PR is checked out or run.
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
-      - name: Fetch the PR's commits
-        run: |
-          git fetch --no-tags origin "+refs/pull/$PR/head:refs/remotes/pr/head"
-          test "$(git rev-parse pr/head)" = "$SHA"
       - name: Find this workflow's commit
         env:
           REPOSITORY: ${{ job.workflow_repository }}
@@ -67,6 +37,8 @@ jobs:
         run: |
           echo "devtool from $REPOSITORY@$WORKFLOW_SHA"
           test -n "$REPOSITORY" && test -n "$WORKFLOW_SHA"
+      # The gate's steps are the composite action, at this workflow's own commit, so a caller in
+      # another owner's repo runs the same steps from a job of its own.
       - name: Check out devtool at this workflow's commit
         uses: actions/checkout@v7
         with:
@@ -74,64 +46,8 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .devtool
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.3.3
-      - name: Read the PR's reviews
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: >
-          gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[]'
-          | jq -s . > "$RUNNER_TEMP/reviews.json"
-      - name: Read CODEOWNERS from the base branch
-        run: |
-          for path in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
-            if git show "origin/$BASE_REF:$path" > "$RUNNER_TEMP/CODEOWNERS" 2>/dev/null; then
-              echo "CODEOWNERS from $path on $BASE_REF"
-              exit 0
-            fi
-          done
-          rm -f "$RUNNER_TEMP/CODEOWNERS"
-      - name: Install Claude Code for the owner gate
-        working-directory: ${{ runner.temp }}
-        run: |
-          if git -C "$GITHUB_WORKSPACE" cat-file -e "origin/$BASE_REF:.github/owner-gate" 2>/dev/null; then
-            curl -fsSL https://claude.ai/install.sh | bash
-            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          fi
-      # The verdict goes to a file; the app's token is made only after this step, so the assessor
-      # never runs beside it. --no-renames lists a moved file's old path too.
-      - name: Judge the PR
-        timeout-minutes: 25
-        # bash -eo pipefail: a failed git diff must fail the step, not hand devtool an empty list.
-        shell: bash
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: >
-          git --attr-source="origin/$BASE_REF" -c core.quotePath=false diff -z --name-only --no-renames "origin/$BASE_REF...$SHA"
-          | uv run --no-config --quiet --frozen --no-dev --project .devtool devtool codeowners
-          --codeowners "$RUNNER_TEMP/CODEOWNERS" --reviews "$RUNNER_TEMP/reviews.json"
-          --author "$AUTHOR" --base "origin/$BASE_REF" --head "$SHA" --verdict "$RUNNER_TEMP/verdict.json"
-      - name: Refuse an empty app secret
-        env:
-          APP_ID: ${{ secrets.OWNER_GATE_APP_ID }}
-          APP_KEY: ${{ secrets.OWNER_GATE_APP_KEY }}
-        run: |
-          refuse() {
-            echo "::error::$1 reads as empty in this job. Either it isn't set in the repository's \`owner-gate\` environment, or that environment's secrets don't reach this workflow."
-            exit 1
-          }
-          [ -n "$APP_ID" ] || refuse OWNER_GATE_APP_ID
-          [ -n "$APP_KEY" ] || refuse OWNER_GATE_APP_KEY
-      - name: Make the owner-gate app's token
-        id: app
-        uses: actions/create-github-app-token@v3.4.0
+      - uses: ./.devtool/.github/actions/owner-gate
         with:
           app-id: ${{ secrets.OWNER_GATE_APP_ID }}
-          private-key: ${{ secrets.OWNER_GATE_APP_KEY }}
-      - name: Post the verdict as the app
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          REPO: ${{ github.repository }}
-        run: >
-          uv run --no-config --quiet --frozen --no-dev --project .devtool devtool owner-gate-post
-          --verdict "$RUNNER_TEMP/verdict.json" --repo "$REPO" --sha "$SHA"
+          app-key: ${{ secrets.OWNER_GATE_APP_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

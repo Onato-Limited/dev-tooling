@@ -269,6 +269,48 @@ For each repo:
    ID and key aren't passed: the job reads them from the `owner-gate` environment, which only
    the default branch's runs can reach.
 
+   That works only in dev-tooling's own organization. A reusable workflow called from a repo
+   another owner holds, a personal account's among them, doesn't get that repo's environment
+   secrets, so the app's ID reads as empty. There, run the gate's steps as an action, from a job
+   of the repo's own that enters the environment and passes its secrets in:
+
+   ```yaml
+   # .github/workflows/owner-gate.yml, in a repo another owner holds
+   name: owner-gate
+   on:
+     pull_request_target:
+       types: [opened, synchronize, reopened, ready_for_review]
+     workflow_run:
+       workflows: [approval-rerun]
+       types: [completed]
+   jobs:
+     gate:
+       if: >-
+         github.event_name == 'pull_request_target' ||
+         (github.event_name == 'workflow_run' &&
+           github.event.workflow_run.event == 'pull_request_review' &&
+           github.event.workflow_run.pull_requests[0] != null)
+       runs-on: ubuntu-latest
+       environment: owner-gate
+       timeout-minutes: 30
+       concurrency:
+         group: owner-gate-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+         cancel-in-progress: false
+       permissions:
+         contents: read
+         pull-requests: read
+       steps:
+         - uses: Onato-Limited/dev-tooling/.github/actions/owner-gate@v2
+           with:
+             app-id: ${{ secrets.OWNER_GATE_APP_ID }}
+             app-key: ${{ secrets.OWNER_GATE_APP_KEY }}
+             claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+   ```
+
+   GitHub blocks `pull_request_target` on a public repo until its Actions policy allows it, and
+   until then each run fails to start. The failed run's annotation links to GitHub's instructions
+   for allowing it.
+
    The `workflow_run` trigger judges the PR again after each review, through
    [approval-rerun](#re-running-them-after-an-approval), so add that workflow too. Add
    `dismissed` to its review types, so a dismissed approval is judged again as well.
