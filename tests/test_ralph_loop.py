@@ -72,6 +72,7 @@ def test_takes_the_lowest_ready_todo_issue_and_marks_it_in_progress_first():
         ],
         blocked_by={8: (7,), 10: (9,)},
     )
+    github.open_prs = {9}
     session = FakeSession(github, {7: merged_run(40), 8: merged_run(41)})
 
     loop(github, session)
@@ -150,7 +151,7 @@ def test_stops_listing_what_is_left_when_open_issues_remain_but_none_is_ready():
         ],
         blocked_by={10: (9,), 11: (9, 10)},
     )
-    github.open_prs = {12}
+    github.open_prs = {9, 12}
     session = FakeSession(github, {})
 
     stop = loop(github, session)
@@ -298,6 +299,34 @@ def test_an_in_review_issue_nothing_holds_goes_back_to_todo_and_is_taken_in_the_
     ]
 
 
+def test_an_in_progress_issue_nothing_holds_goes_back_to_todo_with_its_worktree_kept():
+    github = FakeGitHub([Issue(7, IN_PROGRESS)])
+    session = FakeSession(github, {7: merged_run(40)})
+    removed_by_start = []
+    session.while_running[7] = lambda: removed_by_start.extend(session.removed)
+    said = []
+
+    loop(github, session, said=said)
+
+    assert session.worked == [7]
+    assert removed_by_start == []
+    assert github.moves[:2] == [(7, TODO), (7, IN_PROGRESS)]
+    assert "#7 → Todo (nothing holds it any more)" in said
+    assert github.comments == [
+        (7, "Moved back to Todo by the Ralph loop: nothing holds it any more.")
+    ]
+
+
+def test_an_in_progress_issue_whose_pr_is_still_open_stays_in_progress():
+    github = FakeGitHub([Issue(7, IN_PROGRESS)])
+    github.open_prs = {7}
+    session = FakeSession(github, {})
+
+    loop(github, session)
+
+    assert (session.worked, github.moves, github.comments) == ([], [], [])
+
+
 def test_an_in_review_issue_whose_pr_is_still_open_stays_in_review():
     github = FakeGitHub([Issue(7, IN_REVIEW)])
     github.open_prs = {7}
@@ -310,6 +339,7 @@ def test_an_in_review_issue_whose_pr_is_still_open_stays_in_review():
 
 def test_an_in_review_issue_with_an_open_blocker_stays_in_review():
     github = FakeGitHub([Issue(7, IN_REVIEW), Issue(8, IN_PROGRESS)], blocked_by={7: (8,)})
+    github.open_prs = {8}
     session = FakeSession(github, {})
 
     loop(github, session)
@@ -1067,6 +1097,7 @@ def test_an_issue_device_whose_issue_is_closed_is_pruned_after_a_pass():
 
 def test_an_issue_device_whose_issue_is_still_open_is_left_alone():
     github = FakeGitHub([Issue(7, TODO), Issue(8, IN_PROGRESS)])
+    github.open_prs = {8}
     devices = FakeDevices([7, 8])
 
     loop(github, FakeSession(github, {7: merged_run(40)}), devices=devices)
@@ -2234,6 +2265,7 @@ def test_the_worktree_of_an_issue_closed_while_the_loop_was_stopped_goes_on_its_
 
 def test_the_worktree_of_an_open_issue_stays():
     github = FakeGitHub([Issue(7, TODO), Issue(8, IN_PROGRESS)])
+    github.open_prs = {8}
     session = FakeSession(github, {7: merged_run(40)})
     session.trees = [8]
 
@@ -2876,7 +2908,12 @@ def test_each_waited_on_pr_is_looked_at_even_after_one_left_alone():
 def test_in_local_mode_a_waited_on_pr_is_not_sent_back_for_its_ci_checks():
     red = PullRequest(130, head="a" * 40, local_passed=True, checks=CHECKS_FAILED)
     github, session = left_waiting(replace(red, failed_checks=("test",)))
-    runs = LocalRuns(github, Clock(), then=lambda pr, merge_only: {"merged": True})
+
+    def merged(pr, merge_only):  # its `Closes #18` closes the issue
+        github.merge(18, pr)
+        return {"merged": True}
+
+    runs = LocalRuns(github, Clock(), then=merged)
     said = []
 
     loop(github, session, local_ci=runs, said=said)
