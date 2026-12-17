@@ -1208,14 +1208,16 @@ class _Loop:
         return issue
 
     def release_in_review(self, issues: list[Issue]) -> list[Issue]:
-        """Moves back to Todo each In-review issue nothing holds; the ones stuck this run stay."""
+        """Moves back to Todo each In-review or In-progress issue nothing holds; the ones stuck
+        this run stay. An In-progress one keeps its worktree and branch: its session ended without
+        a PR (a crash, an outage), and the next session on it picks up what it left there."""
         released = []
         for issue in issues:
             if not self.nothing_holds(issue):
                 pass
             elif not self.github.is_open(issue.number):  # closed since the milestone was read
                 issue = self.done(issue)
-            elif self.remove_worktree(issue.number):
+            elif issue.status == IN_PROGRESS or self.remove_worktree(issue.number):
                 self.move(issue.number, TODO, "nothing holds it any more")
                 self.github.comment(
                     issue.number, "Moved back to Todo by the Ralph loop: nothing holds it any more."
@@ -1238,7 +1240,7 @@ class _Loop:
     def nothing_holds(self, issue: Issue) -> bool:
         return (
             issue.is_open
-            and issue.status == IN_REVIEW
+            and issue.status in (IN_REVIEW, IN_PROGRESS)
             and not issue.open_blockers
             and issue.number not in self.stuck
             and issue.number not in self.pending.values()
